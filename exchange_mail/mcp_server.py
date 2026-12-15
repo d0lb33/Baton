@@ -224,6 +224,10 @@ _ALIASES = {"type": "array", "maxItems": 8, "uniqueItems": True, "items": _strin
 _MANAGEMENT = {
     "list_accounts": _tool("List connected mailboxes, sign-in addresses, aliases and effective access. "
                            "Use before choosing an account. No network or mail fetch.", {}),
+    "manage_permissions": _tool("Only on direct user request, open Terminal to review one mailbox's access, "
+                                "confirmed sending and attachment downloads across connected apps. "
+                                "Omit account to let the user choose. Only the user can approve changes. "
+                                "Then check list_accounts.", {}, write=True),
     "add_account": _tool("Only on user request, open local Microsoft setup for a new or unshared account. "
                          "Suggest a short label such as work. The user must approve sharing in Terminal. "
                          "Call list_accounts after they finish.", {"account": _string(96)}, write=True),
@@ -232,8 +236,10 @@ _MANAGEMENT = {
         "account": _ACCOUNT, "action": dict(_string(16, pattern="edit|reauthenticate|disconnect"),
                                             enum=["edit", "reauthenticate", "disconnect"])}, write=True),
 }
+_MANAGEMENT["manage_permissions"]["inputSchema"]["properties"]["account"] = _ACCOUNT
 for _key in ("add_account", "manage_account"):
     _MANAGEMENT[_key]["inputSchema"]["properties"]["aliases"] = _ALIASES
+for _key in ("add_account", "manage_account", "manage_permissions"):
     _MANAGEMENT[_key]["annotations"].update(openWorldHint=True, idempotentHint=False)
 
 _ROUTING = (
@@ -241,7 +247,9 @@ _ROUTING = (
     "Use the canonical account label on every mail tool and keep it with message IDs and drafts. "
     "If unclear, ask which mailbox or recipient they mean. Never substitute another account. "
     "For multiple mailboxes make separate calls. If none match, offer add_account. "
-    "If sending is disabled, check the host limit and the profile's access. Never switch mailboxes to get permission. "
+    "Access is per mailbox. Check list_accounts before using write, send or download tools. "
+    "Never switch mailboxes to get permission. On direct user request use manage_permissions for access changes. "
+    "Never approve changes yourself. "
     "Only open setup on the user's direct request. Let them finish locally, then recheck list_accounts. "
     "Never request or display sign-in codes, tokens or passwords. "
 )
@@ -249,6 +257,12 @@ _ROUTING = (
 
 class AccountBridge(MailBridge):
     """One live catalog, selected per request inside the server's single-worker limiter."""
+
+    def __init__(self, *, download_dir=None, confirmation="auto"):
+        # This is the discoverable catalog, never the authorization for a mail call.
+        # Dispatch constructs a fresh MailBridge from the selected mailbox on every request.
+        super().__init__(access="writes", allow_send=True, confirmation=confirmation,
+                         download_dir=download_dir or downloads.default_directory())
 
     def list_tools(self):
         # Advertise the installed provider's schemas even before first sign-in.
@@ -272,13 +286,17 @@ class AccountBridge(MailBridge):
     def call(self, name, arguments, *, context=None):
         if name in _MANAGEMENT:
             args = validate_arguments(_MANAGEMENT[name]["inputSchema"], arguments)
+            if name == "manage_permissions":
+                label = None
+                if "account" in args:
+                    label = managed.resolve(managed.accounts(self), args["account"])["account"]
+                return {"source": "local", "result": managed.launch_permissions(label)}
             rows = managed.accounts(self)
             if name == "list_accounts":
                 return {"source": "local", "result": {
                     "version": __version__, "update": self.update,
                     "accounts": [{k: v for k, v in row.items() if k != "identity"} for row in rows],
-                    "maximum_access": self.access, "send_enabled": self.allow_send,
-                    "downloads_enabled": bool(self.download_dir)}}
+                    "permission_scope": "mailbox"}}
             action = args.get("action", "connect")
             if action == "connect":
                 label = profiles.normalize(args["account"])
@@ -505,19 +523,22 @@ def main(argv=None):
         args.account = profiles.normalize(profiles.DEFAULT if args.account is None else args.account)
     except MailError as exc:
         parser.error(str(exc))
+    if multi and (args.access != "read" or args.allow_send or args.no_downloads):
+        parser.error("Use exchange-mail permissions for multi-account access. "
+                     "Use --account NAME for a pinned server with explicit launch flags.")
     if args.offline == "snapshot" and args.account != profiles.DEFAULT:
         parser.error("snapshots do not use named accounts")
     if args.offline and args.access != "read":
         parser.error("offline modes are read-only")
     if args.allow_send and args.access == "read":
         parser.error("--allow-send requires --allow-drafts or --allow-writes")
-    if args.confirmation == "macos" and (not (args.allow_send or args.access == "writes") or sys.platform != "darwin"):
+    if args.confirmation == "macos" and (not (multi or args.allow_send or args.access == "writes") or sys.platform != "darwin"):
         parser.error("--confirmation macos requires --allow-send or --allow-writes on a Mac")
     if not args.hx_session.strip():
         parser.error("provide a nonempty Hx provider name")
     if args.print_config or args.install_agents:
         directory = args.download_dir
-        if directory is None and not args.no_downloads:
+        if directory is None and not multi and not args.no_downloads:
             directory = downloads.default_directory()
         server, entry = agents.configuration(
             args.account, hx_session=args.hx_session, offline=args.offline, access=args.access,
@@ -533,9 +554,11 @@ def main(argv=None):
         return
     # The SDK may log raw invalid requests and unknown tool names.
     logging.getLogger("mcp").setLevel(logging.CRITICAL)
-    bridge_type = AccountBridge if multi else MailBridge
-    bridge = bridge_type(provider=args.hx_session, offline=args.offline, access=args.access,
-                         download_dir=args.download_dir, allow_send=args.allow_send, confirmation=args.confirmation)
+    if multi:
+        bridge = AccountBridge(download_dir=args.download_dir, confirmation=args.confirmation)
+    else:
+        bridge = MailBridge(provider=args.hx_session, offline=args.offline, access=args.access,
+                            download_dir=args.download_dir, allow_send=args.allow_send, confirmation=args.confirmation)
     with profiles.select(args.account):
         anyio.run(serve, bridge)
 

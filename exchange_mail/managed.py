@@ -50,12 +50,18 @@ def _editing():
         storage.write_json(path, data)
 
 
-def share(label, identity, names, access, send, downloads):
+def share(label, identity, names, access, send, downloads, *, reviewed=None):
     label = profiles.normalize(label)
     names = [name for name in aliases(names) if name != label]
     if access not in ACCESS or (send and access == "read"):
         raise MailError("Invalid account access.", code="invalid_arguments")
     with _editing() as data:
+        if reviewed is not None:
+            previous = data.get(label)
+            implicit = label == profiles.DEFAULT and label not in data
+            if (profiles.active != label or current()[0] != identity or
+                    (not implicit and (not previous or any(previous[k] != reviewed.get(k) for k in previous)))):
+                raise MailError("Mailbox or settings changed. Review again.", code="account_conflict")
         taken = {profiles.DEFAULT, label}
         for other, record in data.items():
             if other != label and record:
@@ -80,12 +86,11 @@ def current():
     return hx_account(account), next((a for a in addresses if a.isprintable()), None)
 
 
-def accounts(bridge, selector=None):
+def accounts(bridge=None, selector=None):
     """Only explicitly shared profiles and the original default are visible."""
     records = settings()
     if profiles.DEFAULT not in records and auth.SESSION.is_file():
-        records[profiles.DEFAULT] = dict(aliases=[], access=bridge.access, send=bridge.allow_send,
-                                         downloads=bool(bridge.download_dir))
+        records[profiles.DEFAULT] = dict(aliases=[], access="read", send=False, downloads=False)
     key = selector.strip().lower() if isinstance(selector, str) else ""
     rows = []
     for label, record in sorted(records.items()):
@@ -101,16 +106,14 @@ def accounts(bridge, selector=None):
             continue
         if label == profiles.DEFAULT and "identity" not in record:
             # A pre-existing default login remains bound for the lifetime of this server.
-            if bridge.account is None:
+            if bridge is not None and bridge.account is None:
                 bridge.account = identity
-            record["identity"] = bridge.account
+            record["identity"] = bridge.account if bridge is not None else identity
         if record["identity"] != identity:
             row["status"] = "account_changed"
             continue
         row.update(identity=identity, address=address, status="connected",
-                   access=min(bridge.access, record["access"], key=ACCESS.index),
-                   send=bridge.allow_send and record["send"],
-                   downloads=bool(bridge.download_dir) and record["downloads"])
+                   access=record["access"], send=record["send"], downloads=record["downloads"])
     return rows
 
 
@@ -141,6 +144,20 @@ def launch(label, action, suggested=None):
     args = ["--account", label, "manage", action]
     if suggested is not None:
         args.extend(["--aliases", ",".join(aliases(suggested))])
+    return _launch(args, dict(account=label, action=action),
+                   "Complete the prompts locally. Then call list_accounts to verify. "
+                   "Never ask for passwords, tokens or device codes in chat.")
+
+
+def launch_permissions(label=None):
+    args = ["permissions"]
+    if label is not None:
+        args.append(profiles.normalize(label))
+    return _launch(args, {}, "Only the user can approve mailbox permissions in Terminal. "
+                   "After they finish, call list_accounts to verify. No restart is required.")
+
+
+def _launch(args, result, next_step):
     marker = Path(sys.prefix) / "homebrew-install"
     checkout = Path(__file__).resolve().parents[1] / "mail"
     if marker.is_file():
@@ -159,12 +176,65 @@ def launch(label, action, suggested=None):
             started = proc.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             pass
-    result = dict(account=label, action=action, status="awaiting_user" if started else "manual_setup",
-                  next_step="Complete the prompts locally. Then call list_accounts to verify. "
-                            "Never ask for passwords, tokens or device codes in chat.")
+    result.update(status="awaiting_user" if started else "manual_setup", next_step=next_step)
     if not started:
         result["terminal_command"] = shlex.join(["exchange-mail", *args])
     return result
+
+
+def _choose_permissions(previous):
+    from .agents import _ask, choose_access
+    levels = {("read", False): "1", ("drafts", False): "2", ("writes", False): "3",
+              ("writes", True): "4", ("drafts", True): "5"}
+    access, send = choose_access(levels[previous["access"], previous["send"]])
+    files = _ask("Allow local attachment downloads? " + ("[Y/n]" if previous["downloads"] else "[y/N]"),
+                 ("", "y", "yes", "n", "no"))
+    downloads = files in ("y", "yes") if files else previous["downloads"]
+    return access, send, downloads
+
+
+def _summary(access, send, downloads):
+    mode = {"read": "read only", "drafts": "read and edit drafts",
+            "writes": "manage mail including moves and deletions"}[access]
+    return (f"{mode}, {'confirm each send' if send else 'sending off'}, "
+            f"downloads {'on' if downloads else 'off'}")
+
+
+def permissions(selector=None):
+    """Review one connected identity. Neither chat nor CLI flags can grant access."""
+    from .agents import _ask
+    rows = accounts()
+    if not rows:
+        print("No connected mailboxes. Run exchange-mail setup or ask your agent to add one.")
+        return
+    print("Exchange Mail · Mailbox permissions\nChanges apply to this mailbox across all connected apps.")
+    if selector is None:
+        choices = {}
+        for i, row in enumerate(rows, 1):
+            choices[str(i)] = row
+            names = ", ".join([row["account"], *row["aliases"]])
+            detail = (_summary(row["access"], row["send"], row["downloads"])
+                      if row["status"] == "connected" else row["status"])
+            print(f"  {i}  {names} · {row['address'] or 'unavailable'} · {detail}")
+        answer = _ask("Choose a mailbox number, or Enter to cancel.", ["", *choices])
+        if not answer:
+            return
+        row = choices[answer]
+    else:
+        row = resolve(rows, selector)
+    if row["status"] != "connected":
+        raise MailError("Reconnect the mailbox before changing permissions.", code="login_required")
+    label = row["account"]
+    print(f"Reviewing {label} · {row['address'] or 'address unavailable'}")
+    print("Current  " + _summary(row["access"], row["send"], row["downloads"]))
+    access, send, downloads = _choose_permissions(row)
+    print("Proposed  " + _summary(access, send, downloads))
+    if _ask(f"Apply to {label} in all connected apps? [y/N]", ("", "y", "yes", "n", "no")) not in ("y", "yes"):
+        print("Mailbox permissions unchanged.")
+        return
+    with profiles.select(label):
+        share(label, row["identity"], row["aliases"], access, send, downloads, reviewed=row)
+    print("Permissions saved. Ask your agent to list your Outlook accounts to verify.")
 
 
 def _names(text):
@@ -173,13 +243,12 @@ def _names(text):
 
 def review(action, suggested, login):
     """Only this local terminal can authorize a new mailbox or a change in access."""
-    from .agents import _ask, choose_access
+    from .agents import _ask
     label = profiles.active
     records = settings()
     previous = records.get(label)
     print(f"Exchange Mail · {action} · {label}")
-    print("Changes apply to all multi-account Outlook connections for this Mac user. "
-          "Each app's original permission limits still apply.")
+    print("Changes apply to this mailbox across all connected multi-account apps for this Mac user.")
     if action == "disconnect":
         if _ask("Disconnect from those apps? CLI login, cache and pinned servers stay in place. [y/N]",
                 ("", "y", "yes", "n", "no")) in ("y", "yes"):
@@ -195,7 +264,7 @@ def review(action, suggested, login):
         if label == profiles.DEFAULT and label not in records and auth.SESSION.is_file():
             # Pin a pre-0.4 default before a new sign-in can replace it.
             expected, _ = current()
-            share(label, expected, [], "writes", True, True)
+            share(label, expected, [], "read", False, False)
             previous = settings()[label]
         if label == profiles.DEFAULT and not auth.SESSION.is_file() and not previous:
             # A cancelled review after sign-in must not implicitly share the default.
@@ -209,20 +278,12 @@ def review(action, suggested, login):
     if action == "reauthenticate":
         print("Sign-in complete. Check list_accounts in your app.")
         return
-    if previous is None and label == profiles.DEFAULT and label not in settings():
-        # Existing unconfigured defaults inherit each host's own launch permissions.
-        previous = dict(access="writes", send=True, downloads=True, aliases=[])
     previous = previous or dict(access="read", send=False, downloads=False, aliases=[])
     names = previous["aliases"] if suggested is None else _names(suggested)
     response = _ask(f"Aliases separated by commas [{', '.join(names) or 'none'}]. Type - to clear.")
     if response:
         names = [] if response == "-" else _names(response)
-    levels = {("read", False): "1", ("drafts", False): "2", ("writes", False): "3",
-              ("writes", True): "4", ("drafts", True): "5"}
-    access, send = choose_access(levels[previous["access"], previous["send"]])
-    files = _ask("Allow local attachment downloads? " + ("[Y/n]" if previous["downloads"] else "[y/N]"),
-                 ("", "y", "yes", "n", "no"))
-    downloads = files in ("y", "yes") if files else previous["downloads"]
+    access, send, downloads = _choose_permissions(previous)
     print(f"Share {label} ({address or 'address unavailable'}) as {', '.join(names) or label}. "
           f"Access {access}, confirmed sending {'on' if send else 'off'}, downloads {'on' if downloads else 'off'}.")
     if _ask("Apply these settings? [y/N]", ("", "y", "yes", "n", "no")) not in ("y", "yes"):

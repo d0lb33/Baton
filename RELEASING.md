@@ -54,6 +54,15 @@ The daily checker reads GitHub's latest published release. A tag alone
 cannot trigger it. Only release tags of the form `vMAJOR.MINOR.PATCH` qualify.
 Drafts and prereleases are ignored.
 
+## Homebrew revisions
+
+For a same-version rebuild, use `uv run --python 3.13 scripts/homebrew.py --revision 1`
+with the next revision number. Publish the resulting archive under its own
+tag, for example `v0.1.0-brew.1`, with `gh release create --latest=false`.
+Leave the original version tag and stable release in place. Update the tap
+with the generated formula and check `brew list --versions exchange-mail`.
+Only Homebrew detects the revision. The daily checker compares app versions.
+
 ## Local tap test
 
 From the checkout, run `uv run --python 3.13 scripts/homebrew.py --local`.

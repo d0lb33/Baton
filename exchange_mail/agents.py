@@ -150,7 +150,7 @@ def choose_access(default="1"):
     return {"1": "read", "2": "drafts", "3": "writes", "4": "writes", "5": "drafts"}[level], level in ("4", "5")
 
 
-def guided_setup(account):
+def guided_setup(account, *, agents_only=False):
     """Ask before writing any host configuration. Only called from the interactive CLI."""
     menu = {"1": "claude-desktop", "2": "claude-code", "3": "codex"}
     detected = _detected()
@@ -158,7 +158,7 @@ def guided_setup(account):
     print(f"Connect {account} mail for this Mac user across projects. Quit the selected apps first.",
           file=sys.stderr)
     if account == profiles.DEFAULT:
-        print("This registration supports multiple accounts. Choose the maximum permissions for these apps.",
+        print("Each mailbox has its own permissions, shared by all connected apps.",
               file=sys.stderr)
     for number, label in zip(menu, ("Claude Desktop", "Claude Code", "Codex")):
         print(f"  {number}  {label}" + (" (detected)" if menu[number] in detected else ""), file=sys.stderr)
@@ -177,6 +177,11 @@ def guided_setup(account):
                 hosts = [menu[n] for n in numbers]
                 break
             print("Please choose from the listed apps.", file=sys.stderr)
+        if account == profiles.DEFAULT and agents_only:
+            install(hosts, *configuration(account))
+            print("Use exchange-mail permissions to review a connected mailbox.")
+            return
+        print(f"Choose access for the {account} mailbox.", file=sys.stderr)
         access, send = choose_access()
         directory = downloads.default_directory()
         save = _ask(f"Allow saving attachments as ordinary files in {directory}? [Y/n]",
@@ -184,7 +189,9 @@ def guided_setup(account):
     except EOFError:
         print(f"Skipped agent setup. Run {retry} to connect later.")
         return
-    name, entry = configuration(account, access=access, allow_send=send,
-                                download_dir=None if save in ("n", "no") else directory)
-    install(hosts, name, entry)
+    if account == profiles.DEFAULT:
+        install(hosts, *configuration(account))
+    else:
+        install(hosts, *configuration(account, access=access, allow_send=send,
+                                      download_dir=None if save in ("n", "no") else directory))
     return access, send, save not in ("n", "no")

@@ -17,13 +17,11 @@ apps you plan to connect. Review the [formula](https://github.com/d0lb33/homebre
 before trusting it. Run these commands in Terminal.
 
 ```sh
-brew tap d0lb33/mail
-brew trust --formula d0lb33/mail/exchange-mail
 brew install d0lb33/mail/exchange-mail
 exchange-mail setup
 ```
 
-If your Homebrew version does not have the `trust` command, skip that line.
+Homebrew may ask you to trust this formula during installation.
 The formula installs both the CLI and MCP server. No checkout, Python setup
 or running Outlook app is required. For development builds and local tap
 testing, see the [release guide](RELEASING.md).
@@ -41,7 +39,7 @@ setup before opening Claude or Codex.
 2. Once signed in, choose **1** for Claude Desktop, **2** for Claude Code
    or **3** for Codex. Enter several numbers separated by commas, **A** for
    all detected apps, or press Enter to skip registration.
-3. Set the maximum mailbox access for the selected apps. Press Enter for
+3. Choose access for this mailbox across all connected apps. Press Enter for
    read-only access. Choose **2** to edit drafts, **3** to manage mail
    including deletions, **4** to also send with individual confirmation,
    or **5** for drafts and confirmed sends without other mailbox management.
@@ -54,6 +52,21 @@ setup before opening Claude or Codex.
 Reopen your apps and ask “List my Outlook accounts” to verify the connection.
 To add more mailboxes later, see [multiple accounts](#multiple-accounts).
 
+### Change mailbox permissions
+
+Run `exchange-mail permissions` or ask “Help me change permissions for
+my Work mailbox.” You can also use `exchange-mail permissions Work` with a
+label, alias or address. The `manage_permissions` MCP tool opens the same
+local review. Select a mailbox, check its address, choose access and
+downloads, then approve the summary in Terminal. Enter at the final
+prompt cancels. The agent cannot supply permissions or approve them via MCP.
+
+Changes apply to that mailbox across all connected multi-account apps
+on the next request. No restart or new sign-in is needed. Ask the agent
+to list accounts to verify. Each send still requires separate confirmation.
+
+### Register additional apps
+
 Use `exchange-mail setup --agents-only` to register apps without signing in.
 Use `exchange-mail setup --skip-agents` to sign in without registering apps.
 An existing multi-account server can see the default login unless you disconnect it.
@@ -62,14 +75,13 @@ For scripts you can register specific apps directly, for example
 
 ```sh
 exchange-mail-mcp --install-agents claude-desktop
-exchange-mail-mcp --allow-writes --allow-send --install-agents codex claude-code
+exchange-mail-mcp --install-agents codex claude-code
 ```
 
-Both `--install-agents` and `--print-config` use the same download folder.
-Override it with `--download-dir PATH` or omit file export with `--no-downloads`.
-Existing registrations and direct server launches still require an explicit
-`--download-dir` to enable local export. The CLI's `download` command defaults
-to the same folder and accepts `--dir PATH`.
+Manage downloads per mailbox with `exchange-mail permissions`.
+The default destination is `~/Downloads/Exchange Mail`. Override it
+with `--download-dir PATH`. Setting a directory alone grants no mailbox access.
+The CLI's `download` command accepts `--dir PATH`.
 
 The installer checks for conflicts before editing user settings. A matching
 entry is left in place. Review any conflicting server manually. For other
@@ -88,8 +100,6 @@ Uninstall the preview formula, then install the public one.
 
 ```sh
 brew uninstall exchange-mail
-brew tap d0lb33/mail
-brew trust --formula d0lb33/mail/exchange-mail
 brew install d0lb33/mail/exchange-mail
 exchange-mail --version
 ```
@@ -170,12 +180,12 @@ structured output. To save one file use `download 12 1` or
 `download 12 --attachment-id FILE_ID` with an ID from JSON attachment metadata.
 The CLI includes inline files by default and refuses to overwrite existing files.
 
-Generate a configuration for a local MCP host with file downloads and
+Generate a pinned configuration for the default mailbox with file downloads and
 mailbox edits enabled. Sending stays disabled. This prints JSON and does not change host
 settings, open the mailbox or start sync.
 
 ```sh
-./mail-mcp --allow-writes --download-dir "$PWD/downloads" --print-config
+./mail-mcp --account default --allow-writes --download-dir "$PWD/downloads" --print-config
 ```
 
 Merge the printed server entry into the host's `mcpServers` object. Look for
@@ -260,7 +270,7 @@ keeps its original syntax.
 | `delete_folder` | `{"folder":"Projects/Old"}` |
 | `delete_folders` | `{"folders":["Projects/Old","Reports"]}` |
 
-The four MCP delete tools require `--allow-writes`. After reviewing the
+The four MCP delete tools require manage-mail access. After reviewing the
 preview, repeat the selection with `"preview":false` and, when intended,
 `"include_contents":true` for folders. The server requests one user decision
 for the selection through the host form or Mac fallback. Declining, timing
@@ -318,13 +328,14 @@ mailboxes or permanent deletion can break recall.
 The standard live MCP server works with zero or more connected mailboxes.
 The original `default` login remains available. Other saved CLI profiles
 stay private until you connect them. Connected mailboxes are shared with
-all multi-account servers using the same local state directory. Each app's
-launch permissions limit what it can do, even if you grant a profile more.
+all multi-account servers using the same local state directory. Each mailbox has
+one access setting across these apps.
 
 | Ask in chat | What happens |
 | --- | --- |
 | “Which Outlook accounts can you use?” | `list_accounts` reads connected labels, addresses, aliases and permissions locally. It does not check Exchange access. |
 | “Connect my University mailbox as campus.” | `add_account` opens local setup for a new login or an existing CLI profile. |
+| “Change my University mailbox permissions.” | `manage_permissions` opens a local review for that mailbox. |
 | “Call my default mailbox University and School.” | `manage_account` with `edit` opens a local review of aliases and permissions. |
 | “Sign back into University.” | `manage_account` with `reauthenticate` starts Microsoft sign-in locally. |
 | “Disconnect University.” | `manage_account` with `disconnect` asks before removing multi-account access. The CLI login, caches and separately pinned servers remain. |
@@ -354,7 +365,7 @@ Reads accept a unique address or alias. For writes, sends and file exports
 use the canonical label returned by `list_accounts`. Make one call per
 mailbox and keep message IDs and drafts paired with that account. If the
 sender or recipient is unclear, ask before drafting. The tool catalog
-shows the server's maximum features. Check each account's `mail_status`
+lists all supported actions. Each call checks the selected mailbox. Check each account's `mail_status`
 for actual capabilities. Alias and permission settings are encrypted locally.
 
 Each profile has a separate sign-in, provider directory and sync worker.
@@ -423,7 +434,7 @@ in Outlook. These commands never send.
 5. Read the draft back with `read_message` and check its thread, recipients
    and attachments. The user sends the message manually from Outlook.
 
-Enable `--allow-drafts` or `--allow-writes` for steps 3 and 4. New messages
+Enable draft editing for steps 3 and 4. New messages
 use `create_draft` with optional `to`, `cc` and `bcc` arrays. Draft edits
 replace the full body, including any quote, and verify that recipients
 and the conversation are unchanged. To preserve a formatted quote during
@@ -665,11 +676,11 @@ It builds a fresh environment from `uv.lock`, runs the offline tests, then
 switches the `current` link. Failed builds leave the active release alone.
 
 Point each host at the **absolute** launcher path printed by `status`.
-Choose its permissions using the table below. For example, to enable
-reading, drafts and confirmed sends, use the following arguments.
+Use these arguments for multi-account access, then choose permissions
+for each mailbox with `./mail permissions`.
 
 ```json
-["--hx-session", "live", "--allow-drafts", "--allow-send", "--confirmation", "auto"]
+["--hx-session", "live"]
 ```
 
 - [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) defaults to
@@ -708,15 +719,15 @@ and owns the connection. Running the launcher directly waits for JSON-RPC
 on standard input. Use `./mail-mcp --help` to check the installation.
 
 For a client that accepts JSON configuration, replace the path below with
-the absolute path printed by `pwd` plus `/mail-mcp`. This example enables
-reading mail and saving unsent drafts.
+the absolute path printed by `pwd` plus `/mail-mcp`. This example uses
+per-mailbox settings.
 
 ```json
 {
   "mcpServers": {
     "outlook": {
       "command": "/absolute/path/to/exchange-mail-mcp/mail-mcp",
-      "args": ["--hx-session", "live", "--allow-drafts"]
+      "args": ["--hx-session", "live"]
     }
   }
 }
@@ -724,9 +735,9 @@ reading mail and saving unsent drafts.
 
 | Launcher arguments | Access |
 | --- | --- |
-| None or `--hx-session live` | Multi-account server with local setup and read-only mail access |
+| None or `--hx-session live` | Multi-account server with local setup and per-mailbox permissions |
 | `--account NAME` | Pin to one CLI login and disable account management |
-| `--download-dir DIRECTORY` | Enable local file export under this directory, including in read-only mailbox modes |
+| `--download-dir DIRECTORY` | Set the folder for permitted downloads or enable exports for a pinned server |
 | `--allow-drafts` | Also create, reply, reply all, edit unsent drafts and manage draft attachments |
 | `--allow-writes` | Drafts, moves, read state, folder creation, rename and move to Deleted Items, flags and categories |
 | `--allow-send` | Add to either write mode to request confirmation for each eligible draft |
@@ -735,6 +746,8 @@ reading mail and saving unsent drafts.
 | `--hx-cache` | Read-only offline access to the selected account's previously synced mail |
 | `--hx` | Read-only offline access to the imported Hx snapshot |
 
+The `--allow-*` flags and `--no-downloads` are for explicit single-account
+configurations. Pinned servers have independent launch settings.
 On a multi-account server, call `list_accounts` first and add the chosen
 `account` to the mail examples below. On a pinned server that only shows
 `mail_status`, call it for a diagnostic and sign in through the CLI.
@@ -774,7 +787,7 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   mailbox only. Use `list_changes` with a separate cursor for each other account.
   Starting MCP alone does not start a mailbox worker.
 - `create_folder`, `rename_folder`, `set_flag` and `set_category` require
-  `--allow-writes`.
+  manage-mail access.
 - [Delete tools](#delete-messages-or-folders-in-batches) default to preview
   and require confirmation to move a selection to Deleted Items.
 - `list_messages` reads the current provider window. Check `coverage.partial`
@@ -803,10 +816,11 @@ for isolated MCP client, stdio, SQLite and simulated provider checks.
 
 ### Confirming a send
 
-Generate a configuration with sending enabled for a trusted interactive client.
+Choose option 4 or 5 in `exchange-mail permissions` for the mailbox.
+For a separate pinned server, generate a configuration with sending enabled.
 
 ```sh
-./mail-mcp --allow-drafts --allow-send --confirmation auto --print-config
+./mail-mcp --account default --allow-drafts --allow-send --confirmation auto --print-config
 ```
 
 1. Save a new draft with one To address or a direct reply with a verified

@@ -47,8 +47,10 @@ def dependencies(arch):
         yield package["name"], (wheel["url"], wheel["hashes"]["sha256"])
 
 
-def formula(archive, local=False):
-    source = archive.as_uri() if local else f"{REGISTRY}/v{VERSION}/{archive.name}"
+def formula(archive, local=False, revision=0):
+    suffix = f"-brew.{revision}" if revision else ""
+    source = archive.as_uri() if local else f"{REGISTRY}/v{VERSION}{suffix}/{archive.name}"
+    revision_line = f"\n  revision {revision}" if revision else ""
     wheels = dict(dependencies("arm64"))
     lines = [f'''class ExchangeMail < Formula
   desc "Outlook Hx CLI and local MCP server"
@@ -56,7 +58,7 @@ def formula(archive, local=False):
   url "{source}"
   version "{VERSION}"
   sha256 "{sha256(archive.read_bytes()).hexdigest()}"
-  license "MIT"
+  license "MIT"{revision_line}
 
   depends_on "python@3.13"
   depends_on arch: :arm64
@@ -90,6 +92,7 @@ def formula(archive, local=False):
       Reopen the selected apps and ask to list your Outlook accounts.
 
       Already signed in? Register more apps with exchange-mail setup --agents-only.
+      Change access for a mailbox at any time with exchange-mail permissions.
       For manual configuration, run exchange-mail-mcp --print-config.
       Check for releases with exchange-mail check-update.
     EOS
@@ -98,6 +101,7 @@ def formula(archive, local=False):
   test do
     assert_match version.to_s, shell_output("#{bin}/exchange-mail --version")
     assert_match version.to_s, shell_output("#{bin}/exchange-mail-mcp --version")
+    assert_match "mailbox", shell_output("#{bin}/exchange-mail permissions --help")
     system libexec/"bin/python", "-I", "-c", "import hx_live, sqlcipher3"
   end
 end
@@ -132,10 +136,14 @@ def local_tap(out, recipe):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--local", action="store_true", help="generate a local Git tap for this Mac")
+    parser.add_argument("--revision", type=int, default=0, help="Homebrew revision for the same public version")
     args = parser.parse_args()
-    out = ROOT / "dist" / "homebrew" / VERSION
+    if args.revision < 0 or (args.revision and args.local):
+        parser.error("Use a positive revision for a public build only.")
+    build = f"{VERSION}-brew.{args.revision}" if args.revision else VERSION
+    out = ROOT / "dist" / "homebrew" / build
     out.mkdir(exist_ok=True, parents=True)
-    archive = out / f"exchange-mail-{VERSION}.tar.gz"
+    archive = out / f"exchange-mail-{build}.tar.gz"
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["uv", "build", "--wheel", "--all-packages", "--out-dir", tmp], cwd=ROOT, check=True)
         wheels = sorted(Path(tmp).glob("*.whl"))
@@ -147,7 +155,7 @@ def main():
     if args.local:
         local_tap(out, formula(archive, local=True))
     else:
-        (out / "exchange-mail.rb").write_text(formula(archive))
+        (out / "exchange-mail.rb").write_text(formula(archive, revision=args.revision))
     print(out)
 
 

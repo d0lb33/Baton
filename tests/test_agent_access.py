@@ -198,7 +198,7 @@ class AgentAccess(unittest.TestCase):
         self.assertEqual(len(json.loads(out.getvalue())["result"]), 2)
         out = io.StringIO()
         with redirect_stdout(out):
-            mcp_server.main(["--print-config", "--allow-writes", "--download-dir", str(self.out)])
+            mcp_server.main(["--account", "default", "--print-config", "--allow-writes", "--download-dir", str(self.out)])
         config = json.loads(out.getvalue())["mcpServers"]["outlook"]
         self.assertTrue(Path(config["command"]).is_absolute())
         self.assertIn("--allow-writes", config["args"])

@@ -69,6 +69,8 @@ Reads preserve unread status. Use --json before the command for structured outpu
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-update", help="check the local Homebrew tap or the daily GitHub release cache")
     commands.add_parser("accounts", help="list saved login labels without opening mail")
+    permissions = commands.add_parser("permissions", help="review and change one mailbox's MCP permissions")
+    permissions.add_argument("mailbox", nargs="?", help="connected mailbox label, alias or address")
     manage = commands.add_parser("manage", help="review a profile for multi-account MCP access in Terminal")
     manage.add_argument("action", choices=managed.ACTIONS, nargs="?", default="edit")
     manage.add_argument("--aliases", help="suggest comma-separated aliases for local review")
@@ -865,6 +867,16 @@ def main():
             print(info["command"])
             print("After upgrading, quit and reopen your MCP apps.")
         return
+    if args.command == "permissions":
+        if args.json or args.hx_mode or args.hx_cache or args.hx_session or not sys.stdin.isatty():
+            raise MailError("Run exchange-mail permissions in an interactive terminal.", code="invalid_mode")
+        if args.account != profiles.DEFAULT and args.mailbox:
+            raise MailError("Choose just one mailbox.", code="invalid_arguments")
+        try:
+            return managed.permissions(args.mailbox or (args.account if args.account != profiles.DEFAULT else None))
+        except EOFError:
+            print("Mailbox permissions unchanged.")
+            return
     if args.command == "accounts":
         names = profiles.inventory()
         print(json.dumps({"source": "local", "result": names}) if args.json else
@@ -927,7 +939,7 @@ def run(args):
                 raise MailError("Agent setup requires an interactive terminal.", code="invalid_mode")
             if profiles.active != profiles.DEFAULT and not auth.SESSION.is_file():
                 raise MailError("Run setup to sign in before connecting a pinned profile.", code="login_required")
-            return agents.guided_setup(profiles.active)
+            return agents.guided_setup(profiles.active, agents_only=True)
         offer_agents = interactive and not args.skip_agents and not auth.SESSION.is_file()
         args.client_id = setup_client_id(args)
     if args.command in ("daemon", "changes") or (args.command == "watch" and args.live):

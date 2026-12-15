@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0 · Homebrew revision 1 · 2026-12-15
+
+- Change access, confirmed sending and downloads independently for each
+  mailbox with `exchange-mail permissions` or the `manage_permissions` MCP tool.
+- Review and approve changes in Terminal. Existing connections pick up
+  the new permissions on the next request.
+- For a fresh installation, run `exchange-mail setup`. If replacing an early
+  registration with app access flags, remove its Outlook MCP entry and run
+  `exchange-mail setup --agents-only`. Restart those apps after registration.
+- Homebrew reports `0.1.0_1`. The application stays at `0.1.0`, so use
+  `brew update && brew upgrade d0lb33/mail/exchange-mail` to get this revision.
+
 ## 0.1.0 · 2026-12-15
 
 First public release of Exchange Mail MCP for Apple Silicon Macs.

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from exchange_mail import MailError, agents, auth, profiles
+from exchange_mail import MailError, agents, auth, managed, profiles
 import mail_cli
 
 
@@ -62,7 +62,7 @@ class SetupTests(unittest.TestCase):
         args = json.loads(paths["claude-desktop"].read_text())["mcpServers"]["outlook"]["args"]
         self.assertFalse(any(a.startswith("--allow-") for a in args))
         folder = Path.home() / "Downloads/Exchange Mail"
-        self.assertEqual(args[-2:], ["--download-dir", str(folder.resolve())])
+        self.assertEqual(args, ["--hx-session", "live"])
         self.assertEqual(mail_cli.cli().parse_args(["download", "1"]).dir, folder)
         self.assertFalse(folder.exists())
         self.assertFalse(paths["claude-code"].exists() or paths["codex"].exists())
@@ -79,10 +79,24 @@ class SetupTests(unittest.TestCase):
         self.invoke("setup", "--agents-only", text="1,2\n2\nno\n")
         for host in ("claude-desktop", "claude-code"):
             args = json.loads(agents._paths()[host].read_text())["mcpServers"]["outlook"]["args"]
-            self.assertIn("--allow-drafts", args)
+            self.assertEqual(args, ["--hx-session", "live"])
             self.assertNotIn("--allow-send", args)
             self.assertNotIn("--download-dir", args)
         self.token.assert_not_called()
+
+    def test_setup_saves_permissions_only_on_mailbox_and_more_apps_inherit_them(self):
+        def login(*args, **kwargs):
+            auth._save(dict(account="example", cache="{}"))
+        self.token.side_effect = login
+        self.invoke("setup", text="\n1\n5\nn\nschool\n")
+        self.invoke("setup", "--agents-only", text="2\n")
+        self.assertNotIn("Mailbox access", self.errors.getvalue())
+        for host in ("claude-desktop", "claude-code"):
+            args = json.loads(agents._paths()[host].read_text())["mcpServers"]["outlook"]["args"]
+            self.assertEqual(args, ["--hx-session", "live"])
+        row, = managed.accounts()
+        self.assertEqual((row["aliases"], row["access"], row["send"], row["downloads"]),
+                         (["school"], "drafts", True, False))
 
     @patch.object(agents, "guided_setup")
     def test_wizard_only_after_successful_interactive_setup(self, wizard):

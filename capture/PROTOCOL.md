@@ -33,7 +33,8 @@ Push notifications → sync worker → fresh window + change journal → MCP
   Some CLI commands call the client directly. The MCP bridge separately
   gates editing, downloads and sending. Its multi-account mode binds
   the selected profile inside the serialized request and checks mailbox
-  identity before a live operation. The account tools use
+  identity before a live operation. Each request rechecks mailbox permissions.
+  `manage_permissions` starts a user review in Terminal. The account tools use
   [local settings](../exchange_mail/managed.py) and have no Hx commands.
 - [HxClient](../exchange_mail/hx_client.py) coordinates operations,
   readbacks and storage. [hx_wire.py](../exchange_mail/hx_wire.py) builds

@@ -31,7 +31,7 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
         self.peers = {}
         entry = Mock()
         entry.load.return_value = lambda: self.peers[profiles.active].open()
-        self.bridge = AccountBridge(access="writes", allow_send=True, download_dir=self.root / "downloads")
+        self.bridge = AccountBridge(download_dir=self.root / "downloads")
         self.open_terminal = Mock(return_value=Mock(returncode=0))
         for guard in (patch.multiple(auth, STATE=self.root, SESSION=self.root / "session.json"),
                       patch.object(mcp_server, "connect", side_effect=lambda: connect(self.root)),
@@ -166,7 +166,7 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
         managed.disconnect("default")
         self.assertFalse(self.accounts())
 
-    def test_per_profile_and_host_ceiling_and_stale_identity(self):
+    def test_per_profile_access_across_apps_and_stale_identity(self):
         identity = self.save("schoolmail")
         managed.share("schoolmail", identity, ["college"], "read", False, False)
         result = self.bridge.call("mail_status", {"account": "schoolmail"})["result"]
@@ -177,11 +177,11 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(MailError):
                 self.bridge.call(tool, {"account": "schoolmail"})
         managed.share("schoolmail", identity, ["campus"], "writes", True, True)
-        limited = AccountBridge(access="drafts")
-        result = limited.call("mail_status", {"account": "campus"})["result"]
+        second_app = AccountBridge()
+        result = second_app.call("mail_status", {"account": "campus"})["result"]
         self.assertIn("create_draft", result["tools"])
         for tool in ("move_message", "send_draft", "download_attachments"):
-            self.assertNotIn(tool, result["tools"])
+            self.assertIn(tool, result["tools"])
         for args in ({}, {"account": "unknown"}, {"account": "college"}, {"account": ""}):
             with self.assertRaises(MailError):
                 self.bridge.call("mail_status", args)
@@ -254,3 +254,79 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
             self.cli("manage", "connect", text="y\n\n\n\n\nn\n")
         self.assertEqual(self.accounts(), [])
         self.assertTrue(auth.SESSION.is_file())
+
+    async def test_permissions_on_same_connection_per_mailbox_and_no_agent_approval(self):
+        self.save("default")
+        managed.share("work", self.save("work"), ["office"], "read", False, False)
+        async with connected(create_server(self.bridge)) as client:
+            tool = next(t for t in (await client.list_tools()).tools if t.name == "manage_permissions")
+            self.assertFalse(tool.annotations.readOnlyHint)
+            self.assertEqual(tool.inputSchema["required"], [])
+            for bad in ({"send": True}, {"access": "writes"}, {"account": "missing"}, {"confirm": True}):
+                self.assertTrue((await client.call_tool("manage_permissions", bad)).isError)
+            self.open_terminal.assert_not_called()
+            with patch.object(sys, "platform", "darwin"):
+                result = await client.call_tool("manage_permissions", {"account": "Office"})
+            self.assertEqual(result.structuredContent["result"]["status"], "awaiting_user")
+            self.assertTrue(self.open_terminal.call_args.args[0][-1].endswith(" permissions work"))
+            self.assertTrue(all(r["access"] == "read" and not r["send"] for r in self.accounts()))
+            self.cli("permissions", "office", text="5\ny\ny\n")
+            result = (await client.call_tool("list_accounts", {})).structuredContent["result"]
+            self.assertEqual(result["permission_scope"], "mailbox")
+            self.assertNotIn("maximum_access", result)
+            default, work = result["accounts"]
+            self.assertEqual((default["access"], default["send"], default["downloads"]), ("read", False, False))
+            self.assertEqual((work["access"], work["send"], work["downloads"]), ("drafts", True, True))
+            self.assertEqual(work["aliases"], ["office"])
+            status = (await client.call_tool("mail_status", {"account": "work"})).structuredContent["result"]
+            self.assertIn("send_draft", status["tools"])
+            self.assertNotIn("move_message", status["tools"])
+            self.cli("permissions", text="2\n1\nn\ny\n")
+            for name in ("send_draft", "create_draft", "download_attachments"):
+                reply = await client.call_tool(name, {"account": "work"})
+                self.assertEqual(reply.structuredContent["error"], "tool_unavailable")
+            self.assertFalse(self.peers["work"].operations)
+
+    def test_permissions_require_local_approval_and_preserve_session(self):
+        self.save("default")
+        original = auth.SESSION.read_bytes()
+        for text in ("", "\n", "1\n4\ny\n", "1\n4\ny\n\n", "1\n4\ny\nn\n"):
+            self.cli("permissions", text=text)
+            self.assertFalse(managed._file().exists())
+        self.cli("permissions", "default", text="2\nn\ny\n")
+        self.assertEqual(self.accounts()[0]["access"], "drafts")
+        self.assertEqual(auth.SESSION.read_bytes(), original)
+        for options in (["--json"], ["--hx"], ["--offline"]):
+            with self.assertRaises(MailError):
+                self.cli(*options, "permissions", text="1\n4\ny\ny\n")
+        with patch("sys.argv", ["exchange-mail", "permissions"]), patch("sys.stdin", StringIO("1\n4\ny\ny\n")):
+            with self.assertRaises(MailError):
+                mail_cli.main()
+        self.assertEqual(self.accounts()[0]["access"], "drafts")
+
+    def test_permissions_fallback_and_disconnected_profile(self):
+        self.save("work")
+        with patch.object(sys, "platform", "darwin"):
+            self.open_terminal.side_effect = OSError()
+            result = self.bridge.call("manage_permissions", {})["result"]
+        self.assertEqual(result["terminal_command"], "exchange-mail permissions")
+        self.cli("permissions", text="1\n4\ny\ny\n")
+        self.assertFalse(self.accounts())
+        self.assertNotIn("manage_permissions", [t["name"] for t in mcp_server.MailBridge().list_tools()])
+
+    def test_permissions_recheck_after_concurrent_change(self):
+        identity = self.save("work")
+        managed.share("work", identity, [], "read", False, False)
+        def change():
+            managed.disconnect("work")
+            return "y"
+        with patch("builtins.input", side_effect=lambda: next(answers)):
+            def prompts():
+                yield "4"
+                yield "y"
+                yield change()
+            answers = prompts()
+            with self.assertRaises(MailError) as error:
+                self.cli("permissions", "work", text="")
+        self.assertEqual(error.exception.code, "account_conflict")
+        self.assertFalse(self.accounts())

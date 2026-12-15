@@ -40,13 +40,12 @@ class AgentRegistration(unittest.TestCase):
                 self.assertIs(data["unrelated"], True)
                 servers = data["mcpServers"]
             self.assertEqual(servers["other"]["command"], "other")
-            self.assertEqual(servers["outlook"]["args"][-4:], [
-                "--hx-session", "live", "--download-dir", str((Path.home() / "Downloads/Exchange Mail").resolve())])
+            self.assertEqual(servers["outlook"]["args"], ["--hx-session", "live"])
             self.assertNotIn("--allow-writes", servers["outlook"]["args"])
 
     @patch("builtins.print")
     def test_explicit_download_controls(self, output):
-        mcp_server.main(["--install-agents", "claude-desktop", "--no-downloads"])
+        mcp_server.main(["--account", "default", "--install-agents", "claude-desktop", "--no-downloads"])
         mcp_server.main(["--install-agents", "claude-code", "--download-dir", "~/Custom"])
         def args(host):
             return json.loads(self.paths[host].read_text())["mcpServers"]["outlook"]["args"]
