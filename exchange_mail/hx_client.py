@@ -13,7 +13,7 @@ import time
 from typing import Callable
 
 from . import MailError, compose, drafts, hx, hx_attachments, hx_wire, hx_search, message_refs, profiles
-from . import bulk, send_confirmation
+from . import bulk, read_cache, send_confirmation
 from .cache import Mailbox, hx_account
 from .hx_flows import is_mail_document
 
@@ -162,6 +162,10 @@ class HxClient:
             {k: v for k, v in args.items() if k not in ("limit", "offset")}, sort_keys=True
         ).encode()).hexdigest()
         if source == "auto" and not args["offset"]:
+            local = read_cache.search(self, args)
+            if local:
+                rows, self.search_coverage = local
+                return "hx-cache", rows
             try:
                 cached = self.cache.search(**dict(args, limit=args["limit"] + 1), outlook=True)
             except MailError as exc:
@@ -169,8 +173,8 @@ class HxClient:
                     raise
                 cached = []
             recent = db.execute("""
-                SELECT ids,fetched FROM hx_query_results WHERE account=? AND digest=? AND fetched>?
-            """, (*key, time.time() - 120)).fetchone()
+                SELECT ids,fetched FROM hx_query_results WHERE account=? AND digest=? AND fetched>? AND fetched<=?
+            """, (*key, time.time() - 120, time.time())).fetchone()
             if recent and cached and len(cached) <= args["limit"]:
                 ids = json.loads(recent["ids"])
                 by_id = {m["local_id"]: m for m in cached}
@@ -240,6 +244,9 @@ class HxClient:
 
     def _call(self, request, root):
         self.require(root)
+        if root not in ("4.30", "13.31", "2.34", "32.36"):
+            # Invalidate before an attempted mutation, including uncertain outcomes.
+            read_cache.invalidate(self.cache)
         try:
             reply = self._exchange(request)
         except MailError:
@@ -272,6 +279,8 @@ class HxClient:
                          for f in raw.get("files", ()) if hx_attachments.metadata(f)}
                 local = self.cache._store(msg.get("folder", "unknown"), msg, full=True,
                                           reuse_body="detail_key" not in raw)
+                if ("detail_key" in raw and "body" in msg) or msg.get("change_key"):
+                    read_cache.remember_detail(self.cache, local)
                 staged.append((local, raw, msg, files))
         for key, folder in folders:
             folder_id = folder["folder_id"]
@@ -365,7 +374,10 @@ class HxClient:
             raise MailError("Offset is beyond the provider's current page. More mail may exist.",
                             code="hx_page_unavailable")
         rows = self.cache.search(folder=folder, limit=limit, offset=offset, local_ids=self._items)
-        return self._references_for_rows(rows)
+        result = self._references_for_rows(rows)
+        if not offset:
+            read_cache.remember_window(self.cache, folder, (r["local_id"] for r in result))
+        return result
 
     def _references_for_rows(self, rows):
         """Include portable IDs only on live results, outside the stored summaries."""

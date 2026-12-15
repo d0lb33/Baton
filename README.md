@@ -45,9 +45,13 @@ setup before opening Claude or Codex.
    or **5** for drafts and confirmed sends without other mailbox management.
 4. Press Enter to allow attachment downloads to `~/Downloads/Exchange Mail`,
    or enter **n** to disable file export. Saved files are outside the
-   encrypted cache. Setup itself downloads nothing.
+   encrypted cache. File export and background caching are separate choices.
 5. If you connected apps, optionally give the first mailbox a name such as
    `Work` or `School`. Its CLI label stays `default`.
+6. Choose a [sync mode](#background-inbox-updates) for this mailbox.
+   Background Inbox and 30 days of history are suggested. Confirm in
+   Terminal to start automatic sync. Pressing Enter at final approval
+   leaves sync unchanged.
 
 Reopen your apps and ask “List my Outlook accounts” to verify the connection.
 To add more mailboxes later, see [multiple accounts](#multiple-accounts).
@@ -505,15 +509,18 @@ The tool cannot verify a complete server inventory or remove stale messages.
 
 The live CLI and MCP `search_mail` accept three sources.
 
-- `server` (default) runs the Outlook query and caches results.
+- `server` (CLI default) runs the Outlook query and caches results.
 - `local` searches downloaded data only. `--hx-cache search` also works offline.
   SQLite uses a trigram index when available. Supported filters include
   `from:`, `to:`, `subject:`, `body:`, `attachment:`, `hasattachment:`,
   `isread:`, `received:` and `sent:`. Combine phrases with parentheses and
   uppercase `AND`, `OR`, `NOT`. Local matching uses case-insensitive substrings
   and UTC dates. Missing fields, bodies and attachment names limit matches.
-- `auto` reuses a complete first page confirmed by Outlook within two minutes
-  when the local IDs still match. Otherwise it asks Outlook, including for
+- `auto` (MCP default) can search a recent folder window for date-bounded
+  queries when the window spans the start date and bodies are cached.
+  These results carry `window_only` and partial coverage. It can also reuse
+  a complete first page confirmed by Outlook within two minutes when the
+  local IDs still match. Otherwise it asks Outlook, including for
   unsupported local syntax, empty results and subsequent pages. Use `local`
   to keep query text on this computer.
 
@@ -577,6 +584,49 @@ and Outlook before taking further action.
 
 ### Background Inbox updates
 
+Run `exchange-mail sync-settings` or ask “Help me keep my Work Inbox in
+sync.” The `manage_sync` tool opens the same review in Terminal. You can
+also specify a mailbox with `exchange-mail sync-settings Work`. New sign-ins
+and accounts added through chat offer this choice during setup.
+
+| Mode | What runs |
+| --- | --- |
+| 1 · On demand | No automatic job. Read mail when requested. |
+| 2 · Background Inbox | Subscribe to Inbox changes and cache recent summaries and bodies. |
+| 3 · Extended | Also refresh Sent Items, Drafts or the folder paths or IDs you enter. |
+
+The first background choice suggests 30 days of history and attachments
+on demand. Choose 7, 30, 90 or 365 days, or all available history. This
+controls how far back to fetch, not automatic deletion. The recent window
+can include older messages. History runs in resumable batches and catches
+up by UTC date. Search and folder windows can miss mail. Check for skipped
+hits, missing bodies and errors. All history can take hours and substantial
+disk space. Optional attachment caching stores bytes in SQLCipher. Exporting
+ordinary files still needs separate download permission.
+
+Only local confirmation starts a per-mailbox macOS LaunchAgent shared by
+all your apps. It starts at login, runs with the apps closed and requests a
+restart after a crash. The Mac must be awake, online and signed in. Inbox
+uses push with a 30-second polling fallback. Extra folders use scheduled
+refreshes roughly every 90 seconds, subject to connectivity and workload.
+Mail arrival alone does not start an AI chat.
+
+| Ask the agent | Tool |
+| --- | --- |
+| “How current is my Work Inbox?” | `sync_status` shows local worker health, recent checks, history progress and approximate cached payload size. |
+| “Refresh my Work Inbox now.” | `sync_now` refreshes the recent Inbox summary window once. |
+| “Turn off automatic sync for Work.” | `manage_sync` opens the local review. Choose 1 and confirm. |
+
+To check the worker in Terminal use `exchange-mail daemon status` or
+`exchange-mail --account work daemon status` with the saved CLI label.
+After a sign-in error, sign in again and reapply sync settings. Before
+uninstalling, choose on demand for each enabled mailbox to remove its login
+job. Stopping a manual daemon alone does not change login settings.
+Disconnecting a mailbox from managed apps removes its automatic job.
+Existing installations stay on demand until you opt in.
+
+#### Manual worker for testing
+
 ```sh
 ./mail daemon start --push-only
 ./mail daemon status
@@ -587,8 +637,7 @@ and Outlook before taking further action.
 
 The daemon and `watch --live` use the installed `live` Hx provider by
 default. Choose one worker for the mailbox. The daemon runs independently
-of Outlook and MCP until stopped or the computer shuts down. No login
-service is installed. Check `running`, `mode`, `checked_at` and `error` after
+of Outlook and MCP until stopped or the computer shuts down. These manual commands install no login service. Check `running`, `mode`, `checked_at` and `error` after
 starting. The first status may still say `starting`. After a login change,
 restart the worker. Transient connection failures trigger delayed retries.
 
@@ -760,8 +809,11 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   download access, latest event cursor and up to 20 recent window checks.
   It does not start a sync.
 - On a live server, `list_messages`, `list_folders`, `read_message` and
-  `read_messages` accept `"source":"local"` to use SQLite. Results may be stale
-  or incomplete. Use `"source":"live"` for current data.
+  `read_messages` default to `"source":"auto"`. They reuse verified local
+  data for up to two minutes and fetch missing or stale data from Exchange.
+  Batches can combine cached and live reads. A folder listing uses only IDs
+  observed in a recent window. Use `"source":"live"` for a fresh check or
+  `"source":"local"` for potentially stale or incomplete cached data.
 - `read_messages` accepts up to 25 distinct IDs, for example
   `{"local_ids":[12,15],"limit":2048}`. Follow a long body with `read_message`
   using its `next_offset`. Use `include_links` to see the link targets.
@@ -792,7 +844,7 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   and require confirmation to move a selection to Deleted Items.
 - `list_messages` reads the current provider window. Check `coverage.partial`
   before concluding that a folder is empty or that all mail was retrieved.
-- `search_mail` uses Outlook server search with the live provider. Example
+- `search_mail` uses automatic search. Force Outlook with `"source":"server"`. Example
   arguments are `{"query":"budget","folder":"Archive","received_after":"2025-01-01","has_attachments":true}`.
   Optional fields include `sender`, `subject`, `received_before`, `unread_only`,
   `limit` and `offset`. Follow `coverage.next_offset` with the same filters.
@@ -1161,7 +1213,7 @@ data when supplying them to a model.
   account-specific rows. SQLCipher encrypts both the mailbox and separate
   reference databases, including message bodies, cached attachments,
   search indexes and database journal pages. Private folder metadata and
-  daemon status use authenticated encryption. SQLite temporary storage
+  sync settings and daemon status use authenticated encryption. SQLite temporary storage
   stays in memory.
 - Unlock Keychain if access is denied. No plaintext fallback is available.
   Reinstalling the package with the same state directory preserves the keys.

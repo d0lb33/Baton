@@ -270,7 +270,7 @@ class HxTools:
     def list_tools(self):
         return [dict(name=name, **deepcopy(tool)) for name, tool in self._enabled.items()]
 
-    def call_tool(self, name, arguments, *, check_cancelled=None, confirm_delete=None):
+    def call_tool(self, name, arguments, *, check_cancelled=None, confirm_delete=None, cached_reads=None):
         if isinstance(name, str) and name in self._unsupported:
             self.client.require_tool(name)
         if not isinstance(name, str) or name not in self._enabled:
@@ -305,6 +305,9 @@ class HxTools:
             reader = HxTools(self.cache) if local_only else self
             stopped = False
             for local in args["local_ids"]:
+                if cached_reads and local in cached_reads:
+                    result.append(cached_reads[local])
+                    continue
                 if stopped:
                     result.append(dict(local_id=local, error="skipped", message="Stopped after a read error."))
                     continue

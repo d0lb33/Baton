@@ -93,6 +93,8 @@ def formula(archive, local=False, revision=0):
 
       Already signed in? Register more apps with exchange-mail setup --agents-only.
       Change access for a mailbox at any time with exchange-mail permissions.
+      To choose background sync and history for a mailbox, run exchange-mail sync-settings.
+      Choose on demand in sync-settings before uninstalling to remove login jobs.
       For manual configuration, run exchange-mail-mcp --print-config.
       Check for releases with exchange-mail check-update.
     EOS
@@ -102,7 +104,8 @@ def formula(archive, local=False, revision=0):
     assert_match version.to_s, shell_output("#{bin}/exchange-mail --version")
     assert_match version.to_s, shell_output("#{bin}/exchange-mail-mcp --version")
     assert_match "mailbox", shell_output("#{bin}/exchange-mail permissions --help")
-    system libexec/"bin/python", "-I", "-c", "import hx_live, sqlcipher3"
+    assert_match "mailbox", shell_output("#{bin}/exchange-mail sync-settings --help")
+    system libexec/"bin/python", "-I", "-c", "import hx_live, sqlcipher3, exchange_mail.background"
   end
 end
 ''')

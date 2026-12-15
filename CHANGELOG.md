@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 · 2026-12-15
+
+- Choose on-demand, background Inbox or extended folder sync for each
+  mailbox. Configure history and optional encrypted attachment caching in
+  setup or with `exchange-mail sync-settings`.
+- Use `manage_sync`, `sync_status` and `sync_now` in an MCP app. Only the
+  user can enable automatic startup in Terminal.
+- MCP reads use recent cache entries when possible. Explicit live reads
+  and server searches remain available. Send approval is unchanged.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Restart connected apps. Existing accounts stay on demand until enabled.
+  Before uninstalling, choose on demand to remove automatic login jobs.
+
 ## 0.1.0 · Homebrew revision 1 · 2026-12-15
 
 - Change access, confirmed sending and downloads independently for each

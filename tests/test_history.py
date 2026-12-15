@@ -161,3 +161,23 @@ class HistoryTest(Fixture):
             job.run(self)
         self.assertEqual(job.report()["pending"], 3)
         self.assertEqual(job.run(self)["bodies"], 3)
+
+    def test_background_resumes_and_catches_up_after_sleep(self):
+        from datetime import date
+        from threading import Event
+        from exchange_mail.background import _history
+        config = dict(start="2025-04-24", days=7, attachments=False)
+        def step():
+            return _history(self, "inbox", config, date(2025, 4, 28), Event())
+        first, busy = step()
+        self.assertTrue(busy)
+        self.assertEqual(first["requests_this_run"], 3)
+        second, busy = step()
+        self.assertTrue(busy)
+        self.assertEqual(second["state"], "finished")
+        self.source["new"] = "2025-04-27"
+        last, busy = step()
+        self.assertFalse(busy)
+        self.assertEqual((last["after"], last["before"]), ("2025-04-24", "2025-04-29"))
+        self.assertEqual(self.cache.read(4)["body"], "searchable full text")
+        self.assertEqual(step()[0]["requests_this_run"], 0)

@@ -149,6 +149,14 @@ def launch(label, action, suggested=None):
                    "Never ask for passwords, tokens or device codes in chat.")
 
 
+def launch_sync(label=None):
+    args = ["sync-settings"]
+    if label is not None:
+        args.append(profiles.normalize(label))
+    return _launch(args, {}, "Only the user can approve automatic sync in Terminal. "
+                   "When finished, call sync_status for the chosen mailbox to verify.")
+
+
 def launch_permissions(label=None):
     args = ["permissions"]
     if label is not None:
@@ -244,14 +252,16 @@ def _names(text):
 def review(action, suggested, login):
     """Only this local terminal can authorize a new mailbox or a change in access."""
     from .agents import _ask
+    from . import sync_settings
     label = profiles.active
     records = settings()
     previous = records.get(label)
     print(f"Exchange Mail · {action} · {label}")
     print("Changes apply to this mailbox across all connected multi-account apps for this Mac user.")
     if action == "disconnect":
-        if _ask("Disconnect from those apps? CLI login, cache and pinned servers stay in place. [y/N]",
+        if _ask("Disconnect from those apps and stop automatic sync? CLI login, cache and pinned servers stay in place. [y/N]",
                 ("", "y", "yes", "n", "no")) in ("y", "yes"):
+            sync_settings.disable_if_configured()
             disconnect(label)
             print(f"Disconnected {label}.")
         return
@@ -291,6 +301,8 @@ def review(action, suggested, login):
         return
     share(label, identity, names, access, send, downloads)
     print(f"Connected {label}. Ask your app to list accounts again.")
+    if action == "connect":
+        sync_settings.review(identity)
 
 
 def first_profile(permissions):

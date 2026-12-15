@@ -34,7 +34,10 @@ Push notifications → sync worker → fresh window + change journal → MCP
   gates editing, downloads and sending. Its multi-account mode binds
   the selected profile inside the serialized request and checks mailbox
   identity before a live operation. Each request rechecks mailbox permissions.
-  `manage_permissions` starts a user review in Terminal. The account tools use
+  `manage_permissions` and `manage_sync` start local reviews in Terminal.
+  `sync_status` reads local progress. `sync_now` refreshes the existing
+  Inbox window. [Automatic sync](../exchange_mail/background.py) reuses
+  the existing listener, history scanner and file transfers. The account tools use
   [local settings](../exchange_mail/managed.py) and have no Hx commands.
 - [HxClient](../exchange_mail/hx_client.py) coordinates operations,
   readbacks and storage. [hx_wire.py](../exchange_mail/hx_wire.py) builds

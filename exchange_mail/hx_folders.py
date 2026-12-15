@@ -74,6 +74,11 @@ def observe(client, updates, *, snapshot=False):
             if folder != old or snapshot:
                 changed.append((key, folder))
         if changed:
+            if snapshot:
+                db.execute("INSERT OR REPLACE INTO recent_windows VALUES(?,?,?,?)",
+                           (cache.account, "@directory", json.dumps(list(pending)), time.time()))
+            elif paths_changed:
+                db.execute("DELETE FROM recent_windows WHERE account=? AND scope='@directory'", (cache.account,))
             if paths_changed:
                 db.execute("DELETE FROM hx_query_results WHERE account=?", (cache.account,))
             if hasattr(client.references, "save_folders"):

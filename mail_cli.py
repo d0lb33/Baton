@@ -12,7 +12,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
-from exchange_mail import __version__, agents, managed, updates
+from exchange_mail import __version__, agents, managed, sync_settings, updates
 from exchange_mail import MailError, auth, bulk, deletions, downloads, drafts, message_refs, profiles, sync_service
 from exchange_mail.cache import HX_SNAPSHOT, Mailbox, connect, hx_account
 from exchange_mail.hx_session import inspect_reply, open_session
@@ -69,6 +69,10 @@ Reads preserve unread status. Use --json before the command for structured outpu
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-update", help="check the local Homebrew tap or the daily GitHub release cache")
     commands.add_parser("accounts", help="list saved login labels without opening mail")
+    settings = commands.add_parser("sync-settings", help="review background sync and history for one mailbox")
+    settings.add_argument("mailbox", nargs="?", help="connected mailbox label, alias or address")
+    worker = commands.add_parser("sync-worker", help="internal login job for a configured mailbox")
+    worker.add_argument("job")
     permissions = commands.add_parser("permissions", help="review and change one mailbox's MCP permissions")
     permissions.add_argument("mailbox", nargs="?", help="connected mailbox label, alias or address")
     manage = commands.add_parser("manage", help="review a profile for multi-account MCP access in Terminal")
@@ -835,7 +839,7 @@ def sync_command(args):
     if args.command == "daemon":
         state = sync_service.control(args.action, args.hx_session, args.folder, args.interval, args.bodies,
                                      push_only=args.push_only)
-        return emit({k: v for k, v in state.items() if k != "instance"})
+        return emit({k: v for k, v in state.items() if k not in ("instance", "identity")})
     with closing(connect()) as db:
         if args.hx_cache:
             box = Mailbox(db, hx_account(auth.session()["account"]))
@@ -867,6 +871,21 @@ def main():
             print(info["command"])
             print("After upgrading, quit and reopen your MCP apps.")
         return
+    if args.command == "sync-worker":
+        return sync_settings.run(args.job)
+    if args.command == "sync-settings":
+        if args.json or args.hx_mode or args.hx_cache or args.hx_session or not sys.stdin.isatty():
+            raise MailError("Run exchange-mail sync-settings in an interactive terminal.", code="invalid_mode")
+        try:
+            if args.account != profiles.DEFAULT:
+                if args.mailbox:
+                    raise MailError("Choose one mailbox.", code="invalid_arguments")
+                with profiles.select(args.account):
+                    return sync_settings.review(managed.current()[0])
+            return sync_settings.choose(args.mailbox)
+        except EOFError:
+            print("Sync settings unchanged.")
+            return
     if args.command == "permissions":
         if args.json or args.hx_mode or args.hx_cache or args.hx_session or not sys.stdin.isatty():
             raise MailError("Run exchange-mail permissions in an interactive terminal.", code="invalid_mode")
@@ -931,7 +950,7 @@ def run(args):
     source = HX_SNAPSHOT if args.hx_mode else None
     coverage = None
     validate_session_mode(args)
-    offer_agents = False
+    offer_agents = offer_sync = False
     if getattr(args, "setup", False):
         interactive = not args.json and sys.stdin.isatty()
         if args.agents_only:
@@ -940,7 +959,8 @@ def run(args):
             if profiles.active != profiles.DEFAULT and not auth.SESSION.is_file():
                 raise MailError("Run setup to sign in before connecting a pinned profile.", code="login_required")
             return agents.guided_setup(profiles.active, agents_only=True)
-        offer_agents = interactive and not args.skip_agents and not auth.SESSION.is_file()
+        offer_sync = interactive and not auth.SESSION.is_file()
+        offer_agents = offer_sync and not args.skip_agents
         args.client_id = setup_client_id(args)
     if args.command in ("daemon", "changes") or (args.command == "watch" and args.live):
         return sync_command(args)
@@ -1049,6 +1069,8 @@ def run(args):
             show(args.command, result)
         if offer_agents:
             managed.first_profile(agents.guided_setup(profiles.active))
+        if offer_sync and auth.SESSION.is_file():
+            sync_settings.review(managed.current()[0])
     if (isinstance(result, dict) and result.get("action") in (*bulk.TOOLS, *deletions.TOOLS)
             and result.get("ok") is False):
         raise SystemExit(1)

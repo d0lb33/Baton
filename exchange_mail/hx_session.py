@@ -137,6 +137,7 @@ def open_session(db, name, *, allow_submit=False, required_tool=None, initialize
         if expected_account is not None and client.cache.account != expected_account:
             raise MailError("The active mailbox changed. Restart the server to switch accounts.",
                             code="account_changed")
+        client.references = getattr(session, "references", None)
         if required_tool:
             client.require_tool(required_tool)
         if required_tool in {"create_reply_draft", "preview_reply", "send_draft", "create_self_draft", "send_to_self"}:

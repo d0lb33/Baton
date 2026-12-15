@@ -12,7 +12,7 @@ import time
 from contextlib import closing, contextmanager
 from uuid import uuid4
 
-from . import MailError, auth, profiles, storage
+from . import MailError, auth, profiles, read_cache, storage
 from .cache import connect
 from .hx_session import open_session
 
@@ -39,6 +39,10 @@ def record(client, folder, bodies=False):
         delta = {"entered": current.keys() - old.keys() if prior else set(),
                  "changed": {k for k in current.keys() & old.keys() if current[k][0] != old[k][0]},
                  "left_window": old.keys() - current.keys()}
+        if delta["left_window"]:
+            db.executemany("DELETE FROM recent_details WHERE message=? AND message IN "
+                           "(SELECT id FROM messages WHERE account=?)",
+                           ((int(local), box.account) for local in delta["left_window"]))
         if any(delta.values()):
             # A complete cached query can go stale even when the matching
             # message has left this window and its old row remains on disk.
@@ -56,6 +60,7 @@ def record(client, folder, bodies=False):
                     db.execute("INSERT INTO sync_change_details VALUES(?,?,?,?)",
                                (seq, before, after, destination))
         sequence = db.execute("SELECT max(seq) FROM sync_changes WHERE account=?", (box.account,)).fetchone()[0]
+    read_cache.remember_window(box, scope, versions)
     reads = 0
     if bodies:
         for local in versions:
@@ -264,7 +269,9 @@ def worker(config):
         if not acquired:
             return
         account = config.pop("account")
-        state = dict(**config, running=True, pid=os.getpid(), started=time.time(), mode="starting")
+        background = config.pop("background", None)
+        wake = threading.Event()
+        state = dict(**config, identity=account, running=True, pid=os.getpid(), started=time.time(), mode="starting")
         stop = threading.Event()
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -275,6 +282,7 @@ def worker(config):
                 if stop.is_set():
                     return
                 if "checked_at" in info:
+                    wake.set()
                     state.pop("transition", None)
                     state.pop("error", None)
                     state.pop("retry_in", None)
@@ -297,12 +305,22 @@ def worker(config):
         report({})
         thread = threading.Thread(target=work, daemon=True)
         thread.start()
+        if background:
+            from .background import maintain
+            helper = threading.Thread(target=maintain, args=(account, background, report, stop, wake), daemon=True)
+            helper.start()
         while not stop.wait(.2):
             if _read(root / "sync-stop.json").get("instance") == config["instance"]:
                 stop.set()
+        wake.set()
         thread.join(2)
+        if background:
+            helper.join(2)
         with lock:
             _write(root / "sync-status.json", dict(state, mode="stopped", running=False))
+
+        if background and state.get("error") in ("worker_error", "hx_session_error", "hx_network_error"):
+            raise MailError("Background worker failed.", code="worker_error")
 
 
 if __name__ == "__main__":

@@ -89,6 +89,14 @@ class References:
             return {hx._folder_id(key): (key, json.loads(meta))
                     for key, meta in db.execute("SELECT ref,meta FROM named_folders")}
 
+    def find_many(self, digests):
+        if not digests or not self.path.exists():
+            return {}
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT digest,ref FROM refs WHERE digest IN (SELECT value FROM json_each(?))",
+                              (json.dumps(digests),))
+            return {digest: key for digest, key in rows if digest == "hx:" + sha256(key).hexdigest()}
+
     def find(self, digest):
         if not self.path.exists():
             return None

@@ -128,7 +128,7 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
         self.peer.page_limit = 10
         msg = details(file=b"file-key")
         self.peer.initial = [msg]
-        self.peer.replies = [msg, msg, transfer(0, b"abcdef", b"file-key")]
+        self.peer.replies = [transfer(0, b"abcdef", b"file-key")]
         async with connected(create_server(MailBridge())) as client:
             data = await self.call(client, "list_messages")
             self.assertEqual(data["coverage"], {"partial": True, "page_limit": 10, "session_messages": 1})
@@ -136,10 +136,12 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
             args = {"local_id": row["local_id"]}
             body = await self.call(client, "read_message", dict(args, limit=2))
             self.assertEqual((body["result"]["body"], body["result"]["next_offset"]), ("Bo", 2))
+            self.assertEqual(body["source"], "hx-cache")
             with patch.object(self.peer, "initial_documents", side_effect=AssertionError("unexpected sync")):
                 tail = await self.call(client, "read_message", dict(args, offset=2))
             self.assertEqual((tail["source"], tail["result"]["body"]), ("hx-cache", "dy"))
             files = await self.call(client, "list_attachments", args)
+            self.assertEqual(files["source"], "hx-cache")
             args.update(attachment_id=files["result"][0]["id"], limit=3)
             first = await self.call(client, "read_attachment", args)
             self.assertEqual(first["result"]["data_base64"], "YWJj")

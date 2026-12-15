@@ -33,6 +33,10 @@ def connect(directory=STATE):
             account TEXT NOT NULL, scope TEXT NOT NULL, versions TEXT NOT NULL,
             checked_at REAL NOT NULL, PRIMARY KEY(account,scope)
         );
+        CREATE TABLE IF NOT EXISTS sync_backfill (
+            account TEXT NOT NULL, scope TEXT NOT NULL, anchor TEXT NOT NULL, days INTEGER NOT NULL,
+            since TEXT NOT NULL, until_day TEXT NOT NULL, PRIMARY KEY(account,scope,anchor,days)
+        );
         CREATE TABLE IF NOT EXISTS sync_changes (
             seq INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, scope TEXT NOT NULL,
             observed REAL NOT NULL, kind TEXT NOT NULL, local_id INTEGER NOT NULL
@@ -51,6 +55,14 @@ def connect(directory=STATE):
         CREATE INDEX IF NOT EXISTS by_folder ON messages(account, folder, date DESC);
         CREATE INDEX IF NOT EXISTS by_account_date ON messages(account, date DESC, id DESC);
         CREATE INDEX IF NOT EXISTS by_parent ON messages(account, json_extract(summary,'$.folder_id'), date DESC);
+        CREATE TABLE IF NOT EXISTS recent_windows (
+            account TEXT NOT NULL, scope TEXT NOT NULL, ids TEXT NOT NULL, checked REAL NOT NULL,
+            PRIMARY KEY(account,scope)
+        );
+        CREATE TABLE IF NOT EXISTS recent_details (
+            message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+            checked REAL NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS files (
             message INTEGER REFERENCES messages(id) ON DELETE CASCADE,
             attachment TEXT, content BLOB NOT NULL,
