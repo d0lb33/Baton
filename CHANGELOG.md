@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 · 2026-12-15
+
+- Reuse initialized connections within reads and fetch up to two message
+  bodies concurrently. Keep verified bodies through search preview changes.
+- Reuse short recent listings and follow up to five Exchange search pages.
+  Structured date filters use local calendar days. Use `--time-zone UTC`
+  or MCP `time_zone` to choose a different zone.
+- New extended sync setups suggest Archive. Existing folder selections and
+  search scopes stay unchanged. Use `exchange-mail sync-settings` to edit.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Quit and reopen connected apps. No new login is required.
+
 ## 0.2.4 · 2026-12-15
 
 - After an upgrade, the first update check refreshes GitHub release data.

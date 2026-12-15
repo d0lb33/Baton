@@ -55,7 +55,9 @@ def _job():
 
 def _launchctl(*args):
     try:
-        return subprocess.run(["/bin/launchctl", *args], capture_output=True, timeout=20).returncode
+        # An in-place restart may wait through the LaunchAgent's 60s throttle.
+        timeout = 95 if args[0] == "kickstart" else 20
+        return subprocess.run(["/bin/launchctl", *args], capture_output=True, timeout=timeout).returncode
     except (OSError, subprocess.TimeoutExpired):
         raise MailError("Cannot contact launchd. Review sync-settings from this Mac's desktop.",
                         code="launchd_unavailable") from None
@@ -79,6 +81,21 @@ def apply(identity, config):
     if hx_account(auth.session()["account"]) != identity:
         raise MailError("Mailbox changed. Review sync again.", code="account_changed")
     path = _plist()
+    if config and path.is_file() and not path.is_symlink() and plistlib.loads(path.read_bytes()) == _job():
+        # Keep the loaded job registered while changing mailbox preferences.
+        # Bootout followed immediately by bootstrap races launchd teardown.
+        target = f"gui/{os.getuid()}/{_label()}"
+        previous = settings(identity)
+        if previous and not _launchctl("print", target):
+            storage.write_json(_path(), dict(config, identity=identity))
+            try:
+                if _launchctl("kickstart", "-k", target):
+                    raise MailError("Could not restart background sync. Check daemon status.",
+                                    code="sync_start_failed")
+            except BaseException:
+                storage.write_json(_path(), previous)
+                raise
+            return
     _unload(path)
     if sync_service.status(auth.STATE).get("running"):
         sync_service.control("stop", "live", "inbox", 30, False)
@@ -138,8 +155,8 @@ def review(identity):
         if mode != "1":
             folders = ["inbox"]
             if mode == "3":
-                extras = old["folders"][1:] if old.get("mode") == "extended" else ["sentitems", "drafts"]
-                print("Additional folders, separated by commas. Use Sent Items, Drafts, paths or folder IDs.")
+                extras = old["folders"][1:] if old.get("mode") == "extended" else ["sentitems", "drafts", "Archive"]
+                print("Additional folders, separated by commas. Use Sent Items, Drafts, Archive, paths or folder IDs.")
                 answer = input(f"Folders [{', '.join(extras)}] ").strip()
                 if answer:
                     extras = [s.strip() for s in answer.split(",")]

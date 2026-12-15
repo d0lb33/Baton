@@ -9,6 +9,19 @@ from .cache import HX_ACCOUNT_PREFIX, HX_SNAPSHOT
 from .hx_client import HxClient, TOOL_OPERATIONS
 
 
+def _body_page(result, args, offset=0):
+    body = result.pop("body", None)
+    if not args["include_links"]:
+        result.pop("links", None)
+        result.pop("links_truncated", None)
+    if offset > len(body or ""):
+        raise MailError("Offset exceeds the body length.", code="invalid_page")
+    result.update(body_available=body is not None, offset=offset, next_offset=None)
+    if body is not None:
+        end = offset + args["limit"]
+        result.update(body=body[offset:end], next_offset=end if end < len(body) else None)
+
+
 def _integer(low, high, default=None):
     schema = {"type": "integer", "minimum": low, "maximum": high}
     if default is not None:
@@ -219,7 +232,7 @@ def tool_catalog(*, live, cached, allow_writes, allow_send, supports_search, sup
         tool = deepcopy(enabled["search_mail"])
         tool["description"] = "Search downloaded mail only with common Outlook filters. Coverage may be incomplete."
         tool["inputSchema"]["properties"].update(subject=_string(512, ""),
-            received_after=_string(10, ""), received_before=_string(10, ""))
+            received_after=_string(10, ""), received_before=_string(10, ""), time_zone=_string(64, "local"))
         enabled["search_mail"] = tool
     if live:
         enabled["preview_reply"] = _PREVIEW
@@ -243,6 +256,8 @@ def tool_catalog(*, live, cached, allow_writes, allow_send, supports_search, sup
                                    "even on short pages. Use list_messages for browsing.")
             tool["inputSchema"]["properties"].update(subject=_string(512, ""),
                 received_after=_string(10, ""), received_before=_string(10, ""),
+                time_zone=dict(_string(64, "local"), description="Mac local time, UTC or an IANA zone for date filters."),
+                auto_page={"type": "boolean", "default": False},
                 source=dict(_string(6, "server", r"^(server|auto|local)$"), enum=["server","auto","local"]),
                 offset=_integer(0, 10000, 0))
             enabled["search_mail"] = tool
@@ -302,6 +317,13 @@ class HxTools:
             result = []
             if self.client and not local_only:
                 source = "hx-channel"
+            missing = [n for n in args["local_ids"] if n not in (cached_reads or {})]
+            if self.client and not local_only and self.client.second_reader and len(missing) >= 3:
+                pairs = self.client.read_pairs(missing, check_cancelled)
+                for item in pairs.values():
+                    if "error" not in item:
+                        _body_page(item, args)
+                cached_reads = {**(cached_reads or {}), **pairs}
             reader = HxTools(self.cache) if local_only else self
             stopped = False
             for local in args["local_ids"]:
@@ -339,17 +361,7 @@ class HxTools:
                 result = self.cache.read(local)
                 if "email_id" in args:
                     result.update(account=profiles.active, email_id=args["email_id"])
-            body = result.pop("body", None)
-            if not args["include_links"]:
-                result.pop("links", None)
-                result.pop("links_truncated", None)
-            offset = args["offset"]
-            if offset > len(body or ""):
-                raise MailError("Offset exceeds the body length.", code="invalid_page")
-            result.update(body_available=body is not None, offset=offset, next_offset=None)
-            if body is not None:
-                end = offset + args["limit"]
-                result.update(body=body[offset:end], next_offset=end if end < len(body) else None)
+            _body_page(result, args, args["offset"])
         elif name == "list_attachments":
             if self.client:
                 self.client.read(args["local_id"])

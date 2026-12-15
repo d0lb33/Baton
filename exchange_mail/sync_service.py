@@ -60,7 +60,7 @@ def record(client, folder, bodies=False):
                     db.execute("INSERT INTO sync_change_details VALUES(?,?,?,?)",
                                (seq, before, after, destination))
         sequence = db.execute("SELECT max(seq) FROM sync_changes WHERE account=?", (box.account,)).fetchone()[0]
-    read_cache.remember_window(box, scope, versions)
+    read_cache.remember_window(box, scope, versions, requested=client.page_limit or 0)
     reads = 0
     if bodies:
         for local in versions:

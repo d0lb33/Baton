@@ -63,11 +63,11 @@ covers implemented paths, including provider-only and incoming operations.
 | Application root | Command | Operation and public surface | How the result is checked |
 | --- | ---: | --- | --- |
 | `224.59` | 11 | Session initialization, internal | Provider-owned session setup. Keep this separate from feature work. |
-| `0.44` | 6 | BeginSync, recent `list_messages`, Sent Items context, push subscription | Check folder and collection. A recent window can be partial. |
+| `0.44` | 6 | BeginSync, recent `list_messages`, Sent Items context, push subscription | Match folder and collection. Repeated short pages remain partial. |
 | `4.28` | incoming | Notification batch, `watch`, daemon and `list_changes` | Validate established subscription, refresh affected state and record changes. |
 | `4.30` | 31 | GetFolder, `list_folders` | Validate returned tree, including empty folders. No message scan required. |
-| `13.31` | 94 | Fetch message, `read_message`, `read_messages`, attachment metadata | Match requested key, header, detail and parent. Reads preserve read state. |
-| `32.36` | 243 | Server `search_mail`, historical `mirror` | Check search IDs, parent scope and paging. Follow `coverage.next_offset`. |
+| `13.31` | 94 | Fetch message, `read_message`, `read_messages`, attachment metadata | Match key, header, detail and parent per item. Up to two independent read sessions preserve read state. |
+| `32.36` | 243 | Server `search_mail`, historical `mirror` | Check IDs and scope per page. Structured dates trim UTC results at local midnight. Follow `coverage.next_offset`. |
 | `2.34` | 23 | Attachment transfer, `read_attachment`, `download_attachments` | Check IDs, byte ranges and completeness before caching. |
 | `2.6` | 12 | SaveDraft, `create_draft`, `create_reply_draft`, `update_draft` | Verify returned draft with a fresh fetch, including parent on replies. |
 | `0.34` | 4 | `attach_file`, `attach_from_message` | Verify draft and downloaded bytes. |
@@ -87,6 +87,13 @@ can recover the original and child indices and the actual reply text.
 A bounded `32.36` Sent Items subject search can find older candidates.
 Require the same mailbox, conversation ID and immediate index parent
 before attaching sent text. A native flag alone leaves the copy unverified.
+
+Read operations reuse a successfully initialized connection within a call,
+including when no device number is returned. The second batch reader has
+its own session and request sequence. Only the caller writes the cache.
+A `32.36` snippet can differ from the `0.44` preview. Require matching
+header and body change markers, modification time and message metadata
+before reusing text. See [read tests](../tests/test_read_performance.py).
 
 ### Provider entries without a public operation
 

@@ -108,6 +108,23 @@ class Background(unittest.TestCase):
         self.assertFalse(sync_settings._plist().exists())
         self.assertFalse(sync_settings._path().exists())
 
+    def test_extended_archive_default_and_failed_restart_preserves_config(self):
+        self.cli("sync-settings", "school", answers="3\n\n\n\ny\n")
+        previous = sync_settings.settings(self.identity)
+        self.assertEqual(previous["folders"], ["inbox", "sentitems", "drafts", "Archive"])
+        original = sync_settings._plist().read_bytes()
+        self.launch.reset_mock()
+        self.launch.side_effect = [0, 1]
+        with self.assertRaises(MailError) as err:
+            self.cli("sync-settings", "school", answers="2\n\n\ny\n")
+        self.assertEqual(err.exception.code, "sync_start_failed")
+        self.assertEqual([c.args[0] for c in self.launch.call_args_list], ["print", "kickstart"])
+        self.assertEqual(sync_settings._plist().read_bytes(), original)
+        self.assertEqual(sync_settings.settings(self.identity), previous)
+        self.launch.side_effect = [0, 0]
+        self.cli("sync-settings", "school", answers="3\nsentitems\n\n\ny\n")
+        self.assertEqual(sync_settings.settings(self.identity)["folders"], ["inbox", "sentitems"])
+
     def test_named_profile_isolated_and_disconnect(self):
         self.save("work", "second")
         managed.share("work", hx_account("second"), ["office"], "read", False, False)

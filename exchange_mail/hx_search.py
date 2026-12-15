@@ -1,11 +1,47 @@
 """Build an Outlook query and verify a single, correlated message-result page."""
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from hashlib import sha256
 import json
 import time
 from uuid import uuid4
 
 from . import MailError, hx
+
+
+def bounds(after, before, time_zone="local"):
+    """Convert each civil midnight separately so DST transitions are respected."""
+    if not (after or before):
+        return "", ""
+    try:
+        zone = None if time_zone == "local" else ZoneInfo(time_zone)
+        def midnight(day):
+            if not day:
+                return ""
+            value = date.fromisoformat(day)
+            if value.isoformat() != day:
+                raise ValueError
+            # astimezone on a naive datetime uses the system zone on that date.
+            instant = datetime.combine(value, datetime.min.time(), tzinfo=zone)
+            return instant.astimezone(timezone.utc).isoformat()[:19]
+        low, high = midnight(after), midnight(before)
+        if low and high and low >= high:
+            raise ValueError
+        return low, high
+    except (ValueError, OverflowError, OSError, ZoneInfoNotFoundError, UnicodeError):
+        raise MailError("Use ordered YYYY-MM-DD dates and local, UTC or an IANA time zone.",
+                        code="invalid_arguments") from None
+
+
+def server_days(low, high):
+    """Exchange searches whole UTC days. Trim the two edges after retrieval."""
+    end = high[:10]
+    if high and high[11:] != "00:00:00":
+        try:
+            end = (date.fromisoformat(end) + timedelta(days=1)).isoformat()
+        except OverflowError:
+            raise MailError("End date exceeds the supported range.", code="invalid_arguments") from None
+    return low[:10], end
 
 
 def expression(query="", *, sender="", subject="", received_after="", received_before="",

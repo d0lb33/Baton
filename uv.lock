@@ -433,7 +433,7 @@ wheels = [
 
 [[package]]
 name = "exchange-mail"
-version = "0.2.4"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
@@ -531,7 +531,7 @@ wheels = [
 
 [[package]]
 name = "hx-live"
-version = "0.2.4"
+version = "0.3.0"
 source = { editable = "hx_live_provider" }
 dependencies = [
     { name = "exchange-mail" },

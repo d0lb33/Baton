@@ -130,6 +130,8 @@ Reads preserve unread status. Use --json before the command for structured outpu
     search.add_argument("--subject", default="", help="subject filter")
     search.add_argument("--after", default="", help="received on or after YYYY-MM-DD")
     search.add_argument("--before", default="", help="received before YYYY-MM-DD")
+    search.add_argument("--time-zone", default="local", help="local (default), UTC or an IANA time zone for dates")
+    search.add_argument("--single-page", action="store_true", help="stop at the first server page")
     search.add_argument("--from", dest="sender", help="part of sender name or address")
     search.add_argument("--folder", default="all", help="folder name or Hx folder ID")
     search.add_argument("--has-attachments", action="store_true")
@@ -353,7 +355,7 @@ def execute(args, box):
         return box.search(args.query, folder=args.folder, sender=args.sender,
                           has_attachments=args.has_attachments, limit=args.limit, offset=args.offset,
                           unread_only=args.unread, subject=args.subject, received_after=args.after,
-                          received_before=args.before, outlook=args.hx_cache)
+                          received_before=args.before, time_zone=args.time_zone, outlook=args.hx_cache)
     if args.command in ("list", "inbox", "drafts"):
         if not 1 <= args.limit <= 1000 or args.offset < 0:
             raise MailError("Use --limit 1–1000 and --offset 0 or greater.")
@@ -684,6 +686,7 @@ def execute_session(args, client):
     if cmd == "search" and client.supports_search:
         return call("search_mail", query=args.query, folder=args.folder, subject=args.subject, source=args.source or "server",
                     sender=args.sender or "", received_after=args.after, received_before=args.before,
+                    time_zone=args.time_zone, auto_page=not args.single_page,
                     has_attachments=args.has_attachments, unread_only=args.unread, limit=args.limit, offset=args.offset)
     if cmd == "search" and (args.subject or args.after or args.before or args.source):
         raise MailError("Provider does not support live search.", code="unsupported_hx_operation")

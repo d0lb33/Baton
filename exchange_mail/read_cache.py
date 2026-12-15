@@ -2,18 +2,21 @@
 import json
 import time
 
-from . import MailError, message_refs, profiles
+from . import MailError, hx_search, message_refs, profiles
 
 TTL = 120
 
 
-def remember_window(box, folder, ids):
+def remember_window(box, folder, ids, *, requested=0):
     scope = box.resolve_folder(folder)
     if scope in ("all", "unknown"):
         return
     with box.db:
         box.db.execute("INSERT OR REPLACE INTO recent_windows VALUES(?,?,?,?)",
                        (box.account, scope, json.dumps(list(ids)), time.time()))
+        if type(requested) is int and requested > 0:
+            box.db.execute("INSERT OR REPLACE INTO recent_window_sizes VALUES(?,?,?)",
+                           (box.account, scope, requested))
 
 
 def directory(box):
@@ -29,7 +32,7 @@ def directory(box):
 def search(client, args):
     """Use a bounded folder window only if it spans the entire requested date range."""
     box = client.cache
-    start = args.get("received_after")
+    start, _ = hx_search.bounds(args.get("received_after", ""), "", args.get("time_zone", "local"))
     if not start or args.get("offset") or args.get("folder", "all") in ("all", "unknown"):
         return None
     try:
@@ -43,10 +46,11 @@ def search(client, args):
             return None
         window = box.search(folder=scope, local_ids=ids, limit=len(ids))
         if (len(window) != len(ids) or not all(m.get("received") for m in window)
-                or window[-1]["received"][:10] >= start):
+                or window[-1]["received"][:19] >= start):
             return None
-        if any(not m["body_cached"] or m.get("partial") or m.get("truncated")
-               for m in window if m["received"][:10] >= start):
+        if (any(args.get(k) for k in ("query", "subject", "sender"))
+                and any(not m["body_cached"] or m.get("partial") or m.get("truncated")
+                        for m in window if m["received"][:19] >= start)):
             return None
         hits = box.search(**dict(args, limit=args["limit"] + 1), outlook=True, local_ids=ids)
     except MailError as exc:
@@ -64,16 +68,17 @@ def page(client, folder, limit, offset):
         scope = box.resolve_folder(folder)
     except MailError:
         return None
-    window = box.db.execute("SELECT ids,checked FROM recent_windows WHERE account=? AND scope=?",
+    window = box.db.execute("""SELECT ids,checked,requested FROM recent_windows
+                            LEFT JOIN recent_window_sizes USING(account,scope) WHERE account=? AND scope=?""",
                             (box.account, scope)).fetchone()
     if not window or not 0 <= time.time() - window["checked"] < TTL:
         return None
     ids = json.loads(window["ids"])
-    # An undersized window doesn't establish the end of the folder.
-    if offset + limit > len(ids):
+    # Reuse the same bounded request, without claiming the folder is exhausted.
+    if offset + limit > len(ids) and (offset or limit > (window["requested"] or 0)):
         return None
     rows = box.search(folder=scope, local_ids=ids, limit=limit, offset=offset)
-    if len(rows) != limit:
+    if len(rows) != min(limit, len(ids) - offset):
         return None
     references(client, rows)
     return dict(source="hx-cache", result=rows,

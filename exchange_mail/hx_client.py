@@ -5,6 +5,7 @@ The channel exchanges one application document at a time and must validate
 the service envelope and status before returning a reply. Never retry writes.
 """
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
 import json
@@ -146,20 +147,23 @@ class HxClient:
         self.folder_keys = {}
         self.directory_ids = None
         self.confirmed_moves = {}
+        self.second_reader = None
         self.search_coverage = None
 
     @property
     def supports_search(self):
         return self.operations is not None and "32.36" in self.operations
 
-    def query_mail(self, source, **args):
+    def query_mail(self, source, *, auto_page=False, **args):
         """Only reuse a complete recent server result when the local matches agree."""
         db = self.cache.db
         self.search_coverage = None
         if source == "local":
             return "hx-cache", self.cache.search(**args, outlook=True)
+        bounds = hx_search.bounds(args.get("received_after", ""), args.get("received_before", ""),
+                                  args.get("time_zone", "local"))
         key = self.cache.account, sha256(json.dumps(
-            {k: v for k, v in args.items() if k not in ("limit", "offset")}, sort_keys=True
+            [bounds, {k: v for k, v in args.items() if k not in ("limit", "offset")}], sort_keys=True
         ).encode()).hexdigest()
         if source == "auto" and not args["offset"]:
             local = read_cache.search(self, args)
@@ -181,7 +185,7 @@ class HxClient:
                 if set(ids) == set(by_id):
                     self.search_coverage = dict(partial=False, next_offset=None, checked_at=recent["fetched"])
                     return "hx-cache", [by_id[k] for k in ids]
-        rows = self.search(**args)
+        rows = self._search_pages(args, bounds, auto_page)
         if not args["offset"]:
             with db:
                 db.execute("DELETE FROM hx_query_results WHERE (account=? AND digest=?) OR fetched<?",
@@ -190,6 +194,36 @@ class HxClient:
                     db.execute("INSERT INTO hx_query_results VALUES(?,?,?,?)",
                                (*key, time.time(), json.dumps([r["local_id"] for r in rows])))
         return "hx-search", rows
+
+    def _search_pages(self, args, bounds, auto_page):
+        low, high = bounds
+        params = dict(args)
+        params.pop("time_zone", None)
+        if low or high:
+            params["received_after"], params["received_before"] = hx_search.server_days(low, high)
+            params["namespace"] = ["calendar", low, high]
+        rows = []
+        skipped = 0
+        for page in range(1, 6):
+            params["limit"] = args["limit"] - len(rows)
+            for row in self.search(**params):
+                stamp = row.get("received", "")[:19]
+                if (low or high) and not stamp:
+                    skipped += 1
+                    continue
+                if (not low or low <= stamp) and (not high or stamp < high):
+                    rows.append(row)
+            coverage = self.search_coverage
+            skipped += coverage.get("skipped_hits", 0)
+            cursor = coverage.get("next_offset")
+            if not auto_page or cursor is None or len(rows) >= args["limit"]:
+                break
+            params["offset"] = cursor
+        if page > 1:
+            coverage["pages"] = page
+        if skipped:
+            coverage.update(skipped_hits=skipped, partial=True)
+        return rows
 
     def search(self, query="", *, folder="all", limit=20, offset=0, namespace=None, **filters):
         """Use only this query's results, in service order, even for older messages."""
@@ -219,7 +253,7 @@ class HxClient:
             raise _invalid()
         if coverage["next_offset"] is not None and coverage["next_offset"] > 10000:
             coverage.update(next_offset=None, limit_reached=True)
-        ids = [k for k in dict.fromkeys(self._store(records)) if k not in cursor.seen]
+        ids = [k for k in dict.fromkeys(self._store(records, search_hit=True)) if k not in cursor.seen]
         cursor.save(ids, coverage["next_offset"])
         self.search_coverage = coverage
         by_id = {row["local_id"]: row for row in self.cache.search(local_ids=ids, limit=1000)}
@@ -262,7 +296,7 @@ class HxClient:
             raise _invalid() from None
         return reply
 
-    def _store(self, records, folders=()):
+    def _store(self, records, folders=(), *, search_hit=False):
         staged = []
         with self.cache.db:
             for _, folder in folders:
@@ -278,7 +312,7 @@ class HxClient:
                 files = {hx_attachments.file_id(f["key"]): f["key"]
                          for f in raw.get("files", ()) if hx_attachments.metadata(f)}
                 local = self.cache._store(msg.get("folder", "unknown"), msg, full=True,
-                                          reuse_body="detail_key" not in raw)
+                                          reuse_body="detail_key" not in raw, search_hit=search_hit)
                 if ("detail_key" in raw and "body" in msg) or msg.get("change_key"):
                     read_cache.remember_detail(self.cache, local)
                 staged.append((local, raw, msg, files))
@@ -376,7 +410,8 @@ class HxClient:
         rows = self.cache.search(folder=folder, limit=limit, offset=offset, local_ids=self._items)
         result = self._references_for_rows(rows)
         if not offset:
-            read_cache.remember_window(self.cache, folder, (r["local_id"] for r in result))
+            read_cache.remember_window(self.cache, folder, (r["local_id"] for r in result),
+                                       requested=min(limit, self.page_limit or 0))
         return result
 
     def _references_for_rows(self, rows):
@@ -660,11 +695,56 @@ class HxClient:
         """Keep the source HTML transient, outside the cache and tool responses."""
         key = (message_refs.decode(self.cache.account, local) if isinstance(local, str)
                else self._stored_key(local))
-        record = self._fetch_key(key)
+        return self._save_read(local, self._fetch_key(key))
+
+    def _save_read(self, local, record):
         if isinstance(local, int) and self.cache._row(local)["remote_id"] != record[1]["id"]:
             raise _invalid()
         number, = self._store([record])
         return record[0], self.cache.read(number)
+
+    def read_pairs(self, ids, check_cancelled):
+        """Two independent read channels. Resolve IDs and commit results on the caller thread."""
+        fetch_other = self.second_reader()
+        stopped = False
+        results = {}
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            for start in range(0, len(ids), 2):
+                pair = ids[start:start + 2]
+                pending = {}
+                for local in pair:
+                    if stopped:
+                        break
+                    if check_cancelled:
+                        check_cancelled()
+                    try:
+                        key = self._stored_key(local)
+                        if local == pair[0]:
+                            pending[local] = worker.submit(fetch_other, key)
+                        else:
+                            pending[local] = self._fetch_key(key)
+                    except MailError as exc:
+                        pending[local] = exc
+                        stopped = exc.code not in bulk.ITEM_ERRORS
+                for local in pair:
+                    if local not in pending:
+                        results[local] = dict(local_id=local, error="skipped", message="Stopped after a read error.")
+                        continue
+                    if check_cancelled:
+                        check_cancelled()
+                    try:
+                        record = pending[local]
+                        if isinstance(record, MailError):
+                            raise record
+                        if local == pair[0]:
+                            record = record.result()
+                        item = self._save_read(local, record)[1]
+                        item.update(self.reference(local))
+                        results[local] = item
+                    except MailError as exc:
+                        stopped |= exc.code not in bulk.ITEM_ERRORS
+                        results[local] = {"local_id": local, **exc.as_dict()}
+        return results
 
     def read_with_reference(self, identifier):
         result = self.read(identifier)

@@ -467,11 +467,17 @@ and of which messages have previously been synced.
 
 Replace ID with a returned local message number. The search string accepts
 Outlook query syntax. Additional filters are combined with AND. Start dates
-are inclusive, end dates exclusive, and requests use UTC. Use a folder path
+are inclusive and end dates exclusive. The structured filters `--after` and
+`--before` use local calendar days by default. Pass `--time-zone UTC` or an
+IANA zone such as `--time-zone America/Chicago` to override this. Exchange
+receives whole UTC days. The client trims results at each local midnight,
+including across daylight saving changes. Use a folder path
 or ID from `folders` when names repeat. Omit the folder to search across
 the primary mailbox. Online Archive and shared mailboxes are unverified.
 
-In JSON, `source: hx-search` confirms a server query. Repeat the same query
+Live searches can follow up to five Exchange pages to fill the result limit.
+Use `--single-page` to request just one. In JSON, `source: hx-search`
+confirms a server query. Repeat the same query
 and filters with `--offset` set to `coverage.next_offset` until it is null.
 Results follow Outlook's ranking. A page can be short after duplicate
 removal, or empty at the end. Search order can change during delivery.
@@ -515,9 +521,11 @@ The live CLI and MCP `search_mail` accept three sources.
   `from:`, `to:`, `subject:`, `body:`, `attachment:`, `hasattachment:`,
   `isread:`, `received:` and `sent:`. Combine phrases with parentheses and
   uppercase `AND`, `OR`, `NOT`. Local matching uses case-insensitive substrings
-  and UTC dates. Missing fields, bodies and attachment names limit matches.
+  and UTC dates in raw query expressions. Use the structured date filters
+  for local days. Missing fields, bodies and attachment names limit matches.
 - `auto` (MCP default) can search a recent folder window for date-bounded
-  queries when the window spans the start date and bodies are cached.
+  queries when the window spans the start date. Text searches also require
+  cached bodies.
   These results carry `window_only` and partial coverage. It can also reuse
   a complete first page confirmed by Outlook within two minutes when the
   local IDs still match. Otherwise it asks Outlook, including for
@@ -593,7 +601,11 @@ and accounts added through chat offer this choice during setup.
 | --- | --- |
 | 1 · On demand | No automatic job. Read mail when requested. |
 | 2 · Background Inbox | Subscribe to Inbox changes and cache recent summaries and bodies. |
-| 3 · Extended | Also refresh Sent Items, Drafts or the folder paths or IDs you enter. |
+| 3 · Extended | Suggest Sent Items, Drafts and Archive. Edit the list using folder paths or IDs. |
+
+Existing selections stay in place. Use `exchange-mail sync-settings` to add
+Archive to an existing job. For a renamed or localized folder, use its
+actual path. Syncing Archive leaves the search scope you select unchanged.
 
 The first background choice suggests 30 days of history and attachments
 on demand. Choose 7, 30, 90 or 365 days, or all available history. This
@@ -824,7 +836,10 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
 - On a live server, `list_messages`, `list_folders`, `read_message` and
   `read_messages` default to `"source":"auto"`. They reuse verified local
   data for up to two minutes and fetch missing or stale data from Exchange.
-  Batches can combine cached and live reads. A folder listing uses only IDs
+  Batches can combine cached and live reads. With three or more live body
+  reads, the client uses up to two independent sessions and keeps the
+  original result order. A repeated short first page can be reused within
+  the requested window size. Coverage remains partial. A listing uses only IDs
   observed in a recent window. Use `"source":"live"` for a fresh check or
   `"source":"local"` for potentially stale or incomplete cached data.
 - `read_messages` accepts up to 25 distinct IDs, for example
@@ -860,7 +875,12 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
 - `search_mail` uses automatic search. Force Outlook with `"source":"server"`. Example
   arguments are `{"query":"budget","folder":"Archive","received_after":"2025-01-01","has_attachments":true}`.
   Optional fields include `sender`, `subject`, `received_before`, `unread_only`,
-  `limit` and `offset`. Follow `coverage.next_offset` with the same filters.
+  `limit` and `offset`. Use `time_zone` for local, UTC or an IANA zone.
+  Dated searches default to 100 results when the limit is omitted.
+  Automatic paging follows up to five pages. Set `auto_page` to false for
+  one page. Follow `coverage.next_offset` with the same filters until null.
+  Omit `folder` to search everywhere, including Archive, Deleted Items and
+  Sent Items. Use `folder="inbox"` for Inbox alone.
 - The CLI marks messages Outlook considers replied to with `↩` in lists and
   `Replied` in individual reads. JSON and MCP return `is_replied` when Hx
   supplies the flag. A false or absent flag cannot rule out a response.

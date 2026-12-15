@@ -121,6 +121,9 @@ def open_session(db, name, *, allow_submit=False, required_tool=None, initialize
             session = stack.enter_context(factory())
             if watching and hasattr(session, "watch_connection"):
                 stack.enter_context(session.watch_connection())
+            elif (not allow_submit and hasattr(session, "read_connection") and
+                  (search or required_tool in {"read_message", "read_messages", "list_messages", "search_mail"})):
+                stack.enter_context(session.read_connection())
             account, options = session.account, session.options
             callbacks = session.envelope, session.post, session.accept
             if (not isinstance(account, str) or not account.strip()
@@ -138,6 +141,20 @@ def open_session(db, name, *, allow_submit=False, required_tool=None, initialize
             raise MailError("The active mailbox changed. Restart the server to switch accounts.",
                             code="account_changed")
         client.references = getattr(session, "references", None)
+        if required_tool == "read_messages" and not allow_submit and hasattr(session, "read_peer"):
+            def second_reader():
+                try:
+                    peer = session.read_peer()
+                    if peer.account != account:
+                        raise auth.LoginRequired("The active sign-in changed.")
+                    stack.enter_context(peer.read_connection())
+                    channel = HxChannel(envelope=_private(peer.envelope), post=_private(peer.post),
+                                        accept=_private(peer.accept))
+                    return HxClient(db, account, channel, peer.options,
+                                    operations=peer.supported_operations)._fetch_key
+                except Exception as exc:
+                    raise _provider_error(exc) from None
+            client.second_reader = second_reader
         if required_tool:
             client.require_tool(required_tool)
         if required_tool in {"create_reply_draft", "preview_reply", "send_draft", "create_self_draft", "send_to_self"}:

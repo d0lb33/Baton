@@ -197,6 +197,8 @@ class LiveSession:
         self._counter = itertools.count(1)
         self._numbers = itertools.count(1)
         self._device_number = None
+        self._read_ready = False
+        self._read_pool = None
         self._folders = self._load_folders(self.account)
         self.references = directory.References(self.account)
         self.scope = None
@@ -204,6 +206,26 @@ class LiveSession:
         self._pool = None
         self._baseline = None
         self._move_hint = None
+
+    @contextmanager
+    def read_connection(self):
+        """Limit connection and initialization reuse to a single read operation."""
+        with requests.Session() as pool:
+            self._read_pool = pool
+            try:
+                yield
+            finally:
+                self._read_pool = None
+                self._read_ready = False
+
+    def read_peer(self):
+        return LiveSession(auth.current_session(self._binding))
+
+    def _ensure_initialized(self):
+        # A successfully initialized session may have no device number.
+        if self._device_number is None and not self._read_ready:
+            self._bootstrap()
+            self._read_ready = self._read_pool is not None
 
     @contextmanager
     def watch_connection(self):
@@ -335,7 +357,7 @@ class LiveSession:
                 return self._stream(frame, headers)
             headers["x-checkpoint"] = self._checkpoint()
             try:
-                transport = self._pool or requests
+                transport = self._read_pool or self._pool or requests
                 res = transport.post(auth.HX_ENDPOINT, data=frame, timeout=(10, 60),
                                      allow_redirects=False, headers=headers)
             except requests.RequestException:
@@ -413,8 +435,7 @@ class LiveSession:
                             code="hx_service_error")
 
     def initial_documents(self):
-        if self._device_number is None:
-            self._bootstrap()
+        self._ensure_initialized()
         targets = {"inbox": None}
         targets.update({self.LEARNED_CLASSES[c]: k for c, k in self._folders.items()})
         for fid, (key, meta) in self.directory.items():
@@ -445,8 +466,7 @@ class LiveSession:
     def envelope(self, operation):
         if operation not in COMMANDS:
             raise MailError("Unsupported Hx operation.", code="unsupported_hx_operation")
-        if self._device_number is None:
-            self._bootstrap()
+        self._ensure_initialized()
         family = "search" if operation == "32.36" else "sync"
         return _envelope(family, next(self._numbers), sess31=self._device_number, p38=3)
 

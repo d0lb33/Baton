@@ -61,6 +61,11 @@ def connect(directory=STATE):
             account TEXT NOT NULL, scope TEXT NOT NULL, ids TEXT NOT NULL, checked REAL NOT NULL,
             PRIMARY KEY(account,scope)
         );
+        CREATE TABLE IF NOT EXISTS recent_window_sizes (
+            account TEXT NOT NULL, scope TEXT NOT NULL, requested INTEGER NOT NULL,
+            PRIMARY KEY(account,scope),
+            FOREIGN KEY(account,scope) REFERENCES recent_windows(account,scope) ON DELETE CASCADE
+        );
         CREATE TABLE IF NOT EXISTS recent_details (
             message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
             checked REAL NOT NULL
@@ -150,7 +155,7 @@ class Mailbox:
             """, (self.account,)).fetchone()[0]
         return status
 
-    def _store(self, folder, msg, full=False, *, reuse_body=False):
+    def _store(self, folder, msg, full=False, *, reuse_body=False, search_hit=False):
         summary = {k: v for k, v in msg.items() if k not in ("body", "attachments", "links", "links_truncated")}
         date = msg.get("received") or msg.get("created", "")
         old = self.db.execute("SELECT * FROM messages WHERE account=? AND remote_id=?",
@@ -159,6 +164,20 @@ class Mailbox:
             previous = json.loads(old["summary"])
             unchanged = msg.get("change_key") and msg["change_key"] == previous.get("change_key")
             if self.account.startswith(HX_ACCOUNT_PREFIX):
+                # Search returns a query-dependent snippet and often omits
+                # thread indices. Keep canonical fields for the same version.
+                if (search_hit and reuse_body and unchanged and msg.get("folder_id")
+                        and folder != "drafts" and not previous.get("is_draft")
+                        and all(msg.get(k) == previous.get(k) for k in
+                                ("subject", "folder_id", "has_attachments", "conversation_id"))):
+                    stable = {k: previous[k] for k in ("preview", "received") if k in previous}
+                    if msg.get("conversation_id") and "conversation_index_hash" not in msg:
+                        for field in ("conversation_index_hash", "parent_index_hash", "thread_id"):
+                            if field in previous and field not in msg:
+                                stable[field] = previous[field]
+                    msg = dict(msg, **stable)
+                    summary.update(stable)
+                    date = msg.get("received", date)
                 # A fresh summary can reuse text only. Never fill a detail
                 # readback, recipient list or attachment reference from old data.
                 if (reuse_body and unchanged and old["details"] and "body" not in msg
@@ -346,7 +365,7 @@ class Mailbox:
 
     def search(self, query="", *, folder="all", sender=None, has_attachments=False,
                limit=20, offset=0, conversation_id=None, unread_only=False, local_ids=None,
-               outlook=False, subject="", received_after="", received_before=""):
+               outlook=False, subject="", received_after="", received_before="", time_zone="local"):
         """Literal, case-insensitive cache search. Returns only summaries."""
         if not 1 <= limit <= 1000 or offset < 0:
             raise MailError("Use a limit of 1–1000 and a nonnegative offset.", code="invalid_page")
@@ -355,9 +374,13 @@ class Mailbox:
         sql = """SELECT id,summary,length(json_extract(details,'$.body')) AS body_length
                  FROM messages WHERE account=?"""
         args = [self.account]
-        if outlook and any((query, sender, subject, received_after, received_before, unread_only, has_attachments)):
-            expr = hx_search.expression(query, sender=sender or "", subject=subject, received_after=received_after,
-                                        received_before=received_before, unread_only=unread_only,
+        low, high = hx_search.bounds(received_after, received_before, time_zone)
+        for op, boundary in ((">=", low), ("<", high)):
+            if boundary:
+                sql += f" AND date != '' AND substr(date,1,19) {op} ?"
+                args.append(boundary)
+        if outlook and any((query, sender, subject, unread_only, has_attachments)):
+            expr = hx_search.expression(query, sender=sender or "", subject=subject, unread_only=unread_only,
                                         has_attachments=has_attachments)
             predicate, values = outlook_query.Parser(expr, local_search.available(self.db)).parse()
             sql += " AND " + predicate

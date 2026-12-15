@@ -201,7 +201,7 @@ class ReplyContext(unittest.TestCase):
             return hx_frames.pack(reply_envelope(env), page.replace(old, header(b"hit", 1, 10, ROOT)))
         self.peer.post = post
         self.peer.initial_documents.return_value = [summary(b"other", 3, 11, b"A" * 22 + b"child")]
-        data = self.bridge.call("search_mail", {"received_after": "1970-01-01"})
+        data = self.bridge.call("search_mail", {"received_after": "1970-01-01", "time_zone": "UTC", "auto_page": False})
         self.assertEqual(data["source"], "hx-search")
         self.assertEqual(data["coverage"]["next_offset"], 1)
         self.assertTrue(data["sent_coverage"]["partial"])
