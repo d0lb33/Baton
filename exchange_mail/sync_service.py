@@ -1,0 +1,311 @@
+"""User-started, read-only Hx sync worker. No credentials or message text in control files."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import closing, contextmanager
+from uuid import uuid4
+
+from . import MailError, auth, profiles, storage
+from .cache import connect
+from .hx_session import open_session
+
+
+def record(client, folder, bodies=False):
+    """Compare the confirmed window to the last checkpoint, including across restarts."""
+    box = client.cache
+    scope = box.resolve_folder(folder)
+    versions = client.summary_versions(scope)
+    current = {str(k): [v.hex(), None] for k, v in versions.items()}
+    now = time.time()
+    with box.db as db:
+        db.execute("BEGIN IMMEDIATE")
+        prior = db.execute("SELECT versions FROM sync_windows WHERE account=? AND scope=?",
+                           (box.account, scope)).fetchone()
+        for local, state in db.execute("""
+                SELECT id,json_extract(summary,'$.is_read') FROM messages
+                WHERE account=? AND id IN (SELECT key FROM json_each(?))
+                """, (box.account, json.dumps(current))):
+            current[str(local)][1] = state
+        old = json.loads(prior[0]) if prior else {}
+        # Older checkpoints only stored the digest.
+        old = {k: [v, None] if isinstance(v, str) else v for k, v in old.items()}
+        delta = {"entered": current.keys() - old.keys() if prior else set(),
+                 "changed": {k for k in current.keys() & old.keys() if current[k][0] != old[k][0]},
+                 "left_window": old.keys() - current.keys()}
+        if any(delta.values()):
+            # A complete cached query can go stale even when the matching
+            # message has left this window and its old row remains on disk.
+            db.execute("DELETE FROM hx_query_results WHERE account=?", (box.account,))
+        db.execute("INSERT OR REPLACE INTO sync_windows VALUES(?,?,?,?)",
+                   (box.account, scope, json.dumps(current), now))
+        for kind, ids in delta.items():
+            for local in sorted(map(int, ids)):
+                seq = db.execute("INSERT INTO sync_changes(account,scope,observed,kind,local_id) VALUES(?,?,?,?,?)",
+                                 (box.account, scope, now, kind, local)).lastrowid
+                before = old.get(str(local), (None, None))[1]
+                after = current.get(str(local), (None, None))[1]
+                destination = client.confirmed_moves.get(local) if kind == "left_window" else None
+                if destination or (after is not None and before != after):
+                    db.execute("INSERT INTO sync_change_details VALUES(?,?,?,?)",
+                               (seq, before, after, destination))
+        sequence = db.execute("SELECT max(seq) FROM sync_changes WHERE account=?", (box.account,)).fetchone()[0]
+    reads = 0
+    if bodies:
+        for local in versions:
+            if "body" not in box.read(local):
+                client.read(local)
+                reads += 1
+    return dict(checked_at=now, baseline=not prior, messages=len(current), latest=sequence or 0,
+                body_requests=reads, **{k: len(v) for k, v in delta.items()})
+
+
+def checkpoints(box):
+    """Mailbox-local high water mark and recent checks without opening a network session."""
+    latest = box.db.execute("SELECT coalesce(max(seq),0) FROM sync_changes WHERE account=?",
+                            (box.account,)).fetchone()[0]
+    rows = box.db.execute("""
+        SELECT scope, checked_at FROM sync_windows WHERE account=? ORDER BY checked_at DESC LIMIT 20
+    """, (box.account,))
+    return {"latest": latest, "windows": [dict(row) for row in rows]}
+
+
+def changes(box, after=0, limit=100):
+    if type(after) is not int or not 0 <= after < 2**63 or type(limit) is not int or not 1 <= limit <= 500:
+        raise MailError("Use a nonnegative cursor and limit of 1–500.", code="invalid_page")
+    rows = box.db.execute("""
+        SELECT seq,scope,observed,kind,nullif(local_id,0) AS local_id,
+               previous_read,current_read,destination FROM sync_changes
+        LEFT JOIN sync_change_details USING(seq)
+        WHERE account=? AND seq>? ORDER BY seq LIMIT ?
+    """, (box.account, after, limit+1)).fetchall()
+    result = []
+    for row in rows[:limit]:
+        event = {k: row[k] for k in ("seq", "scope", "observed", "kind", "local_id")}
+        if row["current_read"] is not None:
+            event["is_read"] = bool(row["current_read"])
+            if row["previous_read"] is not None:
+                event["was_read"] = bool(row["previous_read"])
+        if row["destination"]:
+            event["to_folder_id"] = row["destination"]
+        result.append(event)
+    return dict(events=result, next_cursor=result[-1]["seq"] if result else after, more=len(rows)>limit)
+
+
+def run_loop(provider, folder, interval, bodies, report, stop, *, iterations=None, account=None,
+             push_only=False):
+    """Reconnect with backoff and always reconcile after reconnecting."""
+    count = retries = pushes = polls = connections = 0
+    next_stream = 0
+    if push_only and folder.strip().casefold() in ("all", "unknown"):
+        raise MailError("Push requires one folder.", code="invalid_folder")
+    while not stop.is_set():
+        try:
+            with closing(connect()) as db, open_session(db, provider, expected_account=account,
+                    folder=folder, watching=True) as client:
+                account = client.cache.account
+                # Keep following the same folder if the display name changes.
+                folder = client.cache.resolve_folder(folder)
+                can_stream = folder.casefold() not in ("all", "unknown")
+                streaming = time.monotonic() >= next_stream and can_stream
+                mode = "connecting" if streaming else "polling"
+                stream = None
+                trigger = "baseline"
+                opened = started = time.monotonic()
+                while not stop.is_set():
+                    result = record(client, folder, bodies)
+                    count += 1
+                    report(dict(mode=mode, iteration=count, trigger=trigger, pushes=pushes,
+                                polls=polls, connections=connections, **result))
+                    if trigger in ("poll", "notification") or time.monotonic() - opened >= 60:
+                        retries = 0
+                    if iterations and count >= iterations:
+                        return
+                    if streaming:
+                        try:
+                            if stream is None:
+                                stream = client.notifications()
+                            event = next(stream)
+                            if mode == "connecting":
+                                if event != "0.44":
+                                    raise MailError("Missing stream confirmation.", code="hx_reply_mismatch")
+                                connections += 1
+                                trigger = "subscribed"
+                            else:
+                                pushes += 1
+                                trigger = "notification"
+                            mode = "streaming"
+                        except (StopIteration, MailError) as exc:
+                            if isinstance(exc, MailError) and exc.code not in (
+                                    "stream_unavailable", "hx_network_error", "hx_http_error"):
+                                raise
+                            if mode == "streaming" or push_only:
+                                # Reopen promptly on EOF or a broken established
+                                # stream. Reconcile any missed changes on entry.
+                                if isinstance(exc, MailError) and exc.code == "stream_unavailable":
+                                    raise
+                                raise MailError("Sync stream closed.", code="hx_network_error") from None
+                            streaming = False
+                            next_stream = time.monotonic() + 300
+                            mode = "polling"
+                            report(dict(mode=mode, transition="stream_unavailable"))
+                    if not streaming:
+                        if stop.wait(max(0.1, started + interval - time.monotonic())):
+                            return
+                        if (can_stream and time.monotonic() >= next_stream
+                                or not can_stream and time.monotonic() - opened >= 300):
+                            break
+                        trigger = "poll"
+                        polls += 1
+                    if stop.is_set():
+                        return
+                    # Read the selected window once at subscription time to
+                    # close the startup gap, then only on server notifications.
+                    started = time.monotonic()
+                    client.refresh_window()
+        except auth.LoginRequired:
+            raise
+        except MailError as exc:
+            if exc.code not in ("hx_network_error", "hx_http_error", "hx_channel_error"):
+                raise
+            retries += 1
+            delay = min(60, 2 ** min(6, retries))
+            report(dict(mode="reconnecting", error=exc.code, retry_in=delay, iteration=count))
+            if iterations and retries >= 3:
+                raise
+            stop.wait(delay)
+
+
+def _write(path, obj):
+    if path.name == "sync-status.json":
+        return storage.write_json(path, obj)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as tmp:
+        json.dump(obj, tmp)
+    os.replace(tmp.name, path)
+
+
+def _read(path):
+    try:
+        if path.name == "sync-status.json":
+            return storage.read_json(path)
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+@contextmanager
+def _lock(root):
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with (root / "sync.lock").open("a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
+def status(root):
+    with _lock(root) as free:
+        state = _read(root / "sync-status.json")
+        if free:
+            state.update(running=False, mode="stopped")
+        return state
+
+
+def control(action, provider, folder, interval, bodies, *, push_only=False):
+    root = auth.STATE
+    state = status(root)
+    if action == "status":
+        return state
+    if action == "stop":
+        if not state.get("running"):
+            return state
+        _write(root / "sync-stop.json", {"instance": state["instance"]})
+        for _ in range(80):
+            time.sleep(.1)
+            new = status(root)
+            if not new.get("running") or new.get("instance") != state["instance"]:
+                return new
+        raise MailError("The sync worker has not stopped yet. Check daemon status.", code="stop_pending")
+    if state.get("running"):
+        raise MailError("Sync is already running. Stop it before changing settings.", code="already_running")
+    with closing(connect()) as db, open_session(db, provider, initialize=False) as client:
+        account = client.cache.account
+    instance = uuid4().hex
+    config = dict(instance=instance, provider=provider, profile=profiles.active, folder=folder, interval=interval,
+                  bodies=bodies, account=account, push_only=push_only)
+    # Pass configuration on a private pipe, never credentials or query strings.
+    child = subprocess.Popen([sys.executable, "-m", "exchange_mail.sync_service"],
+                             cwd=Path(__file__).resolve().parents[1], start_new_session=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    child.stdin.write(json.dumps(config).encode())
+    child.stdin.close()
+    for _ in range(100):
+        # Do not compete with the starting child for the exclusive file lock.
+        state = _read(root / "sync-status.json")
+        if state.get("instance") == instance and state.get("running"):
+            return state
+        if child.poll() is not None:
+            break
+        time.sleep(.05)
+    raise MailError("Could not start the sync daemon. Check daemon status.", code="daemon_start_failed")
+
+
+def worker(config):
+    root = auth.STATE
+    with _lock(root) as acquired:
+        if not acquired:
+            return
+        account = config.pop("account")
+        state = dict(**config, running=True, pid=os.getpid(), started=time.time(), mode="starting")
+        stop = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        lock = threading.Lock()
+
+        def report(info):
+            with lock:
+                if stop.is_set():
+                    return
+                if "checked_at" in info:
+                    state.pop("transition", None)
+                    state.pop("error", None)
+                    state.pop("retry_in", None)
+                state.update(info)
+                _write(root / "sync-status.json", state)
+
+        def work():
+            try:
+                run_loop(config["provider"], config["folder"], config["interval"],
+                         config["bodies"], report, stop, account=account, push_only=config["push_only"])
+            except auth.LoginRequired:
+                report(dict(error="login_required"))
+            except MailError as exc:
+                report(dict(error=exc.code))
+            except Exception:
+                report(dict(error="worker_error"))
+            finally:
+                stop.set()
+
+        report({})
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        while not stop.wait(.2):
+            if _read(root / "sync-stop.json").get("instance") == config["instance"]:
+                stop.set()
+        thread.join(2)
+        with lock:
+            _write(root / "sync-status.json", dict(state, mode="stopped", running=False))
+
+
+if __name__ == "__main__":
+    settings = json.load(sys.stdin)
+    with profiles.select(settings.pop("profile", profiles.DEFAULT)):
+        worker(settings)

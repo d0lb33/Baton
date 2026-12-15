@@ -1,0 +1,22 @@
+# Never commit live credentials or captured traffic — they contain OAuth
+# access/refresh tokens and real mailbox contents.
+.mail_token.json
+.mail_token*.json
+*.flows
+*.wbxml
+captures/
+mitmconf/
+.mitmproxy/
+
+# Local CLI state and downloads
+__pycache__/
+.venv/
+.exchange-mail/
+downloads/
+
+.DS_Store
+
+# Local Python builds
+*.egg-info/
+build/
+dist/

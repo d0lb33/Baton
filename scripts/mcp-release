@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Promote a tested checkout to the local MCP hosts, or restore the prior build."""
+import argparse
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+SOURCE = Path(__file__).resolve().parents[1]
+HOME = Path.home().resolve() / ".local/share/exchange-mail-mcp"
+BUILDS = HOME / "releases"
+STATE = runpy.run_path(str(SOURCE / "exchange_mail/state.py"))["STATE"]
+FILES = ("pyproject.toml", "uv.lock", "mail", "mail-mcp", "mail_cli.py",
+         "exchange_mail/*.py", "hx_live_provider/pyproject.toml",
+         "hx_live_provider/hx_live/*.py", "tests/test*.py", "capture/*.py")
+LEGACY_LAUNCH = """#!/bin/sh
+set -eu
+umask 077
+cd -P "$(dirname "$0")"
+test -d .exchange-mail || { echo 'Mail state directory unavailable' >&2; exit 1; }
+exec "$PWD/.venv/bin/python" -I -m exchange_mail.mcp_server "$@"
+"""
+
+
+LAUNCH = LEGACY_LAUNCH.replace(
+    "test -d .exchange-mail",
+    'IFS= read -r EXCHANGE_MAIL_STATE_DIR < state-path\n'
+    'export EXCHANGE_MAIL_STATE_DIR\n'
+    'test -d "$EXCHANGE_MAIL_STATE_DIR"',
+)
+
+
+def snapshot(root, destination=None, launcher=LAUNCH):
+    digest = hashlib.sha256(launcher.encode())
+    for pattern in FILES:
+        paths = sorted(root.glob(pattern))
+        if not paths:
+            raise SystemExit(f"Missing build input: {pattern}")
+        for path in paths:
+            if path.is_symlink() or not path.is_file() or path.resolve() != path:
+                raise SystemExit(f"Expected an ordinary source file: {path}")
+            relative = path.relative_to(root)
+            data = path.read_bytes()
+            digest.update(str(relative).encode() + b"\0" + hashlib.sha256(data).digest())
+            if destination:
+                target = destination / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+                if path.name in ("mail", "mail-mcp"):
+                    target.chmod(0o700)
+    return digest.hexdigest()
+
+
+def stage():
+    build = Path(tempfile.mkdtemp(dir=BUILDS, prefix="build-"))
+    try:
+        fingerprint = snapshot(SOURCE, build)
+        env = os.environ.copy()
+        for key in ("PYTHONPATH", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV", "UV_WORKING_DIRECTORY"):
+            env.pop(key, None)
+        env["EXCHANGE_MAIL_STATE_DIR"] = str(build.resolve() / "test-state")
+        env["EXCHANGE_MAIL_UPDATE_CHECK"] = "0"
+        subprocess.run(["uv", "sync", "--all-packages", "--locked", "--no-config"],
+                       cwd=build, env=env, check=True)
+        python = build / ".venv/bin/python"
+        subprocess.run([python, "-m", "unittest", "discover", "-s", "tests", "-q"],
+                       cwd=build, env=env, check=True)
+        subprocess.run([python, "-I", "-c",
+                        "from exchange_mail import mcp_server, cache; import hx_live;"
+                        "from pathlib import Path; assert cache.STATE == Path.cwd() / 'test-state';"
+                        "assert Path(hx_live.__file__).resolve().is_relative_to(Path.cwd())"],
+                       cwd=build, env=env, check=True)
+        if snapshot(build) != fingerprint or snapshot(SOURCE) != fingerprint:
+            raise SystemExit("Build inputs changed during tests. Run install again.")
+        launcher = build / "run-mcp"
+        launcher.write_text(LAUNCH)
+        launcher.chmod(0o700)
+        (build / "fingerprint").write_text(fingerprint)
+        # Never make real mailbox data available to the tests.
+        (build / "state-path").write_text(str(STATE) + "\n")
+        return build
+    except BaseException:
+        shutil.rmtree(build)
+        raise
+
+
+def link(name, target):
+    with tempfile.TemporaryDirectory(dir=HOME) as tmp:
+        new = Path(tmp) / name
+        new.symlink_to(target, target_is_directory=True)
+        new.replace(HOME / name)
+
+
+def selected(name):
+    path = HOME / name
+    if not path.is_symlink():
+        if path.exists():
+            raise SystemExit(f"Unexpected installation path: {path}")
+        return None
+    build = path.resolve(strict=True)
+    if build.parent != BUILDS.resolve():
+        raise SystemExit(f"Unexpected release at {path}")
+    binding = build / "state-path"
+    if binding.is_file():
+        target = Path(binding.read_text().rstrip("\n"))
+    else:
+        target = (build / ".exchange-mail").readlink()
+    if target != STATE:
+        raise SystemExit(f"Different mailbox or installation at {path}")
+    return build
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "status", "rollback"))
+    args = parser.parse_args()
+    os.umask(0o077)
+    readonly = args.action == "status"
+    if readonly and not (HOME / "install.lock").is_file():
+        print("No installed build")
+        return
+    if not readonly:
+        BUILDS.mkdir(parents=True, exist_ok=True)
+    with (HOME / "install.lock").open("r" if readonly else "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH if readonly else fcntl.LOCK_EX)
+        current, previous = selected("current"), selected("previous")
+        if args.action != "status":
+            if not STATE.is_dir() or STATE.is_symlink():
+                raise SystemExit("The local mail state directory is missing. Check the volume and CLI login.")
+            if args.action == "install":
+                new = stage()
+            else:
+                if not previous:
+                    raise SystemExit("No previous build available.")
+                new = previous
+                launcher = LAUNCH if (new / "state-path").exists() else LEGACY_LAUNCH
+                if (snapshot(new, launcher=launcher) != (new / "fingerprint").read_text()
+                        or (new / "run-mcp").read_text() != launcher):
+                    raise SystemExit("Previous build has changed. Review before using it.")
+            if current:
+                link("previous", current)
+            link("current", new)
+            current, previous = new, current
+            print("Restart Outlook MCP in each host to load the selected build.")
+        for label, build in (("Current", current), ("Previous", previous)):
+            print(label, build.name if build else "none")
+        if current:
+            print("Launcher", HOME / "current/run-mcp")
+            print("Checkout matches release:", snapshot(SOURCE) == (current / "fingerprint").read_text())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,249 @@
+"""User-approved profile sharing for the multi-account Outlook server."""
+from contextlib import contextmanager
+import fcntl
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+from . import MailError, auth, profiles, storage
+from .cache import hx_account
+
+ACCESS = ("read", "drafts", "writes")
+ALIAS = r"[A-Za-z0-9][A-Za-z0-9._+ -]{0,47}"
+ACTIONS = ("connect", "edit", "reauthenticate", "disconnect")
+
+
+def aliases(values):
+    if len(values) > 8 or any(not re.fullmatch(ALIAS, v) or v != v.strip() for v in values):
+        raise MailError("Use up to eight short account names such as Work or School.", code="invalid_alias")
+    names = [item.lower() for item in values]
+    if len(set(names)) != len(names):
+        raise MailError("Use distinct account aliases.", code="invalid_alias")
+    return names
+
+
+def _file():
+    # Always use the shared state root, even inside a named CLI profile.
+    root = auth.STATE if profiles.active == profiles.DEFAULT else auth.STATE.parent.parent
+    return root / "managed-accounts.enc"
+
+
+def settings():
+    path = _file()
+    if path.is_symlink():
+        raise MailError("Refusing linked account settings.", code="unsafe_cache")
+    return storage.read_json(path) if path.exists() else {}
+
+
+@contextmanager
+def _editing():
+    path = _file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = settings()
+        yield data
+        storage.write_json(path, data)
+
+
+def share(label, identity, names, access, send, downloads):
+    label = profiles.normalize(label)
+    names = [name for name in aliases(names) if name != label]
+    if access not in ACCESS or (send and access == "read"):
+        raise MailError("Invalid account access.", code="invalid_arguments")
+    with _editing() as data:
+        taken = {profiles.DEFAULT, label}
+        for other, record in data.items():
+            if other != label and record:
+                taken.update([other, *record["aliases"]])
+                if record["identity"] == identity:
+                    raise MailError(f"Already connected as {other}. Edit its aliases instead.", code="account_conflict")
+        if taken.intersection(names) or any(label in row["aliases"] for k, row in data.items() if k != label and row):
+            raise MailError("That name is already used by another profile or alias.", code="account_conflict")
+        data[label] = dict(identity=identity, aliases=names, access=access, send=send, downloads=downloads)
+
+
+def disconnect(label):
+    # A tombstone also prevents the original default login from reappearing.
+    with _editing() as data:
+        data[profiles.normalize(label)] = None
+
+
+def current():
+    settings = auth.session()
+    account = settings["account"]
+    addresses = profiles.mailbox_addresses(account, settings=settings)
+    return hx_account(account), next((a for a in addresses if a.isprintable()), None)
+
+
+def accounts(bridge, selector=None):
+    """Only explicitly shared profiles and the original default are visible."""
+    records = settings()
+    if profiles.DEFAULT not in records and auth.SESSION.is_file():
+        records[profiles.DEFAULT] = dict(aliases=[], access=bridge.access, send=bridge.allow_send,
+                                         downloads=bool(bridge.download_dir))
+    key = selector.strip().lower() if isinstance(selector, str) else ""
+    rows = []
+    for label, record in sorted(records.items()):
+        if not record or (key and "@" not in key and key not in (label, *record["aliases"])):
+            continue
+        row = dict(account=label, aliases=record["aliases"], address=None, status="sign_in_required",
+                   access="none", send=False, downloads=False)
+        rows.append(row)
+        try:
+            with profiles.select(label):
+                identity, address = current()
+        except (MailError, OSError, KeyError, ValueError):
+            continue
+        if label == profiles.DEFAULT and "identity" not in record:
+            # A pre-existing default login remains bound for the lifetime of this server.
+            if bridge.account is None:
+                bridge.account = identity
+            record["identity"] = bridge.account
+        if record["identity"] != identity:
+            row["status"] = "account_changed"
+            continue
+        row.update(identity=identity, address=address, status="connected",
+                   access=min(bridge.access, record["access"], key=ACCESS.index),
+                   send=bridge.allow_send and record["send"],
+                   downloads=bool(bridge.download_dir) and record["downloads"])
+    return rows
+
+
+def resolve(rows, selector):
+    if not isinstance(selector, str) or not selector.strip():
+        raise MailError("Specify an account from list_accounts.", code="account_required")
+    key = selector.strip().lower()
+    matches = [row for row in rows if key in (row["account"], *row["aliases"], (row["address"] or "").lower())]
+    if len(matches) != 1:
+        raise MailError("Ask which account to use. Check list_accounts or offer add_account.",
+                        code="ambiguous_account" if matches else "unknown_account")
+    return matches[0]
+
+
+_TERMINAL = """on run argv
+    tell application "Terminal"
+        activate
+        do script (item 1 of argv)
+    end tell
+end run"""
+
+
+def launch(label, action, suggested=None):
+    """Start the local, interactive CLI. Never accept a command or credentials from MCP."""
+    label = profiles.normalize(label)
+    if action not in ACTIONS:
+        raise MailError("Unknown account action.", code="invalid_arguments")
+    args = ["--account", label, "manage", action]
+    if suggested is not None:
+        args.extend(["--aliases", ",".join(aliases(suggested))])
+    marker = Path(sys.prefix) / "homebrew-install"
+    checkout = Path(__file__).resolve().parents[1] / "mail"
+    if marker.is_file():
+        command = [str(Path(marker.read_text().strip()).with_name("exchange-mail"))]
+    elif checkout.is_file():
+        command = [str(checkout)]
+    else:
+        command = [sys.executable, "-I", "-m", "mail_cli"]
+    if os.getenv("EXCHANGE_MAIL_STATE_DIR"):
+        command = ["/usr/bin/env", "EXCHANGE_MAIL_STATE_DIR=" + str(auth.STATE), *command]
+    started = False
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(["/usr/bin/osascript", "-e", _TERMINAL, shlex.join(command + args)],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            started = proc.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    result = dict(account=label, action=action, status="awaiting_user" if started else "manual_setup",
+                  next_step="Complete the prompts locally. Then call list_accounts to verify. "
+                            "Never ask for passwords, tokens or device codes in chat.")
+    if not started:
+        result["terminal_command"] = shlex.join(["exchange-mail", *args])
+    return result
+
+
+def _names(text):
+    return aliases([x.strip() for x in text.split(",") if x.strip()])
+
+
+def review(action, suggested, login):
+    """Only this local terminal can authorize a new mailbox or a change in access."""
+    from .agents import _ask, choose_access
+    label = profiles.active
+    records = settings()
+    previous = records.get(label)
+    print(f"Exchange Mail · {action} · {label}")
+    print("Changes apply to all multi-account Outlook connections for this Mac user. "
+          "Each app's original permission limits still apply.")
+    if action == "disconnect":
+        if _ask("Disconnect from those apps? CLI login, cache and pinned servers stay in place. [y/N]",
+                ("", "y", "yes", "n", "no")) in ("y", "yes"):
+            disconnect(label)
+            print(f"Disconnected {label}.")
+        return
+    if action == "connect" and previous:
+        raise MailError("Account already connected. Use edit to change it.", code="account_conflict")
+    if action == "reauthenticate" or not auth.SESSION.is_file():
+        if _ask(f"Continue to Microsoft sign-in for {label}? [y/N]",
+                ("", "y", "yes", "n", "no")) not in ("y", "yes"):
+            return
+        if label == profiles.DEFAULT and label not in records and auth.SESSION.is_file():
+            # Pin a pre-0.4 default before a new sign-in can replace it.
+            expected, _ = current()
+            share(label, expected, [], "writes", True, True)
+            previous = settings()[label]
+        if label == profiles.DEFAULT and not auth.SESSION.is_file() and not previous:
+            # A cancelled review after sign-in must not implicitly share the default.
+            disconnect(label)
+        login()
+    identity, address = current()
+    print(f"Signed in as {address or '(address unavailable)'}.")
+    if previous and previous["identity"] != identity:
+        raise MailError("The Microsoft account changed. Sign in to the original mailbox or disconnect "
+                        "and reconnect this profile explicitly.", code="account_changed")
+    if action == "reauthenticate":
+        print("Sign-in complete. Check list_accounts in your app.")
+        return
+    if previous is None and label == profiles.DEFAULT and label not in settings():
+        # Existing unconfigured defaults inherit each host's own launch permissions.
+        previous = dict(access="writes", send=True, downloads=True, aliases=[])
+    previous = previous or dict(access="read", send=False, downloads=False, aliases=[])
+    names = previous["aliases"] if suggested is None else _names(suggested)
+    response = _ask(f"Aliases separated by commas [{', '.join(names) or 'none'}]. Type - to clear.")
+    if response:
+        names = [] if response == "-" else _names(response)
+    levels = {("read", False): "1", ("drafts", False): "2", ("writes", False): "3",
+              ("writes", True): "4", ("drafts", True): "5"}
+    access, send = choose_access(levels[previous["access"], previous["send"]])
+    files = _ask("Allow local attachment downloads? " + ("[Y/n]" if previous["downloads"] else "[y/N]"),
+                 ("", "y", "yes", "n", "no"))
+    downloads = files in ("y", "yes") if files else previous["downloads"]
+    print(f"Share {label} ({address or 'address unavailable'}) as {', '.join(names) or label}. "
+          f"Access {access}, confirmed sending {'on' if send else 'off'}, downloads {'on' if downloads else 'off'}.")
+    if _ask("Apply these settings? [y/N]", ("", "y", "yes", "n", "no")) not in ("y", "yes"):
+        print("Sharing settings unchanged.")
+        return
+    share(label, identity, names, access, send, downloads)
+    print(f"Connected {label}. Ask your app to list accounts again.")
+
+
+def first_profile(permissions):
+    """Offer a human-friendly name without changing the saved CLI profile label."""
+    from .agents import _ask
+    if not permissions or profiles.active != profiles.DEFAULT:
+        return
+    print("In chat, ask to add another account or manage account aliases whenever you like.")
+    if not auth.SESSION.is_file() or profiles.DEFAULT in settings():
+        return
+    identity, address = current()
+    print(f"Your default mailbox is {address or 'signed in'}.")
+    try:
+        names = _names(_ask("Optional names for this mailbox, e.g. Work, Office. Enter to skip."))
+    except EOFError:
+        names = []
+    share(profiles.DEFAULT, identity, names, *permissions)

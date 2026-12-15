@@ -1,0 +1,27 @@
+[project]
+name = "hx-live"
+version = "0.1.0"
+license = {file = "LICENSE"}
+description = "Live authorized Hx session provider for exchange-mail-mcp"
+requires-python = ">=3.10"
+dependencies = [
+    "exchange-mail==0.1.0",
+    "httpx[http2]>=0.27,<1",
+    "requests>=2.32,<3",
+]
+
+[tool.uv.sources]
+exchange-mail = { workspace = true }
+
+[project.entry-points."exchange_mail.hx"]
+live = "hx_live:provider"
+
+[project.urls]
+Homepage = "https://github.com/d0lb33/exchange-mail-mcp"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["hx_live"]

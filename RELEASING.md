@@ -1,0 +1,68 @@
+# Releasing Exchange Mail
+
+The source and tagged release archives live in
+[d0lb33/exchange-mail-mcp](https://github.com/d0lb33/exchange-mail-mcp).
+The [d0lb33/mail tap](https://github.com/d0lb33/homebrew-mail)
+contains only the formula, license and installation notes. Homebrew uses
+Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or newer.
+
+## Prepare a release
+
+1. Start from a clean, reviewed checkout. Use a patch for compatible fixes,
+   a minor version for features and a major version for breaking changes.
+   Document any migration in the changelog. Never reuse a published tag.
+2. Run `uv sync --all-packages --locked`, then
+   `.venv/bin/python scripts/bump_version.py 0.1.1` with the next version.
+   This updates the runtime, both manifests, the provider pin and lockfile.
+3. Review the diff and run these checks. The tests use synthetic data.
+
+   ```sh
+   uv sync --all-packages --locked
+   .venv/bin/python -m unittest discover -s tests -q
+   .venv/bin/python -m scripts.check_hx_map
+   ./mail --version
+   ./mail-mcp --version
+   git diff --check
+   ```
+
+4. Commit the reviewed release and build from that exact commit with
+   `uv run --python 3.13 scripts/homebrew.py`. The build writes two project
+   wheels inside a tar archive and a matching formula in
+   `dist/homebrew/<version>/`. Inspect the contents and scan for secrets.
+   Keep credentials, mailbox content, captures and machine paths out of both repositories.
+
+## Publish and verify
+
+For the example version 0.1.1, push the reviewed commit and tag,
+then publish the same archive used to generate the formula.
+
+```sh
+version=0.1.1
+git tag -a "v$version" -m "Exchange Mail $version"
+git push origin main "v$version"
+gh release create "v$version" --verify-tag --title "Exchange Mail $version" \
+  --notes-file CHANGELOG.md "dist/homebrew/$version/exchange-mail-$version.tar.gz"
+```
+
+Verify anonymous download and compare SHA-256 with the formula. Copy the generated
+`exchange-mail.rb` to `Formula/exchange-mail.rb` in the tap. Review, commit
+and push it promptly. Verify a fresh install and `brew test d0lb33/mail/exchange-mail`.
+Restart the MCP app and check `list_accounts`. For a regression, release a new patch.
+Changing binaries cannot undo mailbox operations.
+
+The daily checker reads GitHub's latest published release. A tag alone
+cannot trigger it. Only release tags of the form `vMAJOR.MINOR.PATCH` qualify.
+Drafts and prereleases are ignored.
+
+## Local tap test
+
+From the checkout, run `uv run --python 3.13 scripts/homebrew.py --local`.
+It prints the commands to install the generated Git tap from
+`dist/homebrew/local-tap`. Keep the checkout mounted. Use a different
+Homebrew installation for tests if the public formula is already installed.
+
+Ask a running MCP app to list accounts. Build a newer local version and ask
+again. Check for one `update_notice` and a link to the upgrade command in the
+response. The local build reads only the local formula's version on each
+live tool call. Local and public formulas use different URLs. Never copy
+a local formula to the public tap.

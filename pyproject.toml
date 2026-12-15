@@ -1,0 +1,32 @@
+[project]
+name = "exchange-mail"
+version = "0.1.0"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = [
+    "msal>=1.31,<2",
+    "requests>=2.32,<3",
+    "mcp>=1.30,<2",
+    "anyio>=4,<5",
+    "msal-extensions>=1.3,<2",
+    "cryptography>=43",
+    "sqlcipher3>=0.6.5,<0.7",
+]
+
+[project.scripts]
+exchange-mail = "mail_cli:entrypoint"
+exchange-mail-mcp = "exchange_mail.mcp_server:main"
+
+[project.urls]
+Homepage = "https://github.com/d0lb33/exchange-mail-mcp"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["exchange_mail"]
+py-modules = ["mail_cli"]
+
+[tool.uv.workspace]
+members = ["hx_live_provider"]

@@ -1,0 +1,1160 @@
+# Exchange Mail MCP
+
+Connect Claude Desktop, Claude Code or Codex to Microsoft 365 mail.
+Search messages, work with drafts and manage multiple mailboxes from a
+single local server. Mailbox access starts read-only. Sending requires
+separate approval for every message.
+
+This independent, experimental client uses the Outlook Hx service channel.
+It has been tested on one Microsoft 365 account. Other tenants, policies
+and service changes can affect compatibility. Use only an application
+registration and accounts you are authorized to use.
+
+## Install on an Apple Silicon Mac
+
+Use macOS Sonoma or newer and [Homebrew](https://brew.sh/). Quit the
+apps you plan to connect. Review the [formula](https://github.com/d0lb33/homebrew-mail/blob/main/Formula/exchange-mail.rb)
+before trusting it. Run these commands in Terminal.
+
+```sh
+brew tap d0lb33/mail
+brew trust --formula d0lb33/mail/exchange-mail
+brew install d0lb33/mail/exchange-mail
+exchange-mail setup --agents-only
+```
+
+If your Homebrew version does not have the `trust` command, skip that line.
+The formula installs both the CLI and MCP server. No checkout, Python setup
+or running Outlook app is required. For development builds and local tap
+testing, see the [release guide](RELEASING.md).
+
+### Connect your agents
+
+Use `exchange-mail setup --agents-only` once to register a single Outlook
+server across projects for this Mac user. Choose the maximum permissions
+the selected apps may have for any account.
+
+1. Choose **1** for Claude Desktop, **2** for Claude Code or **3** for Codex.
+   Enter several numbers separated by commas, **A** for all detected apps,
+   or press Enter to skip registration.
+2. Press Enter for read-only mail access. Choose **2** to edit drafts,
+   **3** to manage mail including deletions, **4** to also send with
+   individual confirmation, or **5** for drafts and confirmed sends
+   without other mailbox management.
+3. Press Enter to allow attachment downloads to `~/Downloads/Exchange Mail`,
+   or enter **n** to disable file export. Saved attachments are ordinary
+   files outside the encrypted cache. Setup itself downloads nothing.
+
+Reopen your apps and ask “Add my work account and call it work.” Finish
+sign-in in Terminal. Press Enter for Outlook if authorized or type another
+application ID. Confirm sharing after checking the sign-in address and
+permissions. Then ask “List my Outlook accounts.” Repeat for additional
+mailboxes without registering another server. See [multiple accounts](#multiple-accounts).
+
+For sign-in first, run `exchange-mail setup`. You can give the default
+profile aliases during registration. Use `exchange-mail setup --skip-agents`
+to skip registration. An existing multi-account server can see the original
+default login unless you disconnect it.
+For scripts you can register specific apps directly, for example
+
+```sh
+exchange-mail-mcp --install-agents claude-desktop
+exchange-mail-mcp --allow-writes --allow-send --install-agents codex claude-code
+```
+
+Both `--install-agents` and `--print-config` use the same download folder.
+Override it with `--download-dir PATH` or omit file export with `--no-downloads`.
+Existing registrations and direct server launches still require an explicit
+`--download-dir` to enable local export. The CLI's `download` command defaults
+to the same folder and accepts `--dir PATH`.
+
+The installer checks for conflicts before editing user settings. A matching
+entry is left in place. Review any conflicting server manually. For other
+clients or manual configuration use `exchange-mail-mcp --print-config`.
+Restart the apps after registration. Ask for `list_accounts`, then
+`mail_status` for the chosen account to verify permissions and available tools. Use only trusted
+clients. See [local storage](#sessions-and-local-data) and the
+[release guide](RELEASING.md).
+
+### Switch from a local preview
+
+If you installed from a local development tap, the public version starts
+at 0.1.0. Homebrew will not treat that as a normal upgrade. Quit your MCP
+apps and run `brew info exchange-mail` to confirm which formula is installed.
+Uninstall the preview formula, then install the public one.
+
+```sh
+brew uninstall exchange-mail
+brew tap d0lb33/mail
+brew trust --formula d0lb33/mail/exchange-mail
+brew install d0lb33/mail/exchange-mail
+exchange-mail --version
+```
+
+Keep your existing state directory and Keychain entries. If your apps use
+the Homebrew `opt` launcher, reopen them and ask to list accounts. Repeating
+registration is unnecessary.
+
+## Extending the CLI and MCP server
+
+See the [protocol map](capture/PROTOCOL.md) for the provider, operation
+coverage and implementation checklist. The [development notes](capture/README.md)
+explain how to run the tests without a mailbox. Outlook and mitmproxy
+are optional for normal CLI and MCP use.
+
+## Quick start for Outlook and AI agents
+
+From the checkout, install both packages and run setup in a terminal.
+
+```sh
+uv sync --all-packages --locked
+./mail setup
+```
+
+If you installed the two Python packages together, use `exchange-mail setup`
+in their environment. On first use, press **Enter** to accept the Outlook
+client ID shown at the prompt, or supply another authorized Microsoft Entra
+**Application (client) ID**. Setup then displays a Microsoft
+device code and sign-in URL. Complete the sign-in in your browser.
+Only enter the public application ID at the CLI prompt. Sign in directly
+with Microsoft. Never paste a password, token or client secret into an AI chat.
+
+Device code is the setup default. Use `./mail setup --browser` for a
+localhost redirect if supported by your registration. For named profiles
+use `./mail --account work setup`. Each profile reuses its saved client ID
+and tenant. The lower-level `./mail login` command keeps its browser default
+and `./mail login --hx --device` continues to work. When running without a
+terminal or with `--json`, supply `--client-id` on first setup. The MCP server
+never prompts on its protocol stream.
+
+### Outlook application compatibility note
+
+The interactive setup default is the Microsoft Outlook native application
+ID `d3590ed6-52b3-4102-aeff-aad2292ab01c`.
+[Microsoft identifies this registration in its Exchange documentation](https://learn.microsoft.com/en-us/exchange/plan-and-deploy/post-installation-tasks/enable-modern-auth-in-exchange-server-on-premises).
+Microsoft owns that registration. The original local test established
+access for one account. It provides no assurance of
+authorization, support or continued availability for another application or
+tenant. Use a registration you are authorized to use. A successful Microsoft
+sign-in alone does not establish Hx access.
+
+The default applies only when you press Enter at the first setup prompt.
+An explicit `--client-id` takes precedence over the prompt or saved profile.
+
+### Using the signed-in profile
+
+Live Hx is the default. The equivalent explicit forms are `--outlook` and
+`--hx-session live`. Use `--offline` or `--hx-cache` for the selected account’s
+SQLite cache. Use `--hx` before a command for an imported Hx snapshot.
+The following examples use message numbers from the first listing.
+
+```sh
+./mail accounts
+./mail inbox --limit 10
+./mail read 12 --links
+./mail read-many 12 15 --limit 2048
+./mail attachments 12
+./mail download 12 --skip-inline
+./mail --hx-cache folders
+./mail --allow-writes mark-read 12
+./mail --allow-writes mark-unread 12
+./mail --allow-writes move 12 --from Inbox --to 'Projects/Budget'
+```
+
+Reads preserve read status. `--links` lists detected HTTP, HTTPS and mailto
+destinations without visiting them. Use `--json` before the command for
+structured output. To save one file use `download 12 1` or
+`download 12 --attachment-id FILE_ID` with an ID from JSON attachment metadata.
+The CLI includes inline files by default and refuses to overwrite existing files.
+
+Generate a configuration for a local MCP host with file downloads and
+mailbox edits enabled. Sending stays disabled. This prints JSON and does not change host
+settings, open the mailbox or start sync.
+
+```sh
+./mail-mcp --allow-writes --download-dir "$PWD/downloads" --print-config
+```
+
+Merge the printed server entry into the host's `mcpServers` object. Look for
+`mail_status` and check the account, available tools and sync checkpoints.
+See [MCP access options](#local-mcp-server) for narrower permissions.
+
+### Working with several messages
+
+Select 1–25 distinct `local_id` numbers from a listing or search for the
+same account. Results follow input order. Split larger selections into
+groups of 25 or fewer. Use a smaller group for long messages.
+
+```sh
+./mail read 12 15 18
+./mail --offline read-many 12 15 18 --limit 512 --links
+./mail move 12 15 18 --from Inbox --to Archive --preview
+./mail --allow-writes move 12 15 18 --from Inbox --to Archive
+./mail --allow-writes mark-read 12 15 18
+./mail --allow-writes mark-unread 12 15 18
+./mail flag 12 15 18 set --preview
+./mail --allow-writes category 12 15 18 add 'Review'
+```
+
+Reading several messages leaves unread status alone. The default is 2,048
+characters per body. Use `read-many --limit` for up to 4,096, or `read ID`
+for one full message. A portable `email_id` works with single-message reads.
+
+Use `--preview` on any of the five edit commands to check the selected messages
+without making changes. To apply, omit `--preview` and put `--allow-writes`
+before the command. Supply `--from` when moving a selection from one folder
+so messages moved elsewhere in the meantime are skipped with a conflict.
+Use `flag … clear` to clear flags and `category … remove NAME` to remove a category.
+
+| MCP tool | Example arguments |
+| --- | --- |
+| `read_messages` | `{"local_ids":[12,15,18],"limit":512,"include_links":true}` |
+| `move_messages` | `{"local_ids":[12,15,18],"from_folder_id":"Inbox","to_folder_id":"Archive"}` |
+| `set_read_states` | `{"local_ids":[12,15,18],"is_read":true}` |
+| `set_flags` | `{"local_ids":[12,15,18],"flagged":true}` |
+| `set_categories` | `{"local_ids":[12,15,18],"category":"Review","add":true}` |
+
+The four MCP edit tools require write access and **default to preview**.
+Check the selection and arguments, then repeat with `"preview":false` to
+apply the requested changes. A preview never reserves the messages.
+Each edit checks its target again. Moves and read changes verify the
+result in Outlook. Flag and category edits report acknowledgement only.
+
+One call shares one Hx session and handles each message separately. Earlier
+changes survive a later failure. Inspect `result.ok`, `counts` and each
+entry in `results`. A missing reference or folder conflict affects that ID
+only. An unconfirmed change stops the batch and leaves later IDs marked
+`skipped`. Check Outlook before retrying anything unconfirmed. For reads,
+check each array entry for `error` and `next_offset`. The CLI prints partial
+results before exiting with status 1.
+
+### Delete messages or folders in batches
+
+Deletion moves the selection to the mailbox's Deleted Items folder.
+Select up to 25 distinct message IDs or 25 non-overlapping custom folders
+per call. The new commands preview by default, even with `--allow-writes`.
+Check the names, subjects and counts before using both confirmation flags.
+
+```sh
+./mail delete 12 15 18
+./mail --allow-writes delete 12 15 18 --confirm
+./mail delete-folders "Projects/Old" "Reports" --preview
+./mail --allow-writes delete-folders FOLDER_ID_A FOLDER_ID_B --confirm --include-contents
+```
+
+For one email, pass one ID to `delete`. Use `list_folders` or `./mail folders`
+to choose full paths or IDs. Prefer the returned folder IDs when applying.
+Omit `--include-contents` unless the entire tree is intended. It is required
+for messages, subfolders and unknown counts. Selecting a parent and its
+child together, duplicate destinations or a system folder fails before
+any move. The existing [single-folder command](#move-a-folder-to-deleted-items)
+keeps its original syntax.
+
+| MCP tool | Preview arguments |
+| --- | --- |
+| `delete_message` | `{"local_id":12}` |
+| `delete_messages` | `{"local_ids":[12,15,18]}` |
+| `delete_folder` | `{"folder":"Projects/Old"}` |
+| `delete_folders` | `{"folders":["Projects/Old","Reports"]}` |
+
+The four MCP delete tools require `--allow-writes`. After reviewing the
+preview, repeat the selection with `"preview":false` and, when intended,
+`"include_contents":true` for folders. The server requests one user decision
+for the selection through the host form or Mac fallback. Declining, timing
+out or lacking a confirmation method prevents the move. A tool argument
+cannot answer the prompt. Hosts can automate form responses. Choose
+`--confirmation macos` on a Mac for an independent dialog. The existing
+general-purpose move tools retain their own write permissions.
+
+For a search-based cleanup, collect and deduplicate explicit IDs before
+moving anything. Moving results while paging can change the next page.
+Preview each batch separately. The preview reads live metadata and can
+refresh cached message bodies without marking them read.
+
+The batch result's `affected_messages` and `affected_folders` describe the
+planned scope, including descendants. A null message count means unknown.
+Use `counts`, `ok` and `results` for actual outcomes. Each move is verified
+separately. A failure or uncertain outcome stops later moves. Earlier moves
+remain in place. Check Outlook before retrying. No permanent delete or
+empty-trash operation is exposed.
+
+### Saving a reference to a message
+
+For private notes, store **account** and **email_id** together. Live JSON
+listings, server searches and message reads return both in the CLI and MCP.
+If you only have a local number, use
+`reference` or MCP `get_message_reference` with the numeric `local_id`.
+The CLI prints a ready-to-run recall command.
+
+```sh
+./mail --json --account default reference 12
+./mail --account default read "$EMAIL_ID"
+./mail --account default --hx-cache read "$EMAIL_ID"
+```
+
+Replace `$EMAIL_ID` with the complete `hx1.…` value. In MCP, call
+`read_message` with `{"account":"default","email_id":"hx1.…"}` on the multi-account server.
+The returned `local_id` works with other tools, including downloads and moves.
+
+| Field | What it identifies |
+| --- | --- |
+| `local_id` | A row in this SQLite database. It can change after a rebuild. |
+| `id` beginning with `hx:` | A SHA-256 digest of the Hx item key, useful for matching results. |
+| `email_id` beginning with `hx1.` | The Outlook Hx immutable item key encoded with a mailbox-bound checksum. Live recall works without a prior local sync. |
+
+The check uses the underlying Microsoft account. Copying the ID into another
+profile for the same mailbox works. Selecting a different mailbox fails.
+Keep these references private. They contain mailbox metadata and require
+a signed-in account for live reads. They use this client's format, separate
+from Graph IDs, internet Message-ID headers and Outlook web links. A folder
+move within the same mailbox can preserve the key. A copy, transfer between
+mailboxes or permanent deletion can break recall.
+
+### Multiple accounts
+
+The standard live MCP server works with zero or more connected mailboxes.
+The original `default` login remains available. Other saved CLI profiles
+stay private until you connect them. Connected mailboxes are shared with
+all multi-account servers using the same local state directory. Each app's
+launch permissions limit what it can do, even if you grant a profile more.
+
+| Ask in chat | What happens |
+| --- | --- |
+| “Which Outlook accounts can you use?” | `list_accounts` reads connected labels, addresses, aliases and permissions locally. It does not check Exchange access. |
+| “Connect my University mailbox as campus.” | `add_account` opens local setup for a new login or an existing CLI profile. |
+| “Call my default mailbox University and School.” | `manage_account` with `edit` opens a local review of aliases and permissions. |
+| “Sign back into University.” | `manage_account` with `reauthenticate` starts Microsoft sign-in locally. |
+| “Disconnect University.” | `manage_account` with `disconnect` asks before removing multi-account access. The CLI login, caches and separately pinned servers remain. |
+| “Using my university account, email a colleague about Thursday.” | The agent should resolve the mailbox and recipient, draft the message, then request [individual confirmation](#confirming-a-send). Check From and To before approving. |
+
+If the original login is already your University mailbox, give it the alias University
+instead of adding it again. Use short aliases such as `school` or `university`.
+Aliases select a mailbox locally. They do not create sender addresses.
+
+macOS may ask to control Terminal. If Terminal cannot open, the agent
+returns a command you can run yourself. Complete Microsoft sign-in directly
+and never paste a sign-in code into chat. Opening a window does not establish
+success. After local approval, ask the agent to check `list_accounts` again.
+You can also start the same local flow manually.
+
+```sh
+exchange-mail --account campus manage connect --aliases school,university
+exchange-mail --account campus manage edit
+exchange-mail accounts
+exchange-mail --account campus inbox
+exchange-mail --account campus --hx-cache search 'budget'
+```
+
+Use the saved label with CLI `--account`. MCP mail tools require `account`,
+for example `{"account":"campus","folder":"inbox","limit":5}` for `list_messages`.
+Reads accept a unique address or alias. For writes, sends and file exports
+use the canonical label returned by `list_accounts`. Make one call per
+mailbox and keep message IDs and drafts paired with that account. If the
+sender or recipient is unclear, ask before drafting. The tool catalog
+shows the server's maximum features. Check each account's `mail_status`
+for actual capabilities. Alias and permission settings are encrypted locally.
+
+Each profile has a separate sign-in, provider directory and sync worker.
+The shared cache separates mail by Microsoft account. For a host restricted
+to a single profile, generate a pinned entry with
+`exchange-mail-mcp --account campus --print-config`. Pinned servers omit account
+management and the per-call `account` field. Use `--account default` to restrict a host to the original login. A newly connected mailbox may need
+[folder discovery](#folder-and-message-actions).
+
+## Replying in an Outlook conversation
+
+Select the exact message you want to answer. `thread` lists cached messages
+in its conversation, which can include older replies, Sent copies and
+unsent drafts. Use server search if a message is missing. Pass the original
+message number or saved `email_id` to `reply`. Each new reply needs a unique
+request ID. Use the same ID if the operation needs to be retried.
+
+```sh
+./mail --outlook thread 12
+./mail --outlook reply 12 --preview
+./mail --outlook reply 12 --all --preview
+./mail --outlook --allow-writes reply 12 --request-id followup-12 \
+  --body 'Thanks for the update.'
+./mail --outlook --allow-writes reply 12 --all --request-id budget-12 \
+  --body-file response.txt --attach budget.pdf
+./mail --outlook --allow-writes draft --request-id new-01 \
+  --to person@example.org --cc team@example.org --subject 'Budget' \
+  --body-file response.txt --attach budget.pdf
+```
+
+The preview shows the proposed subject, To and Cc with no write. Reply
+honors Reply-To when present. Reply All deduplicates addresses and excludes
+the signed-in address, with a self-only fallback for mail to yourself.
+Review any aliases and distribution lists. Bcc recipients are never copied
+from the original. Hx renders draft text in Aptos 12 pt with Arial and
+Helvetica fallbacks. Replies use an Outlook-style divider, bold header
+labels and the selected message's sanitized HTML. The quote keeps lists,
+basic emphasis, ordinary links and inline attachment references. It drops
+remote images, scripts and arbitrary styles. Use `--no-quote` to omit it.
+The agent can read earlier
+messages to prepare a response, but the draft stays bound to the parent
+you selected. Original attachments are omitted unless explicitly requested.
+
+Repeat `--attach FILE` for multiple files. For new drafts you can repeat
+`--to`, `--cc` and `--bcc` with one plain address each. Attachments upload
+after the draft is saved. If an upload fails, check the reported draft ID
+and retry with the same request ID and unchanged inputs. Review and send
+in Outlook. These commands never send.
+
+### MCP reply workflow
+
+1. Use `list_thread` or `search_mail` to select a non-draft message.
+2. Call `preview_reply` with `{"local_id":12,"reply_all":true}`. Check the
+   results before creating the draft.
+3. Call `create_reply_draft` with `{"local_id":12,"reply_all":true,"body":"Thanks for the update.","request_id":"update-12"}`.
+   Both tools also accept `email_id` in place of `local_id`. To omit
+   quoted text, set `"quote":false` on creation. A new reply reports
+   `parent_verified: true` when the server conversation index confirms
+   one response level after the exact selected message. A null value means
+   only the conversation could be established. A conflicting index raises
+   `draft_unconfirmed` and requires inspection before another attempt.
+4. Use the returned **draft** `local_id` with `attach_file` for base64 data.
+   To reuse a file already in mail, use `list_attachments` on its source
+   and call `attach_from_message` with the draft `local_id`, `source_local_id`
+   and `attachment_id`. This keeps file contents out of model context.
+5. Read the draft back with `read_message` and check its thread, recipients
+   and attachments. The user sends the message manually from Outlook.
+
+Enable `--allow-drafts` or `--allow-writes` for steps 3 and 4. New messages
+use `create_draft` with optional `to`, `cc` and `bcc` arrays. Draft edits
+replace the full body, including any quote, and verify that recipients
+and the conversation are unchanged. To preserve a formatted quote during
+an edit, pass the original message number as `parent_local_id` to
+`update_draft` or `--parent-id` to `edit-draft` and keep the quoted text
+intact. This verifies the parent before writing. The client does not add
+an Outlook signature automatically.
+
+## Live Outlook search and sync
+
+With the live Hx provider installed and your CLI session signed in, these
+queries go directly to Outlook. They work independently of Outlook for Mac
+and of which messages have previously been synced.
+
+```sh
+./mail --hx-session live search 'travel reimbursement'
+./mail --hx-session live search --folder Archive --subject 'invoice' --has-attachments
+./mail --hx-session live search --from 'someone@example.org' --after 2025-01-01 --before 2026-01-01
+./mail --json --hx-session live search --folder Archive --unread --limit 10
+./mail --hx-session live read ID
+./mail --hx-session live folders
+./mail --hx-session live list Archive --limit 25
+./mail --hx-session live sync --folder Archive --limit 2000 --summaries-only
+./mail --hx-session live watch --folder inbox --interval 60
+```
+
+Replace ID with a returned local message number. The search string accepts
+Outlook query syntax. Additional filters are combined with AND. Start dates
+are inclusive, end dates exclusive, and requests use UTC. Use a folder path
+or ID from `folders` when names repeat. Omit the folder to search across
+the primary mailbox. Online Archive and shared mailboxes are unverified.
+
+In JSON, `source: hx-search` confirms a server query. Repeat the same query
+and filters with `--offset` set to `coverage.next_offset` until it is null.
+Results follow Outlook's ranking. A page can be short after duplicate
+removal, or empty at the end. Search order can change during delivery.
+The latest search for the same account, filters and folder replaces its
+previous continuation. Restart after 15 minutes of inactivity. If
+`coverage.limit_reached` appears, narrow the date range. The CLI keeps
+query digests, paging IDs and result IDs locally. The server receives
+the actual query.
+
+### Fast local search and history downloads
+
+```sh
+./mail --hx-session live mirror --folder inbox
+./mail --hx-session live mirror --folder Archive --summaries-only --max-requests 10
+./mail --hx-cache mirror --folder Archive --status
+./mail --hx-session live mirror --folder Archive
+./mail --hx-session live mirror --folder all
+./mail --hx-cache search 'subject:(invoice OR receipt) AND hasattachment:yes'
+./mail --hx-session live search --source auto 'from:example.org received:>=2025-01-01'
+```
+
+`mirror` scans Outlook search by UTC date range and stores distinct results in
+SQLite. It then fetches missing bodies individually. It leaves attachment bytes
+on demand. Use `--after YYYY-MM-DD` and `--before YYYY-MM-DD` to bound the
+range. Retry with the same folder and dates to resume after interruption.
+`--max-requests` budgets search pages and body fetches per run. Remove
+`--summaries-only` to continue with body downloads. A full mailbox can take
+many hours and substantial disk space. The local database, indexes and body
+text in the state directory are encrypted by SQLCipher.
+
+The job keeps its original end date. Use `--restart` to rescan and include
+new mail while retaining cached messages. Check `missing`, `skipped_hits`
+and `pending`. A finished job covers the mail returned by Outlook search.
+The tool cannot verify a complete server inventory or remove stale messages.
+
+The live CLI and MCP `search_mail` accept three sources.
+
+- `server` (default) runs the Outlook query and caches results.
+- `local` searches downloaded data only. `--hx-cache search` also works offline.
+  SQLite uses a trigram index when available. Supported filters include
+  `from:`, `to:`, `subject:`, `body:`, `attachment:`, `hasattachment:`,
+  `isread:`, `received:` and `sent:`. Combine phrases with parentheses and
+  uppercase `AND`, `OR`, `NOT`. Local matching uses case-insensitive substrings
+  and UTC dates. Missing fields, bodies and attachment names limit matches.
+- `auto` reuses a complete first page confirmed by Outlook within two minutes
+  when the local IDs still match. Otherwise it asks Outlook, including for
+  unsupported local syntax, empty results and subsequent pages. Use `local`
+  to keep query text on this computer.
+
+### Folder and message actions
+
+```sh
+./mail folders
+./mail --json folders
+./mail --offline folders
+```
+
+The live provider requests the signed-in mailbox's folder tree in one
+GetFolder call after session setup. This works with an empty cache and
+Outlook closed. It includes empty folders and nested paths without searching
+mail, downloading messages or importing a folder map. The Server column
+shows the last reported total. Cached counts are local message rows.
+
+Use a full path or folder ID to distinguish duplicate names. Run `folders`
+again after external changes or a sync interruption. The live listing
+shows the returned tree. The offline listing may also retain old entries.
+Coverage of separate archive mailboxes, shared mailboxes and hidden folders
+has not been established.
+
+```sh
+./mail --hx-session live --allow-writes create-folder Projects
+./mail --hx-session live --allow-writes create-folder Budget --parent Projects
+./mail --hx-session live --allow-writes rename-folder Projects/Budget Finance
+./mail --hx-session live --allow-writes flag ID set
+./mail --hx-session live --allow-writes flag ID clear
+./mail --hx-session live --allow-writes category ID add "Blue category"
+./mail --hx-session live --allow-writes category ID remove "Blue category"
+```
+
+Use an existing Outlook category by its exact name. The flag is undated.
+These property commands verify the target before one write. An acknowledgement
+has `readback_verified=false`. Check Outlook for final state before retrying
+any uncertain write.
+
+### Move a folder to Deleted Items
+
+Use a full path or folder ID from `./mail folders`. Preview shows the
+destination, number of subfolders and total message count across the tree.
+Use the returned folder ID when applying a preview to avoid selecting a
+replacement folder with the same name.
+
+```sh
+./mail delete-folder Projects/Finance --preview
+./mail --allow-writes delete-folder FOLDER_ID
+# Only when you intend to move all contained messages and subfolders
+./mail --allow-writes delete-folder FOLDER_ID --include-contents
+```
+
+The command checks the live tree immediately before the move. It requires
+`--include-contents` for subfolders, nonzero totals or unknown counts.
+These checks use the reported folder metadata and cannot lock out concurrent
+mailbox changes. The command rejects system folders, folders already under
+Deleted Items and name collisions in the destination. It offers no permanent
+deletion. A successful move verifies the same ID under Deleted Items and
+refreshes cached paths. On `folder_unconfirmed`, check `./mail folders`
+and Outlook before taking further action.
+
+### Background Inbox updates
+
+```sh
+./mail daemon start --push-only
+./mail daemon status
+./mail --json changes --after 0 --limit 100
+./mail daemon stop
+./mail --json watch --live --push-only
+```
+
+The daemon and `watch --live` use the installed `live` Hx provider by
+default. Choose one worker for the mailbox. The daemon runs independently
+of Outlook and MCP until stopped or the computer shuts down. No login
+service is installed. Check `running`, `mode`, `checked_at` and `error` after
+starting. The first status may still say `starting`. After a login change,
+restart the worker. Transient connection failures trigger delayed retries.
+
+**Direct Hx push is the default for one folder.** Look for
+`mode=streaming`. The worker loads a baseline, opens a dedicated HTTP/2
+subscription and reconciles the selected window once to cover the startup
+gap. It then refreshes that window on server notifications. A quiet stream
+can leave `checked_at` unchanged. `pushes` counts notification batches,
+`polls` counts timed polls, and `connections` counts successful subscriptions.
+A batch can contain several changes or affect a different folder. The worker
+reconnects after interruptions or a ten-minute idle read timeout.
+
+Use `--push-only` to disable fallback. Without it, an unavailable subscription
+can trigger polling every five seconds (minimum three via `--interval`) and
+a subscription retry after five minutes. `--folder all` and `--folder unknown`
+use polling. The Inbox was verified live. Other individual folders use
+the same subscription path. Add `--bodies` to fetch missing bodies in the
+watched window. Plain `--hx-session live watch` retains the older polling
+behavior. To follow push in the foreground, stop the daemon first and run
+`watch --live`. Ctrl-C exits. With `--iterations`, an idle subscription
+can wait indefinitely for the next event.
+
+The first successful check sets a baseline. Later checks, including after
+restart, compare recent summaries with the saved window. The event journal
+records `entered`, `changed` and `left_window` with a local message ID.
+Read transitions include `was_read` and `is_read` when available. On a
+removal with one known possible destination, the worker checks that
+folder's recent summaries. A match on the immutable message ID updates
+the cached folder and adds `to_folder_id` to the exit event. Use
+`--hx-cache folders` to resolve the name. An unconfirmed exit can be a
+move, deletion or item aging out. Its cached row is retained. The worker
+does not infer permanent deletion. Changes outside the recent window or
+between checks can be missed. Use `mirror` for historical downloads.
+
+Successful CLI and MCP folder writes record `folder_created` or
+`folder_renamed` with the folder ID in `scope` and a null `local_id`.
+While connected, push sync can learn an empty folder and report
+`folder_discovered`, `folder_renamed` or `folder_moved`. It never infers
+deletion from a missing folder notification.
+Use `--hx-cache changes` for offline access. Save `next_cursor` after processing
+each page and pass it as `--after` on the next call.
+
+## Local MCP server
+
+### Keeping the installed server up to date
+
+Check the running version with `mail_status`. From a terminal use
+`./mail --version`, `./mail-mcp --version` or `./mail check-update`.
+For a public build the live MCP process makes an anonymous background request to GitHub at
+startup if due and while running, at most once per 24 hours per state
+directory. The CLI shares this cached result, including failed checks.
+GitHub sees normal connection metadata. No mailbox content, credentials,
+profile or installed version is sent. To disable checks set
+`EXCHANGE_MAIL_UPDATE_CHECK=0` in the launching environment. Offline modes
+skip the request. Checking requires an accessible public GitHub release.
+
+A local Homebrew build reads the version line from the original local tap
+on each live tool request instead. It makes no GitHub request. Leave the repo
+mounted and allow the host to read the local tap. The CLI command
+`exchange-mail check-update` checks the same source. Both modes honor
+`EXCHANGE_MAIL_UPDATE_CHECK=0`. Ask for `list_accounts` to check the MCP
+version and update status even before signing in.
+
+A newer stable release adds `update_notice` to the next successful tool
+response once per running server per version. The agent decides how to
+show it. There is no popup, idle chat message, download or automatic install.
+Use the returned command for local builds. For public Homebrew installations
+use `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+Fully quit and reopen Claude Desktop and verify `mail_status` in a new chat.
+
+For development installs the release helper uses Python 3.10+ and `uv`.
+Run it from the checkout with the intended state directory. Installed hosts
+run a separate tested copy bound to that directory. Helper status compares local files only.
+
+```sh
+./scripts/mcp-release status
+./scripts/mcp-release install
+```
+
+**Review the checkout first.** Install includes local edits and new Python
+files in the source and test directories. It never pulls from Git or pushes
+anything. If updating from Git, preserve your local work first and review
+the incoming changes before merging. Run install after accepting the changes.
+It builds a fresh environment from `uv.lock`, runs the offline tests, then
+switches the `current` link. Failed builds leave the active release alone.
+
+Point each host at the **absolute** launcher path printed by `status`.
+Choose its permissions using the table below. For example, to enable
+reading, drafts and confirmed sends, use the following arguments.
+
+```json
+["--hx-session", "live", "--allow-drafts", "--allow-send", "--confirmation", "auto"]
+```
+
+- [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) defaults to
+  a 60-second tool timeout. Set `tool_timeout_sec = 180` under
+  `[mcp_servers.outlook]` to accommodate the confirmation dialog. Use
+  `default_tools_approval_mode = "writes"` to request host approval for edits.
+  Verify with `codex mcp get outlook`.
+- [Claude Code](https://code.claude.com/docs/en/mcp) supports user-wide
+  and local registration. Verify with `claude mcp get outlook`.
+- [Claude Desktop](https://py.sdk.modelcontextprotocol.io/get-started/real-host/)
+  uses `~/Library/Application Support/Claude/claude_desktop_config.json`
+  on macOS. Merge the server entry into `mcpServers` and preserve other entries.
+
+After promotion or rollback, restart the server in Codex, reconnect in
+Claude Code's `/mcp` menu, and fully quit and reopen Claude Desktop.
+Start a new chat and request `mail_status` to check the account, tools
+and confirmation setting. Registration only needs to happen once.
+
+For rollback after a second successful install, run
+`./scripts/mcp-release rollback` and restart those servers. This swaps the
+last two builds. It leaves login data and SQLite unchanged and cannot undo
+mailbox operations or database migrations. Old builds remain under
+`~/.local/share/exchange-mail-mcp/releases`. Keep local state outside these build directories.
+
+User-wide registration makes mail available from unrelated projects too.
+Only use trusted hosts and projects. Full write access permits moves and
+other edits without the server's send dialog. Downloaded files may contain
+private or malicious content. Do not put credentials in host configuration.
+
+### Running directly from the checkout
+
+Run `uv sync --all-packages --locked` from this checkout to install the
+server and provider. The `mail-mcp` launcher uses the same login and SQLite
+cache as `./mail`. It speaks MCP over stdio, so your MCP client starts it
+and owns the connection. Running the launcher directly waits for JSON-RPC
+on standard input. Use `./mail-mcp --help` to check the installation.
+
+For a client that accepts JSON configuration, replace the path below with
+the absolute path printed by `pwd` plus `/mail-mcp`. This example enables
+reading mail and saving unsent drafts.
+
+```json
+{
+  "mcpServers": {
+    "outlook": {
+      "command": "/absolute/path/to/exchange-mail-mcp/mail-mcp",
+      "args": ["--hx-session", "live", "--allow-drafts"]
+    }
+  }
+}
+```
+
+| Launcher arguments | Access |
+| --- | --- |
+| None or `--hx-session live` | Multi-account server with local setup and read-only mail access |
+| `--account NAME` | Pin to one CLI login and disable account management |
+| `--download-dir DIRECTORY` | Enable local file export under this directory, including in read-only mailbox modes |
+| `--allow-drafts` | Also create, reply, reply all, edit unsent drafts and manage draft attachments |
+| `--allow-writes` | Drafts, moves, read state, folder creation, rename and move to Deleted Items, flags and categories |
+| `--allow-send` | Add to either write mode to request confirmation for each eligible draft |
+| `--confirmation auto` | Prefer the host's MCP form and use the Mac dialog if forms are unsupported (default) |
+| `--confirmation macos` | Require the independent local dialog even if the host supports forms |
+| `--hx-cache` | Read-only offline access to the selected account's previously synced mail |
+| `--hx` | Read-only offline access to the imported Hx snapshot |
+
+On a multi-account server, call `list_accounts` first and add the chosen
+`account` to the mail examples below. On a pinned server that only shows
+`mail_status`, call it for a diagnostic and sign in through the CLI.
+Restart after changing provider code.
+
+To try it, ask your assistant to list the five most recent Inbox messages
+and summarize one. Then ask it to save an unsent draft and report its ID.
+
+- `mail_status` reports the selected account, local counts, available tools,
+  download access, latest event cursor and up to 20 recent window checks.
+  It does not start a sync.
+- On a live server, `list_messages`, `list_folders`, `read_message` and
+  `read_messages` accept `"source":"local"` to use SQLite. Results may be stale
+  or incomplete. Use `"source":"live"` for current data.
+- `read_messages` accepts up to 25 distinct IDs, for example
+  `{"local_ids":[12,15],"limit":2048}`. Follow a long body with `read_message`
+  using its `next_offset`. Use `include_links` to see the link targets.
+  Reading leaves unread mail unread. Use `set_read_state` for one message
+  or [`set_read_states` for several](#working-with-several-messages).
+- `get_message_reference` returns [a saved reference](#saving-a-reference-to-a-message)
+  without returning the message body. Pass either `email_id` or `local_id` to
+  `read_message`.
+- `download_attachments` saves files on the server's machine. Pass
+  `{"local_id":12}` for non-inline attachments, add `"include_inline":true`
+  for all files, or supply an exact `attachment_id` for one file. Each call
+  creates a new private subdirectory and returns local paths, byte sizes and
+  SHA-256 hashes. Only the launcher chooses the root. The server never opens
+  the downloaded files in another application. Offline exports require cached bytes.
+- `move_message` accepts a path, unique name or folder ID in `to_folder_id`.
+  The optional `from_folder_id` defaults to the cached parent. The client
+  checks the source live and stops on a conflict.
+- `list_changes` takes `after` and `limit`. Subscribe to `mail://sync/changes`
+  for resource updates, then call `list_changes` from your saved cursor until
+  `more` is false. Also catch up immediately after subscribing or reconnecting.
+  The resource contains the latest sequence only. The host must handle update
+  notifications. On multi-account servers the resource tracks the default
+  mailbox only. Use `list_changes` with a separate cursor for each other account.
+  Starting MCP alone does not start a mailbox worker.
+- `create_folder`, `rename_folder`, `set_flag` and `set_category` require
+  `--allow-writes`.
+- [Delete tools](#delete-messages-or-folders-in-batches) default to preview
+  and require confirmation to move a selection to Deleted Items.
+- `list_messages` reads the current provider window. Check `coverage.partial`
+  before concluding that a folder is empty or that all mail was retrieved.
+- `search_mail` uses Outlook server search with the live provider. Example
+  arguments are `{"query":"budget","folder":"Archive","received_after":"2025-01-01","has_attachments":true}`.
+  Optional fields include `sender`, `subject`, `received_before`, `unread_only`,
+  `limit` and `offset`. Follow `coverage.next_offset` with the same filters.
+- `list_thread` searches the cache. Live `list_folders` retrieves the folder
+  tree, including empty folders. `total_count` and `unread_count` are server
+  values when available. `messages` counts local rows.
+- `list_attachments` and `read_attachment` use `local_id`.
+  Continue with `next_offset` for long bodies (characters) or base64 file
+  pages (raw bytes). Cached continuation pages avoid another sync.
+- `create_draft` needs a unique `request_id` per intended draft. Reuse it
+  on a retry. `update_draft` checks the expected subject and body first.
+  Inspect any unconfirmed change before trying again.
+
+Tools return structured JSON and a matching text representation. Look at
+`source` for the origin of each result and `isError` for failures. Mail and
+attachment contents are untrusted data. Only connect a client you trust
+with the mailbox contents it requests.
+
+Run `.venv/bin/python -m unittest discover -s tests -p 'test_mcp_server.py'`
+for isolated MCP client, stdio, SQLite and simulated provider checks.
+
+### Confirming a send
+
+Generate a configuration with sending enabled for a trusted interactive client.
+
+```sh
+./mail-mcp --allow-drafts --allow-send --confirmation auto --print-config
+```
+
+1. Save a new draft with one To address or a direct reply with a verified
+   parent. Keep its original `request_id`. Read the saved draft with
+   `read_message` and check the complete text, including any quoted history.
+2. Only when asked to send, call `send_draft` with the draft `local_id`,
+   original `request_id`, `to` as a single address string, `subject` and
+   complete `body`. For replies include the original message's
+   `parent_local_id`. Send edited drafts, Reply All, Cc, Bcc, attachments
+   and messages containing embedded links directly in Outlook.
+3. Review the sender, recipient, subject and body in the prompt. The
+   [MCP form](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
+   requires an affirmative choice and acceptance. No tool argument can
+   approve a send. A host can implement its own response behavior, so
+   use `--confirmation macos` for an independent local decision. If forms
+   are unsupported and no Mac dialog is available, sending is blocked.
+4. A refusal, error or two-minute timeout leaves the draft unsent. There
+   is no second prompt after a failed confirmation. The server reads the
+   draft again after approval and stops if it changed. Avoid editing the
+   draft during submission. The final read and submission are separate
+   requests.
+
+SQLite records each submission attempt before it leaves the client.
+`sent_copy_confirmed` verifies the copy in Sent Items. Delivery to the
+recipient is still unconfirmed. On an uncertain outcome inspect Sent
+Items before taking any other action. Never create a replacement to retry
+a submission automatically.
+
+For a failed draft creation, inspect Drafts first. Only if you have
+identified the exact empty draft from that attempt, `create_draft` accepts
+its `blank_local_id` with a fresh request ID to fill it in place.
+
+### Previously synced Hx mail
+
+Use `--hx-cache` for the signed-in account's local SQLite records. This
+reads the account selector from local settings, never refreshes a token,
+and never contacts a provider. It cannot change mail. Records may be stale
+or incomplete. Its message IDs are separate from the capture snapshot.
+
+```sh
+./mail --hx-cache status
+./mail --hx-cache inbox --limit 5
+./mail --hx-cache read 3808     # use a local number from the account cache
+./mail --json --hx-cache tools
+```
+
+Hx sign-in uses the supplied application ID or reuses the saved ID.
+The CLI checks UUID syntax and stops at an unsupported device policy.
+A client ID alone does not establish permission to use the service. See
+[current coverage and open questions](capture/PROTOCOL.md#open-questions).
+
+## Try the Hx decoder and draft preview
+
+The global `--hx` flag selects offline Hx only. It never opens a Microsoft
+session or controls Outlook. The `--hx` flag after `login` is retained for
+compatibility with existing scripts.
+
+To check what a single binary reply contains without importing it, use
+`./mail --json --hx inspect-reply < reply.bin`. Input is one response frame
+or one decoded application document on stdin. Keep the file private. The
+command prints the operation, size, service status and record counts, omits
+message fields and identifiers, and never opens the mailbox database. A bare
+document has no service status. An unclassified reply or file transfer has
+no Inbox count. Even a positive count only establishes that the supplied
+data contains Inbox records. It cannot establish freshness or completeness.
+
+```sh
+./mail --hx status
+./mail --hx folders
+./mail --hx inbox
+./mail --hx search --folder inbox --unread
+./mail --hx drafts
+./mail --hx list sentitems
+./mail --hx list all
+./mail --hx read 3798     # substitute an ID from your Hx listing
+./mail --hx thread 3792   # observed conversation across folders
+./mail --hx search --folder inbox --has-attachments 'HX_PAIR_006'
+./mail --json --hx attachments 3807
+./mail --hx download 3807 1 --dir downloads
+./mail --hx draft --subject 'Hx test' --body 'Unsent test' --preview .exchange-mail/test.wbxml
+```
+
+These commands work with Outlook closed. A dot in the B column indicates
+cached body text. Short previews are labeled on read. The folder filters use
+the last observed Hx result for each item. Unclassified items appear under
+`list all`. An empty listing says nothing about the live folder.
+
+`folders` groups messages by observed parent. For custom folders with the
+same class, pass the complete `hx-folder:…` ID to `list` or `search --folder`.
+Older records can lack parent IDs. Their counts appear separately. The
+inventory can include empty folders when a decoded folder update supplies
+their IDs. Cached counts are local. The optional `total_count` and
+`unread_count` reflect the last observed notification. The `--unread`
+filter excludes records with unknown state, as does `unread_only` in
+the search tool.
+
+`thread` and the `list_thread` tool use the hashed conversation reference
+from Hx. They keep sent and received copies separate and never group by
+subject alone. Older records without a reference return `thread_unavailable`.
+
+Use `./mail --hx import --merge path/to/FILE.flows` with mitmdump on PATH
+to add message and file replies to this snapshot. **Omitting --merge replaces
+the Hx snapshot and its cached attachments.** The redacted JSONL diagnostic
+files cannot restore the test messages or file bytes.
+
+The attachment list distinguishes metadata-only items from complete cached
+files. A message's reported size can include overhead. Only a complete
+transfer supplies the download size. A download never substitutes a file
+from another message, even if the name and size are identical.
+
+By default the importer skips transfers with no matching message. To keep
+them, add `--include-unlinked` to the import command. These files can take up
+substantial disk space and contain private mail data. Inspect them with
+`./mail --hx transfers` and export one with `./mail --hx download --transfer N`.
+The transfer number is separate from message and attachment numbers. Exported
+transfers use a generated `.bin` filename.
+
+The preview is a private local WBXML file containing only the subject and
+HTML body fields inside a `2.11` block. It contains plaintext mail content.
+Choose a fresh filename each time. No request is sent and no draft appears
+in Outlook. Use the live session commands below to save an actual draft.
+
+## Python interface for MCP tools
+
+The CLI and Python expose the same tool descriptions and JSON arguments.
+Try these against the local Hx snapshot with Outlook closed.
+
+```sh
+./mail --json --hx tools
+printf '%s' '{"folder":"inbox","limit":5}' | ./mail --json --hx call search_mail
+printf '%s' '{"local_id":3807,"limit":2048}' | ./mail --json --hx call read_message
+printf '%s' '{"local_id":3807}' | ./mail --json --hx call list_attachments
+```
+
+Use a `local_id` from your search. A missing body with `body_available=false`
+means only the summary is available. Continue at `next_offset` until null.
+Body offsets count characters and attachment offsets count raw bytes.
+
+```python
+from exchange_mail import MailError
+from exchange_mail.cache import open_hx_snapshot
+from exchange_mail.hx_tools import HxTools
+
+with open_hx_snapshot() as box:
+    tools = HxTools(box)
+    descriptions = tools.list_tools()
+    try:
+        reply = tools.call_tool("search_mail", {"folder": "inbox", "limit": 5})
+    except MailError as exc:
+        reply = exc.as_dict()
+```
+
+Each descriptor includes a name, description, MCP input schema and read-only
+hint. The adapter validates arguments, rejects unknown tools and returns
+`source` and `result` on success. The six snapshot tools cannot send,
+modify mail, access an arbitrary file path or run shell commands. Keep
+message text and attachment contents separate from instructions to the AI.
+
+### Experimental Hx application client
+
+`exchange_mail.hx_client.HxClient` implements application-level message
+reads, draft creation and editing, read-state changes, attachment requests
+and moves. It also has a guarded self-test submission path.
+It takes a per-account SQLite connection, account identifier, a callable
+exchanging Hx application documents and `hx_wire.FetchOptions`. The channel
+must already have a mailbox session and validate service status. The client
+accepts fresh search, sync or fetch replies via `ingest`. Only digests of
+item references enter the mailbox database. The provider keeps raw folder
+and message references in private, account-specific files in the state directory
+for later reads. Protect this directory as private mail data.
+
+`exchange_mail.hx_channel.HxChannel` connects the application client to a
+framed transport. It requires callbacks to generate a fresh envelope,
+post a frame once and explicitly accept the service status. It requires
+a single integer zero service status and no exception text before provider
+approval. It checks the operation, rejects reused request IDs and matches six echoed fields
+before returning the application reply. A transport timeout can leave
+a write unconfirmed. The channel never retries it.
+
+### Experimental Hx session commands
+
+The live provider requests up to 60 items per folder for its default
+recent view. A targeted listing can increase the requested window to
+2,000 items. The time window and unsupported item types can reduce the
+number of returned messages. Use server search to find older mail.
+
+Run offline tests from the project root.
+
+```sh
+.venv/bin/python -m unittest discover -s tests -q
+```
+
+The following examples cover the generic provider interface. Replace NAME
+with the installed entry point and ID with a local number from that session.
+Check the tool list for supported operations. Tool discovery does not
+request a mailbox page.
+
+```sh
+./mail --hx-session NAME status
+./mail --hx-session NAME inbox --limit 10
+./mail --hx-session NAME read ID
+./mail --hx-session NAME sync --folder inbox --attachments
+./mail --json --hx-session NAME attachments ID
+./mail --hx-session NAME download ID 1 --dir downloads
+./mail --hx-session NAME --allow-writes draft --request-id example-01 --subject Test --body 'Unsent'
+./mail --hx-session NAME --allow-writes attach ID ./example.txt --content-type text/plain
+./mail --hx-session NAME --allow-writes detach ID ATTACHMENT_ID
+./mail --hx-session NAME --allow-writes edit-draft ID --expected-subject Test --expected-body Unsent --subject Test --body Updated
+./mail --hx-session NAME --allow-writes mark-read ID
+./mail --hx-session NAME --allow-writes move ID --from-folder-id SOURCE --to-folder-id DESTINATION
+./mail --json --hx-session NAME tools
+```
+
+Each one-shot invocation opens one session. `inbox`, `drafts`, `list`, `sync` and
+the `list_messages` tool use only messages returned by that session. This
+can be a partial view. The live provider's `folders` command returns the current
+server tree. Offline folders and `thread` use cached results. A move
+uses the selected account's known folder keys, checks the source live
+and verifies the destination after the change.
+Use `--json` for full folder and attachment IDs.
+
+During `sync`, an unchanged Hx summary can reuse body text when the change
+markers, modification time, parent and summary agree. Missing version
+information triggers another fetch. Explicit reads and write checks still
+fetch fresh data. File sync and download request up to five missing files
+per batch, check each returned reference and byte range, and reuse verified
+SQLite files. A failed batch saves none of its files. Earlier completed
+batches stay cached.
+
+Changes require `--allow-writes` on each invocation. Self-test tools require the additional
+`--allow-send` flag and are available only through `tools` and `call`.
+
+A trusted provider package registers a zero-argument context manager factory
+in the `exchange_mail.hx` Python entry point group. Install it in the same
+environment as `./mail`. Its context manager yields the
+[Session interface](exchange_mail/hx_session.py) with a stable account ID,
+validated fetch options, the three channel callbacks and `initial_documents()`.
+Declare `supported_operations` as a set of application roots and `page_limit`
+as the positive window size if results are limited. A provider may yield
+multiple documents. The full batch is validated before storage.
+The initial stream must yield at least one current, service-validated Hx application
+reply, even for a mailbox with no rows. Providers can yield
+`hx_channel.InitialReply(expected, frame)` for a received response with
+the expected correlation fields. The channel validates it before any
+messages are cached and reserves the request number for that session.
+Plain application bytes remain supported for providers that have already
+validated their responses. Only use providers trusted to run
+local code and access that mailbox.
+
+### Write controls
+
+With an application client, `HxTools(client)` keeps writes disabled.
+`HxTools(client, allow_writes=True)` adds `create_draft`, `create_reply_draft`,
+`update_draft`, `set_read_state`, `move_message`, `set_flag`, `set_category`,
+`create_folder`, `rename_folder`, `delete_folder`, `delete_folders`, `delete_message`,
+`delete_messages`, `attach_file`, `attach_from_message`,
+`remove_attachment` and the [bulk edits](#working-with-several-messages) when supported.
+Use that option only when the caller is authorized to modify mail.
+The Python dispatcher requires a trusted `confirm_delete(review)` callback
+returning exactly `True` for new message and multi-folder deletions. Supply
+it to `call_tool` separately from tool input. The equivalent CLI JSON
+invocation uses `./mail --json --allow-writes call delete_messages --confirm`
+with the selection and `"preview":false` on stdin.
+An edit requires the previous subject and full body, and replaces the
+message text using the standard draft font. Attachment uploads accept base64 data.
+The client verifies a newly uploaded attachment by downloading it and
+comparing the bytes. A draft readback is required before and after removal.
+
+Self-test submission requires a separate `allow_send=True` on the tools
+and `allow_submit=True` on the channel. Both default to off. The only
+target is the single address verified for this session. If that address
+is missing or ambiguous, the self-test stops. The caller must confirm
+the subject, body and exact file IDs of a draft created by
+`create_self_draft`. The client records each attempt in SQLite before
+submission and refuses to submit the same message ID twice. A confirmed
+Sent copy does not prove delivery. Keep these options off for automation
+until the protocol and recipient checks have been verified on a real
+session. The current write tests use an in-memory peer.
+
+Channel responses are labeled `hx-channel`, stored results `hx-cache`
+and capture results `hx-snapshot`. Use one stable `request_id` per draft.
+On `draft_unconfirmed` or `move_unconfirmed`, check the server before
+trying a new change. An initial blank draft may have been created.
+
+### Lower-level cache API
+
+Open a session per tool call. The library returns JSON-compatible metadata
+and keeps filesystem writes in the CLI. A caller can fetch a specific
+attachment using its message number and attachment ID.
+
+```python
+from exchange_mail.cache import open_hx_snapshot
+
+with open_hx_snapshot() as mail:
+    status = mail.status()
+    hits = mail.search("HX_PAIR_006", folder="inbox", has_attachments=True)
+    if hits:
+        number = hits[0]["local_id"]
+        message = mail.read(number)
+        files = mail.attachments(number)
+        for item in files:
+            if item["cached"]:
+                first_page = mail.read_attachment(number, item["id"], limit=32768)
+```
+
+`search` matches literal, case-insensitive text in cached subjects, previews,
+body text and filenames. Its optional `sender` filter checks sender names and
+addresses. Use `limit` and `offset` for pages. An incomplete snapshot can
+miss matches. The `--has-attachments` filter includes inline files.
+
+`read_attachment` returns `data_base64` and `next_offset` in raw bytes.
+Pass that offset on the next call until it is null. The maximum page is
+65,536 bytes. The equivalent CLI is `./mail --json --hx read-attachment
+MESSAGE_NUMBER ATTACHMENT_ID --offset 0 --limit 32768`. For the complete
+file as bytes, use `mail.download(number, item["id"])`. Handle
+`exchange_mail.MailError` via `exc.as_dict()`. An unavailable file has
+code `attachment_not_cached` and an ID belonging to a different message
+has code `attachment_not_found`. Treat mail content and filenames as untrusted
+data when supplying them to a model.
+
+## Sessions and local data
+
+- Run `./mail status` to check the live Hx session. Use `./mail --offline status`
+  for local counts. The cache can include previously seen mail that has since
+  moved or been deleted.
+- The CLI and server reuse the selected profile and silently renew its session
+  when possible. If interactive sign-in is required, run `./mail setup` in a
+  terminal. With `--json`, a missing login returns `login_required` on stderr
+  and exit code 3.
+- The CLI, MCP and background sync use `~/.local/share/exchange-mail`.
+  Set `EXCHANGE_MAIL_STATE_DIR` to a dedicated absolute private directory
+  before setup to override the default. Use the same path in each host.
+  The former checkout-local directory is ignored. An existing plaintext
+  database is refused. Choose a fresh directory and sign in again.
+- The encrypted login and cache use independent random keys in macOS
+  Keychain, bound to the resolved state directory. Named profiles have
+  separate logins. The mailbox database is shared across profiles with
+  account-specific rows. SQLCipher encrypts both the mailbox and separate
+  reference databases, including message bodies, cached attachments,
+  search indexes and database journal pages. Private folder metadata and
+  daemon status use authenticated encryption. SQLite temporary storage
+  stays in memory.
+- Unlock Keychain if access is denied. No plaintext fallback is available.
+  Reinstalling the package with the same state directory preserves the keys.
+  Losing the cache key or moving a state directory can make the cache
+  unreadable. Signing in again cannot restore missing keys, offline snapshots
+  or local history. Never reuse an old request ID after resetting storage
+  without reconciling the original action in Outlook.
+- Exported files, raw captures, update-check timestamps, lock files and
+  older plaintext backups are outside database encryption. Software running
+  as this Mac user may still be able to access an unlocked mailbox.
+- Upgrading leaves older cached rows and snapshot data on disk. The Hx CLI
+  does not expose those older mailbox namespaces. Use `./mail --hx import FILE.flows`
+  only for Hx captures. Importing without `--merge` replaces the Hx snapshot.
