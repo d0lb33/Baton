@@ -697,9 +697,11 @@ each page and pass it as `--after` on the next call.
 
 Check the running version with `mail_status`. From a terminal use
 `./mail --version`, `./mail-mcp --version` or `./mail check-update`.
-For a public build the live MCP process makes an anonymous background request to GitHub at
-startup if due and while running, at most once per 24 hours per state
-directory. The CLI shares this cached result, including failed checks.
+The live MCP server checks GitHub anonymously at startup if due and every
+24 hours while running. The CLI and MCP servers share the result, including
+failed checks. After an upgrade, the first check refreshes once even if
+the previous version checked earlier that day. `current` means the versions
+match. `ahead` means the installed version is newer than the published one.
 GitHub sees normal connection metadata. No mailbox content, credentials,
 profile or installed version is sent. To disable checks set
 `EXCHANGE_MAIL_UPDATE_CHECK=0` in the launching environment. Offline modes

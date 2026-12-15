@@ -56,8 +56,40 @@ class Distribution(unittest.TestCase):
             self.assertEqual(first["status"], "available")
             self.assertEqual(first["url"], "https://github.com/d0lb33/exchange-mail-mcp/releases/tag/v0.10.0")
             self.assertEqual(first, updates.check())
-            self.assertEqual(updates.check()["status"], "current")
+            ahead = updates.check()
+            self.assertEqual(ahead["status"], "ahead")
+            self.assertNotIn("command", ahead)
             self.assertEqual(fetch.call_count, 2)
+
+    def test_upgrade_refreshes_legacy_check_and_shares_result_with_older_host(self):
+        path = self.path / "release-check.json"
+        path.write_text(json.dumps({"checked_at": 100, "latest": "0.1.0"}))
+        with patch.object(updates.time, "time", return_value=150), \
+                patch.object(updates, "_fetch", side_effect=["0.2.3", "0.2.4"]) as fetch:
+            with patch.object(updates, "__version__", "0.2.3"):
+                result = updates.check()
+                self.assertEqual((result["latest"], result["status"]), ("0.2.3", "current"))
+                self.assertEqual(updates.check(), result)
+            with patch.object(updates, "__version__", "0.2.4"):
+                result = updates.check()
+                self.assertEqual((result["latest"], result["status"]), ("0.2.4", "current"))
+                self.assertEqual(updates.check(), result)
+                with patch.object(updates, "__version__", "0.2.3"):
+                    self.assertEqual(updates.check()["status"], "available")
+                self.assertEqual(updates.check(), result)
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_upgrade_failure_cannot_resurrect_stale_latest(self):
+        path = self.path / "release-check.json"
+        path.write_text(json.dumps({"checked_at": 100, "checked_for": "0.1.0", "latest": "0.1.0"}))
+        with patch.object(updates.time, "time", return_value=150), \
+                patch.object(updates, "__version__", "0.2.3"), \
+                patch.object(updates, "_fetch", side_effect=TimeoutError) as fetch:
+            for _ in range(2):
+                result = updates.check()
+                self.assertEqual(result["status"], "unavailable")
+                self.assertNotIn("latest", result)
+            fetch.assert_called_once()
 
     def test_cli_explains_local_update_source_and_restart(self):
         info = dict(source="local-homebrew", status="available", latest="1.2.3", command="brew upgrade exchange-mail")

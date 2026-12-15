@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4 · 2026-12-15
+
+- After an upgrade, the first update check refreshes GitHub release data.
+  The CLI and MCP share that result for the next 24 hours.
+- `list_accounts` and `check-update` now report `ahead` when the installed
+  version is newer than the published release. `current` means they match.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Quit and reopen connected apps. No sign-in or setup changes are required.
+
 ## 0.2.3 · 2026-12-15
 
 - The CLI now shows ↩ for messages Outlook marks as replied to. MCP and

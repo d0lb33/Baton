@@ -66,6 +66,19 @@ def local_source():
     return Path(sys.prefix) / "local-update-source"
 
 
+def _version(value):
+    if isinstance(value, str) and _VERSION.fullmatch(value):
+        return tuple(map(int, value.split(".")))
+    return ()
+
+
+def _status(latest):
+    installed, published = _version(__version__), _version(latest)
+    if published == installed:
+        return "current"
+    return "available" if published > installed else "ahead"
+
+
 def _local(result):
     # Read one literal version, never evaluate Ruby or forward paths or formula text.
     source = urlsplit(local_source().read_text().strip())
@@ -80,9 +93,8 @@ def _local(result):
     if len(versions) != 1 or not _VERSION.fullmatch(versions[0]):
         return result
     latest = versions[0]
-    newer = tuple(map(int, latest.split("."))) > tuple(map(int, __version__.split(".")))
-    result.update(status="available" if newer else "current", latest=latest)
-    if newer:
+    result.update(status=_status(latest), latest=latest)
+    if result["status"] == "available":
         result["command"] = ('git -C "$(brew --repo d0lb33/local-mail)" pull --ff-only && '
                              'HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade d0lb33/local-mail/exchange-mail')
     return result
@@ -103,18 +115,19 @@ def check():
             fcntl.flock(lock, fcntl.LOCK_EX)
             now = int(time.time())
             data = _cached(path)
-            if not 0 <= now - data.get("checked_at", -DAY) < DAY:
-                data = {"checked_at": now}
+            # Recheck once after an upgrade, including legacy unversioned
+            # caches. An older host still running can reuse the newer check.
+            fresh = 0 <= now - data.get("checked_at", -DAY) < DAY
+            if not fresh or _version(data.get("checked_for")) < _version(__version__):
+                data = {"checked_at": now, "checked_for": __version__}
                 _write(path, data)
                 data["latest"] = _fetch()
                 _write(path, data)
             result["checked_at"] = data["checked_at"]
             latest = data.get("latest")
-            if isinstance(latest, str) and _VERSION.fullmatch(latest):
-                newer = tuple(map(int, latest.split("."))) > tuple(map(int, __version__.split(".")))
-                result.update(status="available" if newer else "current", latest=latest,
-                              url=f"{RELEASES}/v{latest}")
-                if newer and (Path(sys.prefix) / "homebrew-install").is_file():
+            if _version(latest):
+                result.update(status=_status(latest), latest=latest, url=f"{RELEASES}/v{latest}")
+                if result["status"] == "available" and (Path(sys.prefix) / "homebrew-install").is_file():
                     result["command"] = "brew update && brew upgrade d0lb33/mail/exchange-mail"
     except Exception:
         # A release service failure must never cancel the MCP task group.
