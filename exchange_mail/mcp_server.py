@@ -271,7 +271,9 @@ _ALIASES = {"type": "array", "maxItems": 8, "uniqueItems": True, "items": _strin
 _MANAGEMENT = {
     "list_accounts": _tool("List connected mailboxes, sign-in addresses, aliases and effective access. "
                            "Use before choosing an account. No network or mail fetch.", {}),
-    "sync_status": _tool("Check one mailbox's background worker, cache size, freshness and history coverage. "
+    "sync_status": _tool("Show one mailbox's daemon status. Use display for connection, sync settings, "
+                         "recent body counts per folder, history progress, last check and errors. "
+                         "See cache for approximate size. "
                          "Local only. Folder windows do not establish full mailbox coverage.", {"account": _ACCOUNT}),
     "manage_sync": _tool("Only on direct user request, open a Terminal review for one mailbox's automatic sync, "
                          "folders, history and attachments. Omit account to choose locally. "

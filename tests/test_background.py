@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -142,6 +143,74 @@ class Background(unittest.TestCase):
         self.assertEqual(status["cache"]["payload_bytes"], 0)
         self.assertEqual(self.peer.opened, 0)
         self.assertNotIn("sync_now", [t["name"] for t in mcp_server.MailBridge(offline="cache").list_tools()])
+
+    def test_matching_daemon_and_mcp_status_counts_recent_complete_bodies_only(self):
+        self.cli("sync-settings", "school", answers="3\nSent Items,Drafts,Project\n2\ny\ny\n")
+        with self.db:
+            rows = [dict(body="plain"), dict(body=""), dict(body="part", partial=True),
+                    dict(body="short", truncated=True), {}]
+            ids = [self.box._store("inbox", dict(id=str(i), **data), full=True)
+                   for i, data in enumerate(rows)]
+            self.box._store("inbox", dict(id="history", body="private"), full=True)
+            self.db.executemany("INSERT INTO sync_windows VALUES(?,?,?,?)", [
+                (self.identity, "inbox", json.dumps({i: ["digest", False] for i in ids}), 977),
+                (self.identity, "sentitems", "{}", 939),
+                (hx_account("other"), "drafts", "{}", 999)])
+        worker = dict(identity=self.identity, instance="hidden", running=True, mode="streaming",
+                      checked_at=977, bodies=False, pid=1234, history={
+                          "inbox": {"state": "recent_bodies"},
+                          "Sent Items": {"state": "downloading", "messages": 72, "bodies": 40,
+                                         "skipped_hits": 2}})
+        with patch.object(sync_service, "status", return_value=worker), patch("time.time", return_value=1000):
+            cli = self.cli("--account", "default", "daemon", "status")
+            raw = json.loads(self.cli("--json", "daemon", "status"))["result"]
+            result = self.call("sync_status")["result"]
+        self.assertEqual(cli, result["display"] + "\n")
+        self.assertEqual(result, {k: raw[k] for k in result})
+        self.assertEqual(raw["pid"], 1234)
+        self.assertFalse(raw["bodies"])
+        for private in ("hidden", "private", "digest", self.identity):
+            self.assertNotIn(private, str(raw))
+        for phrase in ("Connected", "Exchange Push", "Extended", "30 days", "Automatic",
+                       "2 / 5 bodies cached", "23 seconds ago", "No messages in window",
+                       "1 minute ago", "downloading", "40 / 72 bodies", "2 skipped hits", "None"):
+            self.assertIn(phrase, cli)
+        self.assertEqual(cli.count("Pending"), 2)
+        self.assertEqual([(r["name"], r["messages"], r["bodies"]) for r in result["folders"]],
+                         [("Inbox", 5, 2), ("Sent Items", 0, 0), ("Drafts", None, None),
+                          ("Project", None, None)])
+        self.assertEqual(self.peer.opened, 0)
+
+    def test_sync_status_connection_changes_and_errors(self):
+        self.cli("sync-settings", "school", answers="3\n\n5\nn\ny\n")
+        worker = dict(identity=self.identity, running=True, mode="reconnecting", retry_in=20,
+                      error="hx_network_error", background_error={"sentitems": "folder_not_discovered"})
+        with patch.object(sync_service, "status", return_value=worker):
+            display = self.call("sync_status")["result"]["display"]
+            for phrase in ("Reconnecting", "Retry delay 20 seconds", "hx_network_error",
+                           "Sent Items · folder_not_discovered", "All available", "On demand"):
+                self.assertIn(phrase, display)
+            worker.update(mode="polling", interval=30)
+            self.assertIn("Polling every 30 seconds", self.cli("daemon", "status"))
+            worker.update(running=False)
+            self.assertIn("Stopped", self.cli("daemon", "status"))
+            worker.update(identity=hx_account("other"), folder="secret")
+            display = self.cli("--json", "daemon", "status")
+            self.assertIn("account_changed", display)
+            self.assertNotIn("secret", display)
+            self.assertNotIn("folder_not_discovered", display)
+
+    def test_sync_status_manual_on_demand_and_signed_out(self):
+        self.assertIn("On demand", self.cli("daemon", "status"))
+        worker = dict(identity=self.identity, running=True, mode="streaming", folder="drafts", bodies=False)
+        with patch.object(sync_service, "status", return_value=worker):
+            manual = self.call("sync_status")["result"]
+            self.assertIn("Manual · summaries only", manual["display"])
+            self.assertEqual(manual["folders"][0]["name"], "Drafts")
+        auth.SESSION.unlink()
+        with patch.object(sync_settings, "connect", side_effect=AssertionError("unexpected cache access")):
+            self.assertIn("Stopped", self.cli("daemon", "status"))
+        self.assertEqual(self.peer.opened, 0)
 
     def test_fresh_auto_cache_and_force_refresh(self):
         self.call("sync_now")

@@ -619,6 +619,17 @@ Mail arrival alone does not start an AI chat.
 
 To check the worker in Terminal use `exchange-mail daemon status` or
 `exchange-mail --account work daemon status` with the saved CLI label.
+The MCP tool `sync_status` returns the same text in `display` and structured
+counts and check times in `folders`. Both read local state without requesting
+a refresh. Use `exchange-mail --json daemon status` for scripts.
+
+Each folder shows complete bodies cached for its most recent window. For
+example, `7 / 24` means 7 of the 24 recent messages have a complete body
+available locally. The history batch is tracked separately. Neither count
+measures the entire mailbox. `Pending` means no window has been recorded.
+`Last checked` refers to the worker's last successful check. A quiet push
+connection can stay connected for a long time between checks.
+
 After a sign-in error, sign in again and reapply sync settings. Before
 uninstalling, choose on demand for each enabled mailbox to remove its login
 job. Stopping a manual daemon alone does not change login settings.

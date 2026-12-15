@@ -11,8 +11,8 @@ import tempfile
 import time
 from uuid import uuid4
 
-from . import MailError, agents, auth, managed, profiles, storage, sync_service
-from .cache import connect, hx_account
+from . import MailError, agents, auth, managed, profiles, storage, sync_report, sync_service
+from .cache import Mailbox, connect, hx_account
 
 
 def _path():
@@ -212,23 +212,38 @@ def run(label):
                                             instance=uuid4().hex, background=config))
 
 
-def status(identity):
+def status(identity, *, cli=False, include_totals=True):
     state = sync_service.status(auth.STATE)
     if state.get("identity", identity) != identity:
         state = {"running": False, "mode": "stopped", "error": "account_changed"}
-    with closing(connect()) as db:
-        from .cache import Mailbox
-        box = Mailbox(db, identity)
-        size = db.execute("""
-            SELECT coalesce(sum(length(CAST(summary AS BLOB))+coalesce(length(CAST(details AS BLOB)),0)),0)
-              FROM messages WHERE account=?
-        """, (identity,)).fetchone()[0]
-        size += db.execute("""SELECT coalesce(sum(length(content)),0) FROM files
-                              JOIN messages ON messages.id=files.message WHERE account=?""", (identity,)).fetchone()[0]
-        windows = sync_service.checkpoints(box)
-        for window in windows["windows"]:
-            window["age_seconds"] = max(0, int(time.time()-window["checked_at"]))
-        return dict(settings=describe(identity), start_at_login=_plist().is_file(),
-                    worker={k: state[k] for k in ("running", "mode", "checked_at", "error", "pushes",
-                                                  "polls", "history", "background_error", "retry_in") if k in state},
-                    coverage=windows, cache=dict(box.status(), payload_bytes=size))
+    now = time.time()
+    config = describe(identity) if identity else {"mode": "on_demand"}
+    worker = {k: state[k] for k in ("running", "mode", "checked_at", "error", "pushes", "polls",
+                                    "history", "background_error", "retry_in", "interval", "folder",
+                                    "connections", "started", "push_only") if k in state}
+    if config["mode"] == "on_demand" and "bodies" in state:
+        worker["bodies"] = state["bodies"]
+    report = dict(settings=config, start_at_login=_plist().is_file(), worker=worker, folders=[])
+    if identity:
+        folders = config.get("folders", [worker.get("folder", "inbox")] if worker.get("running") else [])
+        with closing(connect()) as db:
+            box = Mailbox(db, identity)
+            db.execute("BEGIN")
+            report["folders"] = [sync_report.progress(box, folder, now) for folder in folders]
+            if include_totals:
+                # Plain Terminal output needs only the recent windows. Avoid scanning all history.
+                size = db.execute("""
+                    SELECT coalesce(sum(length(CAST(summary AS BLOB))+coalesce(length(CAST(details AS BLOB)),0)),0)
+                      FROM messages WHERE account=?
+                """, (identity,)).fetchone()[0]
+                size += db.execute("""SELECT coalesce(sum(length(content)),0) FROM files
+                                      JOIN messages ON messages.id=files.message WHERE account=?""", (identity,)).fetchone()[0]
+                windows = sync_service.checkpoints(box)
+                for window in windows["windows"]:
+                    window["age_seconds"] = max(0, int(now - window["checked_at"]))
+                report.update(coverage=windows, cache=dict(box.status(), payload_bytes=size))
+    report["display"] = sync_report.display(report, now)
+    if cli:
+        # Preserve the original flat daemon status fields for JSON consumers.
+        report.update({k: v for k, v in state.items() if k not in ("instance", "identity")})
+    return report

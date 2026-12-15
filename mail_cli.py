@@ -837,6 +837,10 @@ def sync_command(args):
         return sync_service.run_loop(args.hx_session, args.folder, args.interval, args.bodies,
                                      emit, threading.Event(), iterations=args.iterations, push_only=args.push_only)
     if args.command == "daemon":
+        if args.action == "status":
+            identity = hx_account(auth.session()["account"]) if auth.SESSION.is_file() else None
+            report = sync_settings.status(identity, cli=True, include_totals=args.json)
+            return emit(report) if args.json else print(report["display"])
         state = sync_service.control(args.action, args.hx_session, args.folder, args.interval, args.bodies,
                                      push_only=args.push_only)
         return emit({k: v for k, v in state.items() if k not in ("instance", "identity")})

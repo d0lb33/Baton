@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 · 2026-12-15
+
+- See connection status, sync settings, recent body counts by folder,
+  history progress, last check and errors in `exchange-mail daemon status`
+  and the MCP tool `sync_status`.
+- Keep existing JSON fields and add `display` and `folders` for agents and scripts.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Quit and reopen connected MCP apps. No new setup is required.
+
 ## 0.2.0 · 2026-12-15
 
 - Choose on-demand, background Inbox or extended folder sync for each
