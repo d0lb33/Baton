@@ -82,13 +82,14 @@ def formula(archive, local=False):
 
   def caveats
     <<~EOS
-      Quit the apps you want to connect. Set up one Outlook server
-      for Claude Desktop, Claude Code or Codex.
-        exchange-mail setup --agents-only
+      Quit the apps you want to connect, then run this in Terminal
+        exchange-mail setup
 
-      Reopen your apps and ask "Add my work mailbox as work".
-      Complete sign-in and approve account sharing in Terminal.
-      For CLI-first sign-in, run exchange-mail setup.
+      Sign in to Microsoft first. Then choose Claude Desktop, Claude Code
+      or Codex, set permissions and optionally name your mailbox.
+      Reopen the selected apps and ask to list your Outlook accounts.
+
+      Already signed in? Register more apps with exchange-mail setup --agents-only.
       For manual configuration, run exchange-mail-mcp --print-config.
       Check for releases with exchange-mail check-update.
     EOS
@@ -125,7 +126,7 @@ def local_tap(out, recipe):
     print(f"brew tap d0lb33/local-mail {tap.as_uri()}")
     print("brew trust --formula d0lb33/local-mail/exchange-mail")
     print("brew install d0lb33/local-mail/exchange-mail")
-    print("exchange-mail setup --agents-only")
+    print("exchange-mail setup")
 
 
 def main():

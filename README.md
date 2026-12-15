@@ -20,7 +20,7 @@ before trusting it. Run these commands in Terminal.
 brew tap d0lb33/mail
 brew trust --formula d0lb33/mail/exchange-mail
 brew install d0lb33/mail/exchange-mail
-exchange-mail setup --agents-only
+exchange-mail setup
 ```
 
 If your Homebrew version does not have the `trust` command, skip that line.
@@ -28,33 +28,36 @@ The formula installs both the CLI and MCP server. No checkout, Python setup
 or running Outlook app is required. For development builds and local tap
 testing, see the [release guide](RELEASING.md).
 
-### Connect your agents
+### Sign in and connect your apps
 
-Use `exchange-mail setup --agents-only` once to register a single Outlook
-server across projects for this Mac user. Choose the maximum permissions
-the selected apps may have for any account.
+Run `exchange-mail setup` in Terminal. On a fresh install, running
+`exchange-mail` alone starts the same wizard. You can finish the entire
+setup before opening Claude or Codex.
 
-1. Choose **1** for Claude Desktop, **2** for Claude Code or **3** for Codex.
-   Enter several numbers separated by commas, **A** for all detected apps,
-   or press Enter to skip registration.
-2. Press Enter for read-only mail access. Choose **2** to edit drafts,
-   **3** to manage mail including deletions, **4** to also send with
-   individual confirmation, or **5** for drafts and confirmed sends
-   without other mailbox management.
-3. Press Enter to allow attachment downloads to `~/Downloads/Exchange Mail`,
-   or enter **n** to disable file export. Saved attachments are ordinary
-   files outside the encrypted cache. Setup itself downloads nothing.
+1. At the application ID prompt, press Enter for Microsoft Outlook if
+   authorized, or enter another authorized application ID. Follow the
+   Microsoft sign-in instructions in Terminal and complete sign-in in your
+   browser. Keep your device code out of chat.
+2. Once signed in, choose **1** for Claude Desktop, **2** for Claude Code
+   or **3** for Codex. Enter several numbers separated by commas, **A** for
+   all detected apps, or press Enter to skip registration.
+3. Set the maximum mailbox access for the selected apps. Press Enter for
+   read-only access. Choose **2** to edit drafts, **3** to manage mail
+   including deletions, **4** to also send with individual confirmation,
+   or **5** for drafts and confirmed sends without other mailbox management.
+4. Press Enter to allow attachment downloads to `~/Downloads/Exchange Mail`,
+   or enter **n** to disable file export. Saved files are outside the
+   encrypted cache. Setup itself downloads nothing.
+5. If you connected apps, optionally give the first mailbox a name such as
+   `Work` or `School`. Its CLI label stays `default`.
 
-Reopen your apps and ask “Add my work account and call it work.” Finish
-sign-in in Terminal. Press Enter for Outlook if authorized or type another
-application ID. Confirm sharing after checking the sign-in address and
-permissions. Then ask “List my Outlook accounts.” Repeat for additional
-mailboxes without registering another server. See [multiple accounts](#multiple-accounts).
+Reopen your apps and ask “List my Outlook accounts” to verify the connection.
+To add more mailboxes later, see [multiple accounts](#multiple-accounts).
 
-For sign-in first, run `exchange-mail setup`. You can give the default
-profile aliases during registration. Use `exchange-mail setup --skip-agents`
-to skip registration. An existing multi-account server can see the original
-default login unless you disconnect it.
+Use `exchange-mail setup --agents-only` to register apps without signing in.
+Use `exchange-mail setup --skip-agents` to sign in without registering apps.
+An existing multi-account server can see the default login unless you disconnect it.
+
 For scripts you can register specific apps directly, for example
 
 ```sh
