@@ -63,7 +63,7 @@ covers implemented paths, including provider-only and incoming operations.
 | Application root | Command | Operation and public surface | How the result is checked |
 | --- | ---: | --- | --- |
 | `224.59` | 11 | Session initialization, internal | Provider-owned session setup. Keep this separate from feature work. |
-| `0.44` | 6 | BeginSync, recent `list_messages`, push subscription | Check folder and collection. A recent window can be partial. |
+| `0.44` | 6 | BeginSync, recent `list_messages`, Sent Items context, push subscription | Check folder and collection. A recent window can be partial. |
 | `4.28` | incoming | Notification batch, `watch`, daemon and `list_changes` | Validate established subscription, refresh affected state and record changes. |
 | `4.30` | 31 | GetFolder, `list_folders` | Validate returned tree, including empty folders. No message scan required. |
 | `13.31` | 94 | Fetch message, `read_message`, `read_messages`, attachment metadata | Match requested key, header, detail and parent. Reads preserve read state. |
@@ -98,7 +98,11 @@ is a controlled observation tied to a specific Outlook action.
 Check the channel allowlist and tool capabilities before claiming support. For example,
 `40.53` in Outlook traffic carried a list of known subscriptions. The actual
 folder directory came from `4.30`. A local `list_thread` uses cached conversation
-data. [Bulk operations](../exchange_mail/bulk.py) run individual edits in
+data. MCP Inbox lists and searches can refresh a single Sent Items window
+and match conversation IDs locally. A direct parent match also requires
+the conversation index relationship. See [reply context](../exchange_mail/reply_context.py)
+and [synthetic checks](../tests/test_reply_context.py).
+[Bulk operations](../exchange_mail/bulk.py) run individual edits in
 one session. A batch of files in `2.34` does not prove native bulk mail edits.
 
 [Recoverable deletes](../exchange_mail/deletions.py) preflight the entire

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 · 2026-12-15
+
+- Inbox lists and searches in MCP now include your Sent Items replies.
+  Agents can read the sent messages and distinguish direct replies from
+  later sends in the same conversation. Missing matches remain unknown.
+- Automatic checks use a recent Sent Items window plus cached history.
+  Use `include_replies=false` to skip the lookup.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Quit and reopen connected apps. No setup or sync changes are required.
+
 ## 0.2.1 · 2026-12-15
 
 - See connection status, sync settings, recent body counts by folder,

@@ -859,6 +859,19 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   arguments are `{"query":"budget","folder":"Archive","received_after":"2025-01-01","has_attachments":true}`.
   Optional fields include `sender`, `subject`, `received_before`, `unread_only`,
   `limit` and `offset`. Follow `coverage.next_offset` with the same filters.
+- For a morning briefing try “Summarize this morning's Inbox, include my
+  replies and flag anything I still need to answer.” Live MCP `list_messages`
+  and `search_mail` add `reply_context` to Inbox rows. They match Sent Items
+  from the same mailbox by conversation ID. `direct_reply` requires a matching
+  parent index. `later_in_thread` indicates later activity in the conversation.
+  `unknown` leaves the question open. The agent can read the returned sent
+  message IDs for the full text. Each result includes up to three previews.
+- Sent Items coverage is partial. Automatic mode reuses a recent Sent Items
+  window for two minutes or requests up to 100 recent summaries once per
+  page. It also checks cached history. Check `sent_coverage` for refresh
+  errors. To look further back, search Sent Items and compare conversation
+  IDs. Use `"source":"local"` to stay local or `"include_replies":false`
+  to skip reply context. This works with Inbox-only background sync.
 - `list_thread` searches the cache. Live `list_folders` retrieves the folder
   tree, including empty folders. `total_count` and `unread_count` are server
   values when available. `messages` counts local rows.

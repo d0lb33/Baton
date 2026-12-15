@@ -208,8 +208,6 @@ def _message(fields):
         if isinstance(ticks, int) and 0 < ticks < 3155378975999999999:
             instant = datetime(1, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=ticks // 10)
             msg[label] = instant.isoformat().replace("+00:00", "Z")
-    if fields.get("detail_key") != key:
-        return msg
     # A conversation index consists of a 22-byte root and five bytes per
     # reply level. Keep only digests, including the immediate parent's.
     index = fields.get("conversation_index")
@@ -219,6 +217,8 @@ def _message(fields):
             msg["parent_index_hash"] = hashlib.sha256(index[:-5]).hexdigest()
     if isinstance(fields.get("thread_key"), bytes) and fields["thread_key"]:
         msg["thread_id"] = "hx-thread-key:" + hashlib.sha256(fields["thread_key"]).hexdigest()
+    if fields.get("detail_key") != key:
+        return msg
     for name in ("is_read", "is_draft", "partial", "truncated"):
         if fields.get(name) in (0, 1):
             msg[name] = fields[name] == 1

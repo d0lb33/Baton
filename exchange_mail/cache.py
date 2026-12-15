@@ -55,6 +55,8 @@ def connect(directory=STATE):
         CREATE INDEX IF NOT EXISTS by_folder ON messages(account, folder, date DESC);
         CREATE INDEX IF NOT EXISTS by_account_date ON messages(account, date DESC, id DESC);
         CREATE INDEX IF NOT EXISTS by_parent ON messages(account, json_extract(summary,'$.folder_id'), date DESC);
+        CREATE INDEX IF NOT EXISTS by_sent_conversation
+            ON messages(account, json_extract(summary,'$.conversation_id')) WHERE folder='sentitems';
         CREATE TABLE IF NOT EXISTS recent_windows (
             account TEXT NOT NULL, scope TEXT NOT NULL, ids TEXT NOT NULL, checked REAL NOT NULL,
             PRIMARY KEY(account,scope)
