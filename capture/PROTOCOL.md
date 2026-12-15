@@ -81,6 +81,13 @@ covers implemented paths, including provider-only and incoming operations.
 | `2.26` | 17 | `delete_folder`, `delete_folders` | Move to Deleted Items only. Check same ID under the expected parent and verify descendant links. |
 | `1.62` | 10 | `send_draft` via separate opt-in and user confirmation | Reserve once, verify eligible draft and check sent copy. Reconcile uncertainty before any further action. |
 
+MessageHeader `1.19` maps to `is_replied` for values 0 and 1. A `32.36`
+search can omit `64.15`. For flagged originals, targeted `13.31` reads
+can recover the original and child indices and the actual reply text.
+A bounded `32.36` Sent Items subject search can find older candidates.
+Require the same mailbox, conversation ID and immediate index parent
+before attaching sent text. A native flag alone leaves the copy unverified.
+
 ### Provider entries without a public operation
 
 These entries exist in `COMMANDS` but have no one-shot channel route or

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3 · 2026-12-15
+
+- The CLI now shows ↩ for messages Outlook marks as replied to. MCP and
+  JSON expose the same `is_replied` flag when available.
+- Inbox summaries can include verified reply text, including older replies
+  found with a targeted Sent Items search. Matching subjects alone never
+  establish a reply. Use `include_replies=false` for the indicator alone.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Quit and reopen connected apps. No setup changes are required.
+
 ## 0.2.2 · 2026-12-15
 
 - Inbox lists and searches in MCP now include your Sent Items replies.

@@ -421,10 +421,11 @@ def show(command, data):
             name = " ".join((transfer["name"] or "(unlinked)").split())
             print(clean(f"{transfer['id']:6}  {transfer['size']:11}  {transfer['message'] or '-':>7}  {name}"))
     elif command in ("inbox", "drafts", "list", "search", "thread"):
-        print("    ID  U A B  Date (UTC)        From                        Subject")
+        print("    ID  U A B R  Date (UTC)        From                        Subject")
         for m in data:
             flags = ("*" if m.get("is_read") is False else " ") + (" +" if m.get("has_attachments") else "  ")
             flags += " •" if m.get("body_cached") else "  "
+            flags += " ↩" if m.get("is_replied") is True else "  "
             date = (m.get("received") or m.get("created", ""))[:16].replace("T", " ")
             sender = m.get("from_name") or m.get("from", "")
             subject = " ".join(m.get("subject", "").split()) or "(no subject)"
@@ -432,7 +433,7 @@ def show(command, data):
         if not data:
             print("(no messages)")
         else:
-            print("        * unread   + attachment   • body cached")
+            print("        * unread   + attachment   • body cached   ↩ replied")
     elif command == "attachments":
         show_attachments(data)
         if not data:
@@ -453,6 +454,8 @@ def show(command, data):
         print(clean(f"#{data['local_id']}  {data.get('subject', '(no subject)')}"))
         if "is_read" in data:
             print("Read" if data["is_read"] else "Unread")
+        if data.get("is_replied") is True:
+            print("Replied")
         if data.get("truncated") or data.get("partial"):
             print("[Incomplete message returned by Outlook]")
         for key in ("from", "to", "cc", "bcc", "received"):

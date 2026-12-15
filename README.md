@@ -859,19 +859,26 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   arguments are `{"query":"budget","folder":"Archive","received_after":"2025-01-01","has_attachments":true}`.
   Optional fields include `sender`, `subject`, `received_before`, `unread_only`,
   `limit` and `offset`. Follow `coverage.next_offset` with the same filters.
+- The CLI marks messages Outlook considers replied to with `↩` in lists and
+  `Replied` in individual reads. JSON and MCP return `is_replied` when Hx
+  supplies the flag. A false or absent flag cannot rule out a response.
 - For a morning briefing try “Summarize this morning's Inbox, include my
   replies and flag anything I still need to answer.” Live MCP `list_messages`
-  and `search_mail` add `reply_context` to Inbox rows. They match Sent Items
-  from the same mailbox by conversation ID. `direct_reply` requires a matching
-  parent index. `later_in_thread` indicates later activity in the conversation.
-  `unknown` leaves the question open. The agent can read the returned sent
-  message IDs for the full text. Each result includes up to three previews.
-- Sent Items coverage is partial. Automatic mode reuses a recent Sent Items
-  window for two minutes or requests up to 100 recent summaries once per
-  page. It also checks cached history. Check `sent_coverage` for refresh
-  errors. To look further back, search Sent Items and compare conversation
-  IDs. Use `"source":"local"` to stay local or `"include_replies":false`
-  to skip reply context. This works with Inbox-only background sync.
+  and `search_mail` add `reply_context` to Inbox rows. `direct_reply` verifies
+  a sent message's parent by conversation ID and index. `replied` means
+  Outlook marked the original but the exact sent copy is unverified.
+  `later_in_thread` describes other activity. `unknown` leaves the question open.
+- Results include up to three Sent Items previews. For flagged originals,
+  MCP can include the first 2,048 characters of a verified sent reply in
+  `sent_messages[].body`. Use `read_message` with its `local_id` and
+  `next_offset` to continue, or `read_messages` for missing bodies.
+- Sent Items coverage is partial. Automatic mode reuses a recent window for
+  two minutes or requests up to 100 recent summaries per page, then checks
+  cached history. For flagged messages, each page can use up to eight
+  detail reads and two additional Sent Items searches of 20 results each.
+  A subject search finds candidates. Only the parent link verifies a reply.
+  Check `sent_coverage` for errors. Use `"source":"local"` to stay local or
+  `"include_replies":false` to keep the native indicator and skip Sent Items.
 - `list_thread` searches the cache. Live `list_folders` retrieves the folder
   tree, including empty folders. `total_count` and `unread_count` are server
   values when available. `messages` counts local rows.
