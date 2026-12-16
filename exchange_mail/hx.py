@@ -30,17 +30,22 @@ class PreparedDraft:
                 and (self.markdown_html is None or compose.same_markup(self.markdown_html, raw.get("html"))))
 
 
-def prepare_draft(subject, body, *, original_html=None, body_format="plain"):
+def visible_text(html):
+    rendered = _Text()
+    rendered.feed(html)
+    rendered.close()
+    return "".join(rendered.parts).strip()
+
+
+def prepare_draft(subject, body, *, original_html=None, body_format="plain", signature=None):
     if "\0" in subject + body:
         raise MailError("Remove NUL characters from the draft.")
-    html = compose.render(body, original_html=original_html, body_format=body_format)
+    html = compose.render(body, original_html=original_html, body_format=body_format, signature=signature)
     markdown = body_format == "markdown"
     text = body.strip()
     if original_html or markdown:
-        rendered = _Text()
-        rendered.feed(html)
-        rendered.close()
-        text = "".join(rendered.parts).strip()
+        # Check authored text and quoted history independently of the footer.
+        text = visible_text(html.replace(signature.html, "", 1) if signature else html)
         intro, marker, history = text.partition(compose.SEPARATOR)
         if markdown and (not intro.strip() or text.startswith(compose.DIVIDER + "\n")):
             raise MailError("Include visible text in the Markdown body.", code="invalid_draft")
@@ -48,7 +53,9 @@ def prepare_draft(subject, body, *, original_html=None, body_format="plain"):
                               or (not markdown and text != body.strip())):
             raise MailError("Could not preserve the original quoted text. Review before replying without a quote.",
                             code="quote_mismatch")
-    return PreparedDraft(_content_fields(subject, html), text, html if markdown else None)
+    if signature:
+        text = visible_text(html)
+    return PreparedDraft(_content_fields(subject, html), text, html if markdown or signature else None)
 
 
 def draft_fields(subject, body, *, original_html=None, body_format="plain"):
@@ -293,7 +300,9 @@ def _message(fields):
         msg["body"] = "".join(text.parts).strip()
         if msg.get("is_draft") and not msg.get("partial") and not msg.get("truncated"):
             # Bind edits to the original HTML, audience and files without exposing HTML.
-            state = [msg.get(k) for k in ("id", "subject", "conversation_id", "to", "cc", "bcc", "attachments")]
+            state = [msg.get(k) for k in ("id", "subject", "conversation_id", "thread_id", "parent_index_hash",
+                                           "from", "sender", "reply_to", "to", "cc", "bcc", "attachments")]
+            state.append([f.get("content_id") for f in fields.get("files", [])])
             digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode())
             digest.update(fields["html"].encode())
             msg["draft_revision"] = digest.hexdigest()

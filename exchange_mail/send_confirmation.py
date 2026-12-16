@@ -1,4 +1,5 @@
 """Human review for sends, moves to Deleted Items and master category deletion."""
+from html.parser import HTMLParser
 import json
 import subprocess
 import sys
@@ -20,8 +21,9 @@ app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
 const alert = $.NSAlert.alloc.init
 alert.messageText = msg.category ? "Delete this Outlook category?" :
     msg.deletion ? "Move selection to Deleted Items?" : "Send one email from Outlook?"
-alert.informativeText = msg.deletion ? msg.summary : "From: " + msg.sender + "\\nTo: " + msg.to +
-    "\\nNo Cc, Bcc or attachments.\\n\\nSubject: " + msg.subject
+alert.informativeText = msg.summary || ("From: " + msg.sender + "\\nTo: " + msg.to +
+    (msg.inline_logo ? "\\nNo Cc or Bcc. One embedded signature PNG." : "\\nNo Cc, Bcc or attachments.") +
+    "\\n\\nSubject: " + msg.subject)
 const view = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(0, 0, 510, 240))
 view.hasVerticalScroller = true
 view.borderType = $.NSBezelBorder
@@ -69,18 +71,76 @@ async def _elicit(context, message, field, title):
             and response.content.keys() == {field} and response.content[field] is True)
 
 
-def approve(*, sender, to, subject, body, context=None):
+class _Destinations(HTMLParser):
+    """Extract actual link and image targets for review without loading anything."""
+
+    def __init__(self):
+        super().__init__()
+        self.targets = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"iframe", "object", "embed", "script", "form", "base", "svg"}:
+            raise MailError("Review active content in Outlook.", code="send_review_required")
+        for name, value in attrs:
+            if name.startswith("on") or name in {"srcset", "background", "srcdoc"}:
+                raise MailError("Review active content in Outlook.", code="send_review_required")
+            if name not in ("src", "href") or not value:
+                continue
+            image = tag == "img" and name == "src"
+            allowed = ("https://", "http://", "cid:") if image else ("https://", "http://", "mailto:", "tel:", "#")
+            if (not (image or (tag == "a" and name == "href")) or not value.isprintable()
+                    or not value.lower().startswith(allowed)):
+                raise MailError("Review unsupported links in Outlook.", code="send_review_required")
+            self.targets[("Image" if image else "Link", value)] = None
+
+
+def saved_details(raw, draft):
+    """Build the same complete, plain-text review for the host and the Mac."""
+    lines = [f"{label}: {', '.join(draft.get(role, [])) or 'none'}"
+             for label, role in (("Cc", "cc"), ("Bcc", "bcc"), ("Reply-To", "reply_to"))]
+    files = draft.get("attachments", [])
+    lines.append(f"Attachments: {len(files)}")
+    for file in files:
+        kind = "Inline" if file["inline"] else "File"
+        name = file["name"]
+        if not name.isprintable():
+            raise MailError("Review the attachment names in Outlook.", code="send_review_required")
+        lines.append(f"  {kind}: {name} ({file['reported_size']} reported bytes)")
+    markup = _Destinations()
+    markup.feed(raw["html"])
+    markup.close()
+    embedded = {f.get("content_id") for f in raw.get("files", []) if f.get("inline") == 1}
+    for kind, target in markup.targets:
+        note = ""
+        if target.lower().startswith("cid:") and target[4:] not in embedded:
+            note = " (no matching inline file, image may not display)"
+        lines.append(f"{kind}: {target}{note}")
+    return "\n".join(lines)
+
+
+def approve(*, sender, to, subject, body, context=None, inline_logo=False, details=None):
+    body = body.replace("\r\n", "\n")
     # Prevent extra header lines and invisible direction overrides in the review.
     if (not all(s and s.isprintable() for s in (sender, to, subject))
             or len(subject) > 256 or not body.strip()
             or any(c not in "\n\t" and unicodedata.category(c) in {"Cc", "Cf"} for c in body)):
         raise MailError("Review and send this message manually in Outlook.", code="send_review_required")
+    if details is not None:
+        review = (f"From: {sender}\nTo: {to}\n{details}\nSubject: {subject}\n\nMessage body\n{body}")
+        if context is not None and supports_form(context):
+            return anyio.from_thread.run(_elicit, context, "Review one outgoing email\n\n" + review,
+                                         "send", "Send once to all listed recipients?")
+        return _mac_dialog(dict(summary="Check all recipients and files before sending.", body=review))
     if context is not None and supports_form(context):
+        attachments = "one embedded signature PNG" if inline_logo else "none"
         preview = (f"Review one outgoing email\n\nFrom: {sender}\nTo: {to}\n"
-                   f"Cc: none\nBcc: none\nAttachments: none\nSubject: {subject}\n\n"
+                   f"Cc: none\nBcc: none\nAttachments: {attachments}\nSubject: {subject}\n\n"
                    f"Message body\n{body}")
         return anyio.from_thread.run(_elicit, context, preview, "send", f"Send once to {to}?")
-    return _mac_dialog(dict(sender=sender, to=to, subject=subject, body=body))
+    message = dict(sender=sender, to=to, subject=subject, body=body)
+    if inline_logo:
+        message["inline_logo"] = True
+    return _mac_dialog(message)
 
 
 def approve_deletion(review, *, account, context=None):

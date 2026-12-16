@@ -146,7 +146,7 @@ def same_markup(expected, actual):
     return expected == actual or (isinstance(actual, str) and _Markup(expected).events == _Markup(actual).events)
 
 
-def render(body, *, original_html=None, body_format="plain"):
+def render(body, *, original_html=None, body_format="plain", signature=None):
     """Format only the authored portion. Never interpret quoted mail as Markdown."""
     intro, split, history = body.partition(SEPARATOR)
     headers, gap, source = history.partition("\n\n")
@@ -164,9 +164,10 @@ def render(body, *, original_html=None, body_format="plain"):
         )
     else:
         intro, reply = body, ""
+    footer = signature.html if signature else ""
     if body_format == "markdown":
         from . import markdown_body
-        return f'<html><body style="{STYLE}">{markdown_body.render(intro)}{reply}</body></html>'
+        return f'<html><body style="{STYLE}">{markdown_body.render(intro)}{footer}{reply}</body></html>'
     if body_format != "plain":
         raise MailError("Use plain or markdown for body_format.", code="invalid_draft")
-    return f'<html><body><div style="{STYLE}">{_lines(intro)}</div>{reply}</body></html>'
+    return f'<html><body><div style="{STYLE}">{_lines(intro)}</div>{footer}{reply}</body></html>'

@@ -90,8 +90,8 @@ covers implemented paths, including provider-only and incoming operations.
 | `13.31` | 94 | Fetch message, `read_message`, `read_messages`, attachment metadata | Match key, header, detail and parent per item. Pair display name `1.35` and address `0.58` within each To, Cc, Bcc or Reply-To detail record. Up to two independent read sessions preserve read state. |
 | `32.36` | 243 | Server `search_mail`, historical `mirror` | Check IDs and scope per page. Structured dates trim UTC results at local midnight. Follow `coverage.next_offset`. |
 | `2.34` | 23 | Attachment transfer, `read_attachment`, `download_attachments` | Check IDs, byte ranges and completeness before caching. |
-| `2.6` | 12 | SaveDraft, `create_draft`, `create_reply_draft`, `update_draft` | Render plain text or Markdown into `2.11/0.37`. Check draft revisions before editing. Verify saved text, Markdown markup, recipients and reply parent when available with a fresh fetch. |
-| `0.34` | 4 | `attach_file`, `attach_from_message` | Verify draft and downloaded bytes. |
+| `2.6` | 12 | SaveDraft, `create_draft`, `create_reply_draft`, `update_draft` | Render plain text or Markdown and the optional local signature before quoted history into `2.11/0.37`. Check draft revisions before editing. Verify saved text, Markdown and signature markup, recipients and reply parent when available with a fresh fetch. |
+| `0.34` | 4 | `attach_file`, `attach_from_message` | Verify draft and downloaded bytes. Embedded signature PNGs also use inline flag `0.38` and ContentId `0.39`. |
 | `0.41` | 5 | `remove_attachment` | Reopen draft and verify the expected attachment set. |
 | `2.28` | 18 | `set_read_state`, `set_read_states` | Check fresh read state and unchanged parent. |
 | `4.45` | 37 | `move_message`, `move_messages`, `delete_message`, `delete_messages` | Match original message key and requested destination. Deletes select the class 4 folder from GetFolder. |
@@ -103,7 +103,7 @@ covers implemented paths, including provider-only and incoming operations.
 | `2.19` | 13 | `create_folder` | Check result codes and new key. Refresh tree to independently verify. |
 | `4.50` | 41 | `rename_folder` | Validate empty acknowledgement and update cached path. Refresh tree for verification. |
 | `2.26` | 17 | `delete_folder`, `delete_folders` | Move to Deleted Items only. Check same ID under the expected parent and verify descendant links. |
-| `1.62` | 10 | `send_draft` via separate opt-in and user confirmation | Reserve once, verify eligible draft and check sent copy. Reconcile uncertainty before any further action. |
+| `1.62` | 10 | `send_draft` via separate opt-in and user confirmation | Check the saved draft revision, review recipients, links and files, fetch again after confirmation, reserve once and check the sent copy. Reconcile uncertainty before any further action. |
 
 MessageHeader `1.19` maps to `is_replied` for values 0 and 1. A `32.36`
 search can omit `64.15`. For flagged originals, targeted `13.31` reads

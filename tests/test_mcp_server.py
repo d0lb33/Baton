@@ -470,3 +470,164 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
                                     {"request_id": "draft-1", "subject": "Test", "body": "Hello"})
             self.assertEqual(saved["result"]["outcome"], "saved")
             await self.call(client, "send_to_self", error="tool_unavailable")
+
+    async def test_signature_defaults_and_confirmed_link_targets(self):
+        from exchange_mail import signatures
+        self.enterContext(patch.object(auth, "STATE", self.path))
+        identity = hx_account(self.peer.account)
+        entry = dict(markdown="**Sam**\n[Site](https://example.org)", logo_url="https://example.org/image.png")
+        signatures.change(identity, "new", entry)
+        recipient = "user@example.org"
+        self.peer.own_addresses = ("sender@example.org",)
+        blank = details(b"new", b"drafts", 2, subject="", body="")
+        original = test_hx_writes.WriteTests.recipient_copy(destinations=(recipient,))
+        html = compose.render("Body", signature=signatures.render("new", **entry))
+        signed = original.replace(text("<pre>Body</pre>"), b"\x03" + html.encode() + b"\0")
+        self.peer.replies = [ack(), blank, ack(), signed]
+        bridge = MailBridge(provider="fixture", access="drafts", allow_send=True)
+        async with connected(create_server(bridge)) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            for name in ("create_draft", "create_reply_draft", "update_draft", "send_draft"):
+                rule = tools[name].inputSchema["properties"]["signature"]
+                self.assertEqual(rule["default"], "auto")
+                self.assertEqual(rule["enum"], ["auto", "new", "reply", "none"])
+            args = dict(subject="Mail", body="Body", request_id="signed-test")
+            await self.call(client, "create_draft", dict(args, signature="bad"), "invalid_arguments")
+            created = await self.call(client, "create_draft", dict(args, to=[recipient]))
+            self.peer.initial = [signed]
+            send = dict(args, local_id=created["result"]["local_id"], to=recipient)
+            with patch.object(send_confirmation, "approve", return_value=False) as review:
+                self.peer.replies = [signed.replace(b"image.png", b"other.png"), signed]
+                await self.call(client, "send_draft", send, "send_conflict")
+                review.assert_not_called()
+                await self.call(client, "send_draft", send, "send_cancelled")
+                self.assertIn("Sam\nSite", review.call_args.kwargs["body"])
+                self.assertIn("https://example.org/image.png", review.call_args.kwargs["body"])
+                signatures.change(identity, "new", {"markdown": "Different"})
+                await self.call(client, "create_draft", dict(args, to=[recipient]), "request_conflict")
+                await self.call(client, "send_draft", send, "send_conflict")
+                review.assert_called_once()
+            self.assertNotIn("1.62", self.peer.operations)
+
+    async def test_embedded_signature_draft_and_send_review(self):
+        from exchange_mail import signatures
+        from test_managed import PNG
+        from test_hx import binary
+        self.enterContext(patch.object(auth, "STATE", self.path))
+        identity = hx_account(self.peer.account)
+        signatures.change(identity, "new", dict(markdown="**Sam**", logo_png=PNG))
+        footer = signatures.select(identity, "new")
+        recipient = "user@example.org"
+        self.peer.own_addresses = ("sender@example.org",)
+        blank = details(b"new", b"drafts", 2, subject="", body="")
+        original = test_hx_writes.WriteTests.recipient_copy(destinations=(recipient,))
+        html = compose.render("Body", signature=footer)
+        saved = original.replace(text("<pre>Body</pre>"), b"\x03" + html.encode() + b"\0")
+        meta = element(0, 35, element(21, 27, binary(b"att")) + element(0, 36, text(footer.filename))
+                       + test_hx_writes.number(3, 35, len(footer.png)) + test_hx_writes.number(0, 38, 1)
+                       + element(0, 39, text(footer.content_id)))
+        signed = saved[:-3] + meta + saved[-3:]
+        added = hx.HEADER + element(0, 34, element(21, 27, binary(b"att")))
+        download = transfer(0, footer.png, total=len(footer.png))
+        self.peer.replies = [ack(), blank, ack(), saved, added, signed, download]
+        bridge = MailBridge(provider="fixture", access="drafts", allow_send=True)
+        async with connected(create_server(bridge)) as client:
+            args = dict(subject="Mail", body="Body", request_id="inline")
+            created = await self.call(client, "create_draft", dict(args, to=[recipient]))
+            self.assertEqual(created["result"]["signature"], "new")
+            self.peer.initial = [signed]
+            send = dict(args, local_id=created["result"]["local_id"], to=recipient)
+            self.peer.replies = [signed, transfer(0, b"wrong!"), signed, download]
+            with patch.object(send_confirmation, "approve", return_value=False) as review:
+                await self.call(client, "send_draft", send, "signature_conflict")
+                review.assert_not_called()
+                await self.call(client, "send_draft", send, "send_cancelled")
+                self.assertTrue(review.call_args.kwargs["inline_logo"])
+                self.assertIn("Sam", review.call_args.kwargs["body"])
+            self.assertNotIn("1.62", self.peer.operations)
+            self.assertEqual(self.peer.operations.count("0.34"), 1)
+
+    async def test_send_saved_reply_reviews_exact_audience_quoted_links_and_files(self):
+        from test_hx import binary
+        from test_hx_writes import number
+        self.peer.own_addresses = ("me@example.org",)
+        def record(*, sent=False, cc="copy@example.org", logo=b"logo"):
+            extra = (element(1, 54, element(0, 58, text(cc)))
+                     + element(1, 55, element(0, 58, text("private@example.org")))
+                     + element(0, 35, element(21, 27, binary(logo)) + element(0, 36, text("sender.png"))
+                               + number(3, 35, 100) + number(0, 38, 1) + element(0, 39, text("quoted"))))
+            doc = test_hx_writes.WriteTests.recipient_copy(sent=sent, destinations=("a@example.org", "b@example.org"),
+                                                          file=b"report", extra=extra)
+            html = (b'<div>Edited reply</div><blockquote>Original <a href="https://example.org/">Website</a>'
+                    b'<img src="cid:quoted"></blockquote>')
+            header = element(64, 15, binary(b"p" * 22 + b"child"))
+            return doc.replace(text("<pre>Body</pre>"), b"\x03" + html + b"\0").replace(
+                element(0, 51, text("Mail")), element(0, 51, text("Re: Mail")) + header)
+        saved = record()
+        self.peer.initial = [saved]
+        prompts = []
+        async def confirm(context, params):
+            prompts.append(params.message)
+            return types.ElicitResult(action="accept", content={"send": True})
+        server = create_server(MailBridge(provider="fixture", access="drafts", allow_send=True))
+        async with connected(server, elicitation_callback=confirm) as client:
+            self.peer.replies = [saved]
+            body = (await self.call(client, "read_message", {"local_id": 1, "source": "live"}))["result"]
+            args = dict(local_id=1, expected_revision=body["draft_revision"])
+            for bad in ({"local_id": 1}, dict(args, to="different@example.org"), dict(args, confirmed=True)):
+                await self.call(client, "send_draft", bad, "invalid_arguments")
+            self.peer.replies = [record(cc="changed@example.org")]
+            await self.call(client, "send_draft", args, "send_conflict")
+            self.assertEqual(prompts, [])
+            self.peer.replies = [saved, record(logo=b"swapped")]
+            await self.call(client, "send_draft", args, "send_conflict")
+            self.assertNotIn("1.62", self.peer.operations)
+            self.peer.replies = [saved, saved, hx.HEADER + element(1, 62, b""), record(sent=True), saved]
+            result = await self.call(client, "send_draft", args)
+            self.assertEqual(result["result"]["outcome"], "sent_copy_confirmed")
+            self.assertEqual(result["result"]["to"], ["a@example.org", "b@example.org"])
+            await self.call(client, "send_draft", args, "send_already_attempted")
+            self.assertEqual(len(prompts), 2)
+            self.assertEqual(self.peer.operations.count("1.62"), 1)
+            for field in ("To: a@example.org, b@example.org", "Cc: copy@example.org", "Bcc: private@example.org",
+                          "File: test.txt", "Inline: sender.png", "Image: cid:quoted", "Link: https://example.org/",
+                          "Edited reply", "Original Website", "Subject: Re: Mail"):
+                self.assertIn(field, prompts[-1])
+
+    async def test_saved_send_rejects_unreviewable_drafts_and_honors_mac_cancel(self):
+        self.peer.own_addresses = ("me@example.org",)
+        def record(**kw):
+            return test_hx_writes.WriteTests.recipient_copy(destinations=("a@example.org",), **kw)
+        saved = record()
+        self.peer.initial = [saved]
+        server = create_server(MailBridge(provider="fixture", access="drafts", allow_send=True,
+                                          confirmation="macos"))
+        mac = self.enterContext(patch.object(send_confirmation, "_mac_dialog", return_value=False))
+        async with connected(server) as client:
+            for bad in (record(extra=element(1, 54, b"")), record(extra=element(0, 35, b"")),
+                        record(extra=element(2, 55, element(0, 58, text("other@example.org")))),
+                        saved.replace(text("<pre>Body</pre>"), text('<a href="javascript:bad">Body</a>'))):
+                self.peer.replies = [bad]
+                await self.call(client, "send_draft", dict(local_id=1, expected_revision=hx.messages(bad)[0]["draft_revision"]),
+                                "send_review_required")
+            mac.assert_not_called()
+            self.peer.replies = [saved]
+            await self.call(client, "send_draft", dict(local_id=1, expected_revision=hx.messages(saved)[0]["draft_revision"]),
+                            "send_cancelled")
+            self.assertIn("To: a@example.org", mac.call_args.args[0]["body"])
+            self.assertNotIn("1.62", self.peer.operations)
+
+    async def test_saved_send_ambiguous_result_blocks_resubmission(self):
+        self.peer.own_addresses = ("me@example.org",)
+        saved = test_hx_writes.WriteTests.recipient_copy(destinations=("a@example.org",))
+        args = {"local_id": 1, "expected_revision": hx.messages(saved)[0]["draft_revision"]}
+        self.peer.initial = [saved]
+        self.peer.replies = [saved, saved, TimeoutError("unknown outcome"), saved]
+        with patch.object(send_confirmation, "approve", return_value=True) as review:
+            for allow_send, expected in ((False, "tool_unavailable"), (True, "send_unconfirmed"),
+                                         (True, "send_already_attempted")):
+                server = create_server(MailBridge(provider="fixture", access="drafts", allow_send=allow_send))
+                async with connected(server) as client:
+                    await self.call(client, "send_draft", args, expected)
+            review.assert_called_once()
+            self.assertEqual(self.peer.operations.count("1.62"), 1)

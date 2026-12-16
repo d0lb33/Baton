@@ -59,6 +59,17 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
     def accounts(self):
         return self.bridge.call("list_accounts", {})["result"]["accounts"]
 
+    def test_account_list_discloses_only_available_signatures(self):
+        from exchange_mail import signatures
+        self.save("default")
+        identity = self.save("work")
+        managed.share("work", identity, [], "drafts", True, False)
+        with profiles.select("work"):
+            signatures.change(identity, "reply", {"markdown": "Private footer"})
+        rows = self.accounts()
+        self.assertEqual([r["signatures"] for r in rows], [[], ["reply"]])
+        self.assertNotIn("Private footer", str(rows))
+
     async def test_bootstrap_same_connection_and_parallel_profile_selection(self):
         async with connected(create_server(self.bridge)) as client:
             listed = {tool.name: tool for tool in (await client.list_tools()).tools}
@@ -330,3 +341,30 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
                 self.cli("permissions", "work", text="")
         self.assertEqual(error.exception.code, "account_conflict")
         self.assertFalse(self.accounts())
+
+    async def test_signature_management_access_and_assignment(self):
+        self.save("default")
+        identity = self.save("work")
+        managed.share("work", identity, ["business"], "drafts", False, False)
+        async with connected(create_server(self.bridge)) as client:
+            for name in ("get_signatures", "set_signature", "clear_signature"):
+                rule = next(t for t in (await client.list_tools()).tools if t.name == name)
+                self.assertIn("user-verified", rule.description)
+            args = dict(account="work", target="new", markdown="**Sam Example**", logo_png=PNG, logo_alt="Co")
+            for bad in (dict(account="business"), dict(account="default"), dict(logo_png="invalid"),
+                        dict(logo_url="https://example.org/x"), dict(logo_file="/tmp/file")):
+                self.assertTrue((await client.call_tool("set_signature", dict(args, **bad))).isError)
+            made = await client.call_tool("set_signature", args)
+            self.assertFalse(made.isError, made.content)
+            self.assertNotIn(PNG, str(made.content))
+            copied = await client.call_tool("set_signature", dict(account="work", target="reply",
+                                                                  copy_from="new", markdown="Sam"))
+            self.assertTrue(copied.structuredContent["result"]["reply"]["embedded_logo"])
+            current = await client.call_tool("get_signatures", {"account": "work"})
+            self.assertEqual(current.structuredContent["result"]["reply"]["markdown"], "Sam")
+            cleared = await client.call_tool("clear_signature", {"account": "work", "target": "reply"})
+            self.assertEqual(list(cleared.structuredContent["result"]), ["new"])
+            self.assertFalse(self.peers["work"].opened)
+
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

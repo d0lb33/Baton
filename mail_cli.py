@@ -1,5 +1,6 @@
 """List, read and cache Exchange mail, download attachments and save unsent drafts."""
 import argparse
+import base64
 import json
 import mimetypes
 import os
@@ -12,7 +13,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
-from exchange_mail import __version__, agents, hx_categories, managed, sync_settings, updates
+from exchange_mail import __version__, agents, hx_categories, managed, signatures, sync_settings, updates
 from exchange_mail import MailError, auth, bulk, deletions, downloads, drafts, message_refs, profiles, sync_service
 from exchange_mail.cache import HX_SNAPSHOT, Mailbox, connect, hx_account
 from exchange_mail.hx_session import inspect_reply, open_session
@@ -208,6 +209,21 @@ Reads preserve unread status. Use --json before the command for structured outpu
     download.add_argument("--skip-inline", action="store_true", help="omit inline images when downloading all")
     download.add_argument("--dir", type=lambda value: Path(value).expanduser(), default=downloads.default_directory(),
                           help="destination folder (default ~/Downloads/Exchange Mail)")
+    signature = commands.add_parser("signature", help="manage encrypted new mail and reply signatures")
+    actions = signature.add_subparsers(dest="action", required=True)
+    configure = actions.add_parser("set", help="save an inline Markdown signature locally")
+    configure.add_argument("--file", required=True, help="UTF-8 Markdown file, or - for stdin")
+    logos = configure.add_mutually_exclusive_group()
+    logos.add_argument("--logo-file", type=Path, help="embed a local PNG up to 256 KiB (recommended)")
+    logos.add_argument("--logo-url", help="public HTTPS image URL (remote images may be blocked)")
+    configure.add_argument("--logo-link", help="optional link for the image")
+    configure.add_argument("--logo-alt", default="Logo")
+    configure.add_argument("--logo-width", type=int, default=80, help="width in pixels")
+    for action in (configure, actions.add_parser("clear", help="remove local defaults")):
+        action.add_argument("--for", dest="target", choices=(*signatures.SLOTS, "both"), required=True)
+    show = actions.add_parser("show", help="inspect saved defaults without contacting Exchange")
+    show.add_argument("--for", dest="target", choices=(*signatures.SLOTS, "both"), default="both")
+    show.add_argument("--html", action="store_true", help="output rendered signature HTML")
     draft = commands.add_parser("draft", help="save an unsent Outlook draft")
     draft.add_argument("--request-id", help="stable idempotency key required for a live draft")
     draft.add_argument("--subject", required=True)
@@ -303,6 +319,8 @@ Reads preserve unread status. Use --json before the command for structured outpu
 
 
 def body_options(cmd, *, required=True):
+    cmd.add_argument("--signature", choices=signatures.CHOICES, default="auto",
+                     help="use the account default, select a signature or omit it (auto preserves on edits)")
     fmt = cmd.add_mutually_exclusive_group()
     fmt.add_argument("--body-format", choices=("plain", "markdown"), default="plain",
                      help="format the authored text as plain text (default) or Markdown")
@@ -418,6 +436,8 @@ def execute(args, box):
             raise MailError("Use --preview FILE to write local draft content in snapshot mode.")
         if args.to or args.cc or args.bcc:
             raise MailError("Hx previews support only subject and body. Omit --to, --cc and --bcc.")
+        if args.signature not in ("auto", "none"):
+            raise MailError("Historical snapshots do not use account signatures.", code="invalid_mode")
         content = draft_content(args.subject, draft_body(args), body_format=args.body_format)
         write_private(args.preview, content)
         return {"preview": str(args.preview), "bytes": len(content), "saved_to_exchange": False}
@@ -799,7 +819,8 @@ def execute_session(args, client):
                     raise MailError("Use nonempty files with distinct names under 32 MiB.", code="invalid_attachment")
                 files.append(path)
         source, result = call("create_draft" if cmd == "draft" else "create_reply_draft",
-                              request_id=args.request_id, body=draft_body(args), body_format=args.body_format, **fields)
+                              request_id=args.request_id, body=draft_body(args), body_format=args.body_format,
+                              signature=args.signature, **fields)
         for path in files:
             try:
                 media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
@@ -816,7 +837,7 @@ def execute_session(args, client):
                     else {"expected_body": args.expected_body})
         return call("update_draft", local_id=args.id, expected_subject=args.expected_subject,
                     subject=args.subject, body=draft_body(args), body_format=args.body_format,
-                    preserve_quote=args.preserve_quote, **expected,
+                    preserve_quote=args.preserve_quote, signature=args.signature, **expected,
                     **({"parent_local_id": args.parent_id} if args.parent_id is not None else {}))
     if cmd in BATCH_WRITES:
         if cmd == "flag":
@@ -1038,7 +1059,49 @@ def setup_client_id(args):
     return client_id
 
 
+def signature_command(args):
+    if args.hx_mode:
+        raise MailError("Select a signed-in profile for signatures.", code="invalid_mode")
+    identity, _ = managed.current()
+    if args.action == "show":
+        saved = signatures.load(identity)
+        result = {slot: entry for slot, entry in saved.items() if args.target in (slot, "both")}
+        if args.html:
+            result = {slot: signatures.render(slot, **entry).html for slot, entry in result.items()}
+        else:
+            result = signatures.public(result)
+    else:
+        entry = None
+        if args.action == "set":
+            source = sys.stdin.read() if args.file == "-" else Path(args.file).read_text("utf-8")
+            entry = dict(markdown=source.strip(), logo_url=args.logo_url, logo_link=args.logo_link,
+                         logo_alt=args.logo_alt, logo_width=args.logo_width)
+            if args.logo_file:
+                with args.logo_file.open("rb") as stream:
+                    entry["logo_png"] = base64.b64encode(stream.read(256 * 1024 + 1)).decode()
+        result = {"signatures": signatures.change(identity, args.target, entry)}
+    if args.json:
+        print(json.dumps({"source": "local", "result": result}))
+    elif args.action == "show":
+        if args.html:
+            print("\n".join(result.values()))
+        elif not result:
+            print("No signature configured.")
+        else:
+            for slot, entry in result.items():
+                print(f"[{slot}]")
+                if entry.get("embedded_logo"):
+                    print(f'{entry["logo_alt"]} ({entry["logo_width"]}px) · embedded PNG')
+                if entry.get("logo_url"):
+                    print(f'{entry["logo_alt"]} ({entry["logo_width"]}px) · {entry["logo_url"]}')
+                print(entry["markdown"])
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
 def run(args):
+    if args.command == "signature":
+        return signature_command(args)
     if args.command == "manage":
         if args.json or not sys.stdin.isatty() or args.hx_mode or args.hx_cache or args.hx_session:
             raise MailError("Manage accounts in an interactive terminal.", code="invalid_mode")

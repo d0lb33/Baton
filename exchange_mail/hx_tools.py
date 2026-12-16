@@ -4,7 +4,7 @@ import base64
 import binascii
 import re
 
-from . import MailError, bulk, deletions, drafts, hx_categories, hx_folders, message_refs, profiles
+from . import MailError, bulk, deletions, drafts, hx_categories, hx_folders, message_refs, profiles, signatures
 from .cache import HX_ACCOUNT_PREFIX, HX_SNAPSHOT
 from .hx_client import HxClient, TOOL_OPERATIONS
 
@@ -65,6 +65,9 @@ _NAMES = ("Use supplied recipient_names[role][address] for to, cc, bcc and reply
           "Never guess a name from an email address. If unknown, use the address.")
 _BODY_FORMAT = dict(_string(8, "plain", r"^(plain|markdown)$"), enum=["plain", "markdown"],
                     description="Prefer markdown for formatted mail. Use plain for literal text. No raw HTML or images.")
+_SIGNATURE = dict(_string(5, "auto", r"^(auto|new|reply|none)$"), enum=list(signatures.CHOICES),
+                  description="Auto uses the mailbox default and preserves the selection on edits. "
+                              "Omit the signature from body. Select new or reply to override, none to skip.")
 _PREVIEW = _message_selector(_tool(
     "Preview the recipients and subject of a reply to one message. Use local_id or email_id. "
     "No draft is created. Reply All excludes hidden recipients. Use recipient_names for the selected audience. "
@@ -74,7 +77,7 @@ _REPLY = _message_selector(_tool(
     "Use preview_reply to check recipients, reply_all for all visible recipients. Quote the original by default. "
     "Prefer body_format=markdown for replies. Format your new text only. The server adds the quote. "
     "Reuse request_id on retry. Use the returned draft local_id with attach_file or attach_from_message.",
-    {"body": _string(250000), "body_format": _BODY_FORMAT, "request_id": _string(256), "reply_all": _REPLY_ALL,
+    {"body": _string(250000), "body_format": _BODY_FORMAT, "signature": _SIGNATURE, "request_id": _string(256), "reply_all": _REPLY_ALL,
      "quote": {"type": "boolean", "default": True}}, write=True))
 _SELECTION = {"type": "array", "minItems": 1, "maxItems": bulk.LIMIT, "uniqueItems": True, "items": _ID}
 _BATCH = _tool(f"Read up to {bulk.LIMIT} messages with assigned categories without marking them read. Returns one result or error per ID. "
@@ -138,7 +141,7 @@ _TOOLS = {
                           "Reuse the same request ID on retry. Use create_reply_draft for threads. "
                           "Only for recovery, specify a verified empty blank_local_id and a new request ID.", {
         "subject": _string(1024), "body": _string(250000), "request_id": _string(256),
-        "to": _ADDRESSES, "cc": _ADDRESSES, "bcc": _ADDRESSES, "body_format": _BODY_FORMAT}, write=True),
+        "to": _ADDRESSES, "cc": _ADDRESSES, "bcc": _ADDRESSES, "body_format": _BODY_FORMAT, "signature": _SIGNATURE}, write=True),
     "create_self_draft": _tool("Create an unsent test draft addressed only to the configured self address.", {
         "subject": _string(1024), "body": _string(250000), "request_id": _string(256)}, write=True),
     "send_to_self": _tool("Submit a confirmed self-test draft once. Requires explicit approval.", {
@@ -150,7 +153,7 @@ _TOOLS = {
                           "reply text. Otherwise body replaces the entire draft. Supply parent_local_id if known.", {
         "local_id": _ID, "expected_subject": _string(1024),
         "preserve_quote": {"type": "boolean", "default": False},
-        "subject": _string(1024), "body": _string(250000), "body_format": _BODY_FORMAT}, write=True),
+        "subject": _string(1024), "body": _string(250000), "body_format": _BODY_FORMAT, "signature": _SIGNATURE}, write=True),
     "move_message": _tool("Move to a folder by path, unique name or folder ID, e.g. Archive. "
                           "The source defaults to the cached parent and is checked live before moving.", {
         "local_id": _ID, "from_folder_id": _string(1024, ""), "to_folder_id": _string(1024)}, write=True),

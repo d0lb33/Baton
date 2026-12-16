@@ -397,3 +397,28 @@ class Replies(unittest.TestCase):
         self.assertEqual(peer.operations,["13.31","13.31","2.6","13.31"])
         wire = hx_wire.draft("Re: Update","Thanks",parent=b"original",recipients={"to":[GROUP]})
         self.assertEqual(dict(scalars(wire))["2.6/2.12"],2)
+
+    def test_signed_reply_and_quote_preserving_edit(self):
+        from exchange_mail import auth, signatures
+        self.enterContext(patch.object(auth, "STATE", self.root))
+        signatures.change(self.c.cache.account, "new", {"markdown": "Full name"})
+        signatures.change(self.c.cache.account, "reply", {"markdown": "**Short**"})
+        footer = signatures.select(self.c.cache.account, "reply")
+        source = message()
+        parent = hx.messages(source)[0]
+        def record(intro):
+            body = drafts.quoted_body(parent, intro)
+            html = compose.render(body, body_format="markdown", original_html="<pre>Original</pre>", signature=footer)
+            return saved(body="stub").replace(b"<pre>stub</pre>", html.encode())
+        before, after = record("Thanks"), record("Revised")
+        self.peer.side_effect = [source, ack(), before, before, ack(), after]
+        result = self.tools.call_tool("create_reply_draft", dict(self.args, quote=True, body_format="markdown"))["result"]
+        args = dict(local_id=result["local_id"], expected_revision=result["draft_revision"],
+                    subject="Re: Update", expected_subject="Re: Update", body="Revised\n\nShort",
+                    body_format="markdown", preserve_quote=True)
+        self.assertEqual(self.tools.call_tool("update_draft", args)["result"]["outcome"], "updated")
+        html = dict(scalars(self.peer.call_args_list[4].args[0]))["2.6/2.11/0.37"]
+        self.assertEqual(html.count("Short"), 1)
+        self.assertNotIn("Full name", html)
+        self.assertLess(html.index("Revised"), html.index("Short"))
+        self.assertLess(html.index("Short"), html.index("hx-reply-divider"))

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 · 2026-12-16
+
+Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+Existing 0.6.x connections pick up the shared service update automatically.
+
+- **Email signatures by Logan Kent.** Set separate encrypted signatures for
+  new mail and replies per account.
+  CLI and MCP can apply, switch or omit a signature on individual drafts.
+  Agents can manage defaults and reuse embedded PNGs. Send review includes
+  verified signature links and identifies the optional logo.
+- Send saved and edited Outlook drafts by revision with explicit confirmation.
+  Review Reply All, Cc, Bcc, quoted links, inline images and attachments without
+  copying the original message into a tool call.
+- For existing drafts, read the draft live and pass its `draft_revision` as
+  `expected_revision` to `send_draft`. Sending still requires mailbox send
+  permission and a separate approval for each message.
+
 ## 0.6.2 · 2026-12-16
 
 - Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.

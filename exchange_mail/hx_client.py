@@ -14,7 +14,7 @@ import time
 from typing import Callable
 
 from . import MailError, compose, drafts, hx, hx_attachments, hx_wire, hx_search, message_refs, profiles
-from . import bulk, hx_categories, read_cache, send_confirmation
+from . import bulk, hx_categories, read_cache, send_confirmation, signatures
 from .cache import Mailbox, hx_account
 from .hx_flows import is_mail_document
 
@@ -60,6 +60,22 @@ def _only_recipient(raw, msg, address):
             and not raw.get("cc") and not raw.get("bcc") and not raw.get("reply_to")
             and drafts.matches(msg, {"to": [address]})
             and msg.get("partial") is False and msg.get("truncated") is False)
+
+
+def _saved_audience(raw, msg):
+    """Require complete decoded address lists and attachment metadata for review."""
+    if (not raw.get("detail_tags", set()) <= _SELF_FIELDS | {"1.54", "1.55", "2.56"}
+            or msg.get("partial") is not False or msg.get("truncated") is not False
+            or msg.get("recipients_incomplete") or not any(msg.get(k) for k in drafts.ROLES)
+            or len(raw.get("files", [])) != len(msg.get("attachments", []))
+            or bool(msg.get("has_attachments")) != bool(msg.get("attachments"))):
+        raise MailError("Cannot verify all recipients or files. Review in Outlook.", code="send_review_required")
+    groups = drafts.recipients(*(msg.get(role, []) for role in drafts.ROLES))
+    if not drafts.matches(msg, groups):
+        raise MailError("Check duplicate recipients in Outlook.", code="send_review_required")
+    if msg.get("reply_to"):
+        drafts.recipients(msg["reply_to"])
+    return groups
 
 
 def _invalid():
@@ -478,8 +494,43 @@ class HxClient:
             raise MailError("Cannot verify a single self-test address.", code="send_conflict")
         return drafts.recipients(self.own_addresses)["to"][0]
 
+    def _verify_logo(self, raw, footer):
+        files = [f for f in raw.get("files", []) if f.get("content_id") == footer.content_id]
+        if (len(files) != 1 or files[0].get("inline") != 1 or files[0].get("name") != footer.filename
+                or self._download(files[0]["key"]) != footer.png):
+            raise MailError("The embedded signature image could not be verified.", code="signature_conflict")
+        return hx_attachments.file_id(files[0]["key"])
+
+    def _saved_content(self, item, prepared, footer):
+        """Check the saved HTML before adding an inline file. Never retry a failed upload."""
+        raw, msg = self._fetch_key(item)
+        if not footer or not footer.png:
+            return raw, msg
+        if (msg.get("is_draft") is not True or msg.get("folder") != "drafts"
+                or msg.get("partial") or msg.get("truncated") or not prepared.matches(raw, msg)):
+            raise _invalid()
+        files = raw.get("files", [])
+        if any(f.get("content_id") == footer.content_id or f.get("name") == footer.filename for f in files):
+            self._verify_logo(raw, footer)
+            return raw, msg
+        doc = hx_wire.create_attachment(item, footer.filename, footer.png, "image/png", content_id=footer.content_id)
+        key = self._upload_key(doc)
+        after, saved = self._fetch_key(item)
+        if (key in {f["key"] for f in files}
+                or {f["key"] for f in after.get("files", [])} != {f["key"] for f in files} | {key}
+                or self._verify_logo(after, footer) != hx_attachments.file_id(key)):
+            raise _invalid()
+        return after, saved
+
+    def _upload_key(self, doc):
+        reply = self._call(doc, "0.34")
+        refs = [v for path, v in hx._fields(reply) if path == "0.34/21.27"]
+        if len(refs) != 2 or refs[0] is not None or not isinstance(refs[1], bytes) or not refs[1]:
+            raise _invalid()
+        return refs[1]
+
     def draft(self, subject, body, *, request_id, to_self=False, to=(), cc=(), bcc=(), blank_local_id=None,
-              body_format="plain"):
+              body_format="plain", signature="auto"):
         """Save an unsent draft. Reserve the retry key before the first write."""
         self.require_tool("create_draft")
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 256:
@@ -489,7 +540,12 @@ class HxClient:
             raise MailError("Provide a draft subject and text body.", code="invalid_draft")
         # Validate the whole payload before allocating anything.
         body = compose.normalized(body)
-        prepared = hx.prepare_draft(subject, body, body_format=body_format)
+        footer = None if to_self else signatures.select(self.cache.account, signature)
+        if footer:
+            if footer.png:
+                self.require_tool("attach_file")
+            body = footer.strip_copy(body)
+        prepared = hx.prepare_draft(subject, body, body_format=body_format, signature=footer)
         if len(prepared.fields) > hx.MAX_DOCUMENT - 8192:
             raise MailError("Draft exceeds the Hx document limit.", code="invalid_draft")
         groups = drafts.recipients(to, cc, bcc)
@@ -499,8 +555,9 @@ class HxClient:
         address = self._self_address() if to_self else None
         if address:
             groups = drafts.recipients([address])
-        digest = (drafts.fingerprint(subject=subject, body=body, recipients=groups, body_format=body_format)
-                  if addressed or body_format == "markdown"
+        digest = (drafts.fingerprint(subject=subject, body=body, recipients=groups, body_format=body_format,
+                                    signature=footer)
+                  if addressed or footer or body_format == "markdown"
                   else _content_hash(subject, body, address))
         if addressed and len(hx_wire.save_draft(prepared.fields, item=b"x", recipients=groups)) > hx.MAX_DOCUMENT - 4096:
             raise MailError("Draft exceeds the Hx document limit.", code="invalid_draft")
@@ -534,7 +591,7 @@ class HxClient:
                                                 recipients=groups if addressed or to_self else None), "2.6")
             if _draft_key(ack) != item:
                 raise _invalid()
-            raw, msg = self._fetch_key(item)
+            raw, msg = self._saved_content(item, prepared, footer)
             if (msg.get("folder") != "drafts" or msg["folder_id"] != blank["folder_id"]
                     or msg.get("is_draft") is False
                     or (not _only_recipient(raw, msg, address) if to_self else not drafts.matches(msg, groups))
@@ -547,9 +604,10 @@ class HxClient:
             raise MailError("Draft unconfirmed. Check Drafts for a partial or completed item.",
                             code="draft_unconfirmed") from None
         return {"local_id": local, "outcome": "saved", "draft_revision": msg.get("draft_revision"),
-                **(groups if addressed else {})}
+                **({"signature": footer.slot} if footer else {}), **(groups if addressed else {})}
 
-    def reply(self, identifier, *, reply_all=False, body=None, request_id=None, quote=True, body_format="plain"):
+    def reply(self, identifier, *, reply_all=False, body=None, request_id=None, quote=True, body_format="plain",
+              signature="auto"):
         """Preview an audience or save a native unsent reply bound to the exact parent."""
         preview = body is None and request_id is None
         self.require_tool("preview_reply" if preview else "create_reply_draft")
@@ -562,14 +620,20 @@ class HxClient:
         if preview:
             return plan
         body = compose.normalized(body)
+        footer = signatures.select(self.cache.account, signature, reply=True)
+        if footer:
+            if footer.png:
+                self.require_tool("attach_file")
+            body = footer.strip_copy(body)
         content = drafts.quoted_body(original, body) if quote else body
         prepared = hx.prepare_draft(plan["subject"], content, body_format=body_format,
-                                    original_html=raw_parent.get("html") if quote else None)
+                                    original_html=raw_parent.get("html") if quote else None, signature=footer)
         document = hx_wire.save_draft(prepared.fields, parent=parent, reply_all=reply_all, recipients=plan)
         if len(document) > hx.MAX_DOCUMENT:
             raise MailError("Reply exceeds the Hx document limit.", code="invalid_draft")
         digest = drafts.fingerprint(parent=original["id"], reply_all=reply_all, quote=quote, content=content,
-                                    subject=plan["subject"], to=plan["to"], cc=plan["cc"], body_format=body_format)
+                                    subject=plan["subject"], to=plan["to"], cc=plan["cc"], body_format=body_format,
+                                    signature=footer)
         key, existing = drafts.reserve(self.cache, request_id, digest)
         if existing is not None:
             return dict(plan, local_id=existing, outcome="previously_confirmed")
@@ -577,7 +641,7 @@ class HxClient:
             item = _draft_key(self._call(document, "2.6"))
             if item in self._items.values():
                 raise _invalid()
-            raw, msg = self._fetch_key(item)
+            raw, msg = self._saved_content(item, prepared, footer)
             verified = drafts.parent_verified(original, msg)
             if (msg.get("folder") != "drafts" or msg.get("is_draft") is not True
                     or msg.get("truncated") or msg.get("partial") or not drafts.matches(msg, plan)
@@ -590,7 +654,7 @@ class HxClient:
             raise MailError("Reply unconfirmed. Inspect Outlook Drafts before retrying.",
                             code="draft_unconfirmed") from None
         return dict(plan, local_id=local, outcome="saved", parent_verified=verified,
-                    draft_revision=msg.get("draft_revision"))
+                    draft_revision=msg.get("draft_revision"), **({"signature": footer.slot} if footer else {}))
 
     def send_to_self(self, local, *, expected_subject, expected_body, attachment_ids):
         """Submit only a self-addressed draft created here. Never retry a submission."""
@@ -609,17 +673,33 @@ class HxClient:
             raise MailError("This is not the confirmed self-addressed draft.", code="send_conflict")
         return self._submit_checked(local, key, address, expected_subject, expected_body, attachment_ids)
 
-    def send_draft(self, *, local_id, request_id, to, subject, body, parent_local_id=None,
-                   review_context=None, local_only=False, body_format="plain"):
-        """Review one verified new message or direct reply, then recheck and submit once."""
+    def send_draft(self, *, local_id, expected_revision=None, request_id=None, to=None, subject=None,
+                   body=None, parent_local_id=None, review_context=None, local_only=False,
+                   body_format="plain", signature="auto"):
+        """Prefer the exact saved revision. Preserve the original request-based API for older hosts."""
         self.require_tool("send_draft")
         if len(self.own_addresses) != 1:
             raise MailError("Cannot verify the sending address.", code="send_conflict")
+        if expected_revision is not None:
+            if any(v is not None for v in (request_id, to, subject, body)):
+                raise MailError("Do not mix a draft revision with message fields.", code="invalid_arguments")
+            parent = self._read_record(parent_local_id)[1] if parent_local_id is not None else None
+            return self._submit_checked(local_id, self._stored_key(local_id), None, None, None, [],
+                                        review=True, parent=parent, context=review_context, local_only=local_only,
+                                        expected_revision=expected_revision)
+        if not all(isinstance(value, str) for value in (request_id, to, subject, body)):
+            raise MailError("Provide the saved draft revision.", code="invalid_arguments")
         groups = drafts.recipients([to])
         body = compose.normalized(body)
+        footer = signatures.select(self.cache.account, signature, reply=parent_local_id is not None)
+        if footer:
+            if footer.png:
+                self.require_tool("attach_file")
+            body = footer.strip_copy(body)
         parent = original_html = None
         if parent_local_id is None:
-            digest = drafts.fingerprint(subject=subject, body=body, recipients=groups, body_format=body_format)
+            digest = drafts.fingerprint(subject=subject, body=body, recipients=groups, body_format=body_format,
+                                        signature=footer)
         else:
             raw_parent, parent = self._read_record(parent_local_id)
             quote = compose.SEPARATOR in body
@@ -628,43 +708,60 @@ class HxClient:
             if quote:
                 original_html = raw_parent.get("html")
             digest = drafts.fingerprint(parent=parent["id"], reply_all=False, quote=quote, content=body,
-                                        subject=subject, to=[to], cc=[], body_format=body_format)
+                                        subject=subject, to=[to], cc=[], body_format=body_format, signature=footer)
         if not self.cache.db.execute("""SELECT 1 FROM hx_draft_requests
                 WHERE account=? AND local_id=? AND request_hash=? AND content_hash=?""",
                 (self.cache.account, local_id, sha256(request_id.encode()).hexdigest(), digest)).fetchone():
             raise MailError("No matching confirmed draft request.", code="send_conflict")
-        prepared = hx.prepare_draft(subject, body, original_html=original_html, body_format=body_format)
+        prepared = hx.prepare_draft(subject, body, original_html=original_html, body_format=body_format,
+                                    signature=footer)
         return self._submit_checked(local_id, self._stored_key(local_id), to, subject, prepared.text, [],
-                                    expected_html=prepared.markdown_html,
+                                    expected_html=prepared.markdown_html, signature=footer,
                                     review=True, parent=parent, context=review_context, local_only=local_only)
 
     def _submit_checked(self, local, key, address, expected_subject, expected_body, attachment_ids,
-                        *, review=False, parent=None, context=None, local_only=False, expected_html=None):
+                        *, review=False, parent=None, context=None, local_only=False, expected_html=None,
+                        signature=None, expected_revision=None):
         account, db = self.cache.account, self.cache.db
         raw, draft = self._fetch_key(key)
+        saved = expected_revision is not None
         if (draft.get("is_draft") is not True or draft.get("folder") != "drafts"
-                or self.cache._row(local)["remote_id"] != draft["id"]
-                or not _only_recipient(raw, draft, address) or draft["subject"] != expected_subject
-                or draft.get("body") != expected_body.strip()
-                or (expected_html is not None and not compose.same_markup(expected_html, raw.get("html")))
-                or len(raw.get("files", [])) != len(attachment_ids)
-                or bool(draft.get("has_attachments")) != bool(attachment_ids)
-                or {a["id"] for a in draft.get("attachments", [])} != set(attachment_ids)):
-            raise MailError("Draft contents or recipients could not be confirmed.", code="send_conflict")
+                or self.cache._row(local)["remote_id"] != draft["id"]):
+            raise MailError("This is no longer the selected draft.", code="send_conflict")
+        if saved:
+            if not review or not expected_revision or expected_revision != draft.get("draft_revision"):
+                raise MailError("Draft changed. Read it live and review the current revision.", code="send_conflict")
+            groups = _saved_audience(raw, draft)
+            address = ", ".join(groups["to"]) or "none"
+            attachment_ids = [a["id"] for a in draft.get("attachments", [])]
+        else:
+            if signature and signature.png:
+                attachment_ids = [self._verify_logo(raw, signature)]
+            if (not _only_recipient(raw, draft, address) or draft["subject"] != expected_subject
+                    or draft.get("body") != expected_body.strip()
+                    or (expected_html is not None and not compose.same_markup(expected_html, raw.get("html")))
+                    or len(raw.get("files", [])) != len(attachment_ids)
+                    or bool(draft.get("has_attachments")) != bool(attachment_ids)
+                    or {a["id"] for a in draft.get("attachments", [])} != set(attachment_ids)):
+                raise MailError("Draft contents or recipients could not be confirmed.", code="send_conflict")
         if review:
             if db.execute("SELECT 1 FROM hx_submissions WHERE account=? AND message_key=?",
                           (account, draft["id"])).fetchone():
                 raise MailError("Submission already attempted. Check Sent Items.", code="send_already_attempted")
             if ((parent is not None and drafts.parent_verified(parent, draft) is not True)
-                    or (parent is None and draft.get("parent_index_hash"))
-                    or (draft.get("sender") and draft["sender"] != list(self.own_addresses))
+                    or (not saved and parent is None and draft.get("parent_index_hash"))
+                    or (draft.get("sender") and [a.casefold() for a in draft["sender"]]
+                        != [self.own_addresses[0].casefold()])
                     or (draft.get("from") and draft["from"].casefold() != self.own_addresses[0].casefold())
-                    or not raw.get("html") or re.search(r"<(?:a|img|iframe|object|script|form)\b|url\s*\(",
-                                                        raw["html"], re.I)):
+                    or not raw.get("html")):
                 raise MailError("Review this draft directly in Outlook.", code="send_review_required")
+            review_note = "" if saved else signatures.review(raw["html"], signature)
+            options = {"details": send_confirmation.saved_details(raw, draft)} if saved else {}
+            if signature and signature.png:
+                options["inline_logo"] = True
             if send_confirmation.approve(sender=self.own_addresses[0], to=address,
-                                         subject=draft["subject"], body=draft["body"],
-                                         context=None if local_only else context) is not True:
+                                         subject=draft["subject"], body=draft["body"] + review_note,
+                                         context=None if local_only else context, **options) is not True:
                 raise MailError("Send cancelled or timed out. Draft retained.", code="send_cancelled")
             # Check the full record including HTML, change keys, recipients and files.
             # Never accept an edit made while the approval dialog was open.
@@ -684,8 +781,14 @@ class HxClient:
             if list(hx._fields(response)) != [("1.62", None)]:
                 raise _invalid()
             raw, sent = self._fetch_key(key)
+            if saved:
+                _saved_audience(raw, sent)
             if (sent.get("folder") != "sentitems" or sent.get("is_draft") is not False
-                    or not _only_recipient(raw, sent, address) or sent["subject"] != draft["subject"]
+                    or sent["id"] != draft["id"] or sent["subject"] != draft["subject"]
+                    or (not saved and not _only_recipient(raw, sent, address))
+                    or (saved and (not drafts.matches(sent, groups)
+                                   or sent.get("reply_to") != draft.get("reply_to")
+                                   or sent.get("parent_index_hash") != draft.get("parent_index_hash")))
                     or (parent is not None and drafts.parent_verified(parent, sent) is not True)
                     or sent.get("body") != draft["body"]
                     or {a["id"] for a in sent.get("attachments", [])} != set(attachment_ids)):
@@ -697,7 +800,7 @@ class HxClient:
         except Exception:
             raise MailError("Submission unconfirmed. Check Sent Items before any further action.",
                             code="send_unconfirmed") from None
-        return {"local_id": local, "outcome": "sent_copy_confirmed", "to": [address]}
+        return {"local_id": local, "outcome": "sent_copy_confirmed", "to": groups["to"] if saved else [address]}
 
     def _stored_key(self, local):
         key = self._items.get(local)
@@ -804,7 +907,7 @@ class HxClient:
         return result
 
     def update_draft(self, local, *, expected_subject, subject, body, expected_body=None, expected_revision=None,
-                     parent_local_id=None, body_format="plain", preserve_quote=False):
+                     parent_local_id=None, body_format="plain", preserve_quote=False, signature="auto"):
         """Replace draft content and verify the audience and thread are unchanged."""
         self.require_tool("update_draft")
         if ((expected_body is None) == (expected_revision is None) or type(preserve_quote) is not bool
@@ -831,6 +934,7 @@ class HxClient:
             raise MailError("Cannot verify this draft's parent.", code="draft_conflict")
         if expected_revision is not None and expected_revision != before.get("draft_revision"):
             raise MailError("Draft revision changed. Read it live and review the changes.", code="draft_conflict")
+        footer, body = signatures.edit(self.cache.account, signature, raw_before.get("html", ""), body)
         if parent_local_id is None:
             body, original_html = compose.edit_content(body, before["body"], raw_before.get("html", ""),
                                                        preserve_quote=preserve_quote)
@@ -845,31 +949,59 @@ class HxClient:
                 if not compose.same_edit_text(quoted, body):
                     raise MailError("Quoted history differs from the parent.", code="draft_conflict")
                 body, original_html = quoted, raw_parent.get("html")
-        prepared = hx.prepare_draft(subject, body, original_html=original_html, body_format=body_format)
+        prepared = hx.prepare_draft(subject, body, original_html=original_html, body_format=body_format,
+                                    signature=footer)
+        logo = footer and footer.png
+        if logo:
+            self.require_tool("attach_file")
         if parent_local_id is None and before["subject"] == subject and prepared.matches(raw_before, before):
+            if logo:
+                self._verify_logo(raw_before, footer)
             return {"local_id": local, "outcome": "unchanged", "draft_revision": before.get("draft_revision")}
         if (before["subject"] != expected_subject
                 or (expected_body is not None and not compose.same_edit_text(before["body"], expected_body))):
             raise MailError("Draft differs from expected content. Read live and use draft_revision as expected_revision.",
                             code="draft_conflict")
+        retired = signatures.replaced_logo(raw_before["html"], footer) if signature != "auto" else None
+        retired_id = None
+        if retired:
+            self.require_tool("remove_attachment")
+            files = [f for f in raw_before.get("files", []) if f.get("content_id") == retired]
+            if (len(files) != 1 or files[0].get("inline") != 1
+                    or files[0].get("name") != retired.split("@")[0] + ".png"
+                    or signatures.logo_id(self._download(files[0]["key"])) != retired):
+                raise MailError("Cannot verify the previous logo. Review in Outlook.", code="draft_conflict")
+            retired_id = hx_attachments.file_id(files[0]["key"])
         request = hx_wire.save_draft(prepared.fields, item=key, parent=parent_key)
         try:
             if _draft_key(self._call(request, "2.6")) != key:
                 raise _invalid()
-            raw_after, after = self._read_record(local)
+            raw_after, after = self._save_read(local, self._saved_content(key, prepared, footer))
+            expected_files = {a["id"] for a in before.get("attachments", [])}
+            if logo:
+                expected_files.update(hx_attachments.file_id(f["key"]) for f in raw_after["files"]
+                                      if f.get("content_id") == footer.content_id)
+            if retired_id:
+                if (not prepared.matches(raw_after, after) or retired in raw_after["html"]
+                        or {a["id"] for a in after.get("attachments", [])} != expected_files):
+                    raise _invalid()
+                self.detach(local, attachment_id=retired_id)
+                expected_files.remove(retired_id)
+                raw_after, after = self._read_record(local)
             if (after.get("folder_id") != before["folder_id"] or after.get("is_draft") is not True
                     or after.get("subject") != subject or not prepared.matches(raw_after, after)
                     or after.get("partial") or after.get("truncated") or not drafts.matches(after, before)
                     or after.get("conversation_id") != before.get("conversation_id")
                     or after.get("parent_index_hash") != before.get("parent_index_hash")
                     or (parent_local_id is not None and drafts.parent_verified(original, after) is not True)
-                    or {a["id"] for a in before.get("attachments", [])}
-                    != {a["id"] for a in after.get("attachments", [])}):
+                    or expected_files != {a["id"] for a in after.get("attachments", [])}):
                 raise _invalid()
         except Exception:
             raise MailError("Edit unconfirmed. Read the draft before another change.",
                             code="draft_unconfirmed") from None
         result = {"local_id": local, "outcome": "updated", "draft_revision": after.get("draft_revision")}
+        if footer:
+            result["signature"] = footer.slot
         if parent_local_id is not None:
             result.update(parent_local_id=parent_local_id, parent_verified=True)
         return result
@@ -1010,15 +1142,12 @@ class HxClient:
             raise MailError("A different attachment has that name.", code="attachment_conflict")
         doc = hx_wire.create_attachment(self._key(local), name, data, content_type)
         try:
-            reply = self._call(doc, "0.34")
-            refs = [v for path, v in hx._fields(reply) if path == "0.34/21.27"]
-            if len(refs) != 2 or refs[0] is not None:
-                raise _invalid()
-            file_id = hx_attachments.file_id(refs[1])
+            uploaded = self._upload_key(doc)
+            file_id = hx_attachments.file_id(uploaded)
             new_parent, after = self._draft_files(local)
             if (parent != new_parent or file_id in before or set(after) != set(before) | {file_id}
                     or after[file_id]["name"] != name or after[file_id]["inline"]
-                    or self._download(refs[1]) != data):
+                    or self._download(uploaded) != data):
                 raise _invalid()
             with self.cache.db:
                 self.cache._save_file(local, file_id, data)

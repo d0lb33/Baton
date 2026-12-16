@@ -7,7 +7,7 @@ from . import MailError
 MAX_FILE = 150 * 1024 * 1024
 FILE_ROOT = b"\x00\x02\x62"
 META = {"21.27": "key", "0.36": "name", "0.8": "content_type", "3.35": "size",
-        "0.38": "inline"}
+        "0.38": "inline", "0.39": "content_id"}
 PART = {"21.27": "key", "0.37": "content", "3.35": "total", "3.5": "offset",
         "25.57": "length"}
 

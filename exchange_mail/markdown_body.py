@@ -26,7 +26,7 @@ _STYLES = {
 _TAGS = set(_STYLES) | {"strong", "em", "thead", "tbody", "tr"}
 
 
-def _link(href):
+def link(href):
     try:
         url = urlsplit(href)
         if (len(href) <= 4096 and href.isprintable() and "\\" not in href
@@ -59,7 +59,7 @@ def _render(tokens):
         elif tag in _TAGS and token.nesting == 1:
             attrs = f' style="{_STYLES[tag]}"' if tag in _STYLES else ""
             if tag == "a":
-                attrs += f' href="{_link(token.attrGet("href") or "")}"'
+                attrs += f' href="{link(token.attrGet("href") or "")}"'
             elif tag == "ol" and token.attrGet("start") is not None:
                 attrs += f' start="{int(token.attrGet("start"))}"'
             yield f"<{tag}{attrs}>"
@@ -72,3 +72,8 @@ def _render(tokens):
 def render(text):
     parser = MarkdownIt("commonmark", {"html": False}).enable("table")
     return "".join(_render(parser.parse(text)))
+
+
+def inline(text):
+    """Keep line breaks and inline formatting without headings, lists or tables."""
+    return "".join(_render(MarkdownIt("commonmark", {"html": False}).parseInline(text)))

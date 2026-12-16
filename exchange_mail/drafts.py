@@ -89,8 +89,10 @@ def parent_verified(parent, reply):
     return reply.get("parent_index_hash") == parent["conversation_index_hash"]
 
 
-def fingerprint(*, body_format="plain", **values):
+def fingerprint(*, body_format="plain", signature=None, **values):
     # Keep existing plain-text reservations valid across upgrades.
+    if signature:
+        values["signature"] = signature.html
     if body_format != "plain":
         values["body_format"] = body_format
     return sha256(json.dumps(values, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

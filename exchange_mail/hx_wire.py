@@ -105,8 +105,8 @@ def mark_read(item, is_read):
     return w.finish()
 
 
-def create_attachment(item, name, data, content_type):
-    """One non-inline CreateAttachmentDraft. No filesystem access."""
+def create_attachment(item, name, data, content_type, *, content_id=None):
+    """One CreateAttachmentDraft, optionally an inline signature image. No filesystem access."""
     if not isinstance(data, bytes) or not 0 < len(data) <= MAX_DOCUMENT - 4096:
         raise ValueError("invalid attachment size")
     w = _Writer()
@@ -119,8 +119,11 @@ def create_attachment(item, name, data, content_type):
     w.buf.extend(_length(len(data)))
     w.buf.extend(data)
     w.end()
-    w.number(0, 38, 0)
-    w.tag(0, 39, empty=True)
+    w.number(0, 38, int(content_id is not None))
+    if content_id is None:
+        w.tag(0, 39, empty=True)
+    else:
+        w.text(0, 39, content_id)
     w.text(14, 50, content_type)
     w.end()
     return w.finish()
