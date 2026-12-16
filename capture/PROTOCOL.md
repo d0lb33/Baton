@@ -57,7 +57,7 @@ Push notifications → sync worker → fresh window + change journal → MCP
 Read the columns separately. The application root is a WBXML page and tag.
 The command is the integer selected by the provider's `COMMANDS` table.
 The envelope family is `sync` for the listed requests except server search
-(`search`). None of these values can be derived from the others. The table
+(`search`) and the category list (`fetch`). None of these values can be derived from the others. The table
 covers implemented paths, including provider-only and incoming operations.
 
 | Application root | Command | Operation and public surface | How the result is checked |
@@ -75,7 +75,10 @@ covers implemented paths, including provider-only and incoming operations.
 | `2.28` | 18 | `set_read_state`, `set_read_states` | Check fresh read state and unchanged parent. |
 | `4.45` | 37 | `move_message`, `move_messages`, `delete_message`, `delete_messages` | Match original message key and requested destination. Deletes select the class 4 folder from GetFolder. |
 | `2.32` | 21 | `set_flag`, `set_flags` | Acknowledgement only. Independent property readback remains open. |
-| `26.16` | 188 | `set_category`, `set_categories` | Acknowledgement only. Independent property readback remains open. |
+| `26.16` | 188 | `set_category`, `set_categories` | Read the target before and after one edit. Verify the full set of names in repeated `13.31/18.56/13.34/5.12`, parent and read state. Skip writes when already satisfied. |
+| `6.55` | 56 | `list_categories` | Contentless fetch root. Parse complete `6.56` records with distinct IDs. |
+| `26.22` | 190 | `create_category` | Preflight name and color, write once, match the new `5.12` record by ID in a fresh list. |
+| `26.23` | 191 | `delete_category` | Preview exact name. Revalidate the approved ID, name and color. Compare both returned and freshly fetched lists to the original minus that entry. |
 | `2.19` | 13 | `create_folder` | Check result codes and new key. Refresh tree to independently verify. |
 | `4.50` | 41 | `rename_folder` | Validate empty acknowledgement and update cached path. Refresh tree for verification. |
 | `2.26` | 17 | `delete_folder`, `delete_folders` | Move to Deleted Items only. Check same ID under the expected parent and verify descendant links. |
@@ -266,7 +269,8 @@ the evidence log, the user guide and help output together.
 | Area | What would establish the next step |
 | --- | --- |
 | Folder move and restore | Compare two controlled parent changes. Verify the same folder ID and intact child paths in a fresh tree. |
-| Flag and category readback | Identify fields that independently distinguish both directions and preserve unrelated categories. |
+| Flag readback | Identify independent flag state. |
+| Assigned category deletion | A message can retain the assigned name after master deletion. Long-term behavior, client rendering and recovery remain unknown. |
 | Native multi-message operations | Observe a controlled selection and distinguish repeated single commands from one request with multiple records and per-item outcomes. |
 | Historical sync and push | Compare bounded search counts with folder totals, test reconnect and reconcile moves beyond a recent window. |
 | Other mailbox types | Verify directory scope and account isolation separately for shared and Online Archive mailboxes. |

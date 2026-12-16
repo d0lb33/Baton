@@ -122,7 +122,9 @@ def open_session(db, name, *, allow_submit=False, required_tool=None, initialize
             if watching and hasattr(session, "watch_connection"):
                 stack.enter_context(session.watch_connection())
             elif (not allow_submit and hasattr(session, "read_connection") and
-                  (search or required_tool in {"read_message", "read_messages", "list_messages", "search_mail"})):
+                  (search or required_tool in {"read_message", "read_messages", "list_messages", "search_mail",
+                                               "list_categories", "create_category", "delete_category",
+                                               "set_category", "set_categories"})):
                 stack.enter_context(session.read_connection())
             account, options = session.account, session.options
             callbacks = session.envelope, session.post, session.accept
@@ -141,7 +143,7 @@ def open_session(db, name, *, allow_submit=False, required_tool=None, initialize
             raise MailError("The active mailbox changed. Restart the server to switch accounts.",
                             code="account_changed")
         client.references = getattr(session, "references", None)
-        if required_tool == "read_messages" and not allow_submit and hasattr(session, "read_peer"):
+        if (required_tool == "read_messages" or search) and not allow_submit and hasattr(session, "read_peer"):
             def second_reader():
                 try:
                     peer = session.read_peer()
@@ -161,6 +163,9 @@ def open_session(db, name, *, allow_submit=False, required_tool=None, initialize
             client.own_addresses = (profiles.mailbox_addresses(account) if name == "live"
                                     else tuple(getattr(session, "own_addresses", ())))
         directory_only = False
+        if required_tool in ("list_categories", "create_category", "delete_category"):
+            # The master list is independent of mail windows and the folder tree.
+            initialize = False
         if initialize and required_tool in deletions.TOOLS:
             # The write resolves its own fresh tree. Don't select a window or
             # resolve the target against potentially stale historical names.

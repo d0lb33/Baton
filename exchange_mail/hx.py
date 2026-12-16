@@ -188,7 +188,8 @@ def _message(fields):
     if (not isinstance(key, bytes) or not key or not isinstance(fields.get("subject"), str)
             or fields.get("kind", "IPM.Note") != "IPM.Note"):
         return None
-    msg = {"id": "hx:" + hashlib.sha256(key).hexdigest()}
+    msg = {"id": "hx:" + hashlib.sha256(key).hexdigest(),
+           "categories": fields.get("categories")}
     parent = fields.get("parent")
     if isinstance(parent, bytes) and parent:
         msg["folder"] = FOLDER_CLASSES.get(fields.get("folder_class"), "unknown")
@@ -268,7 +269,10 @@ def _records(document):
     unexpected = False
     metadata = False
     parent = None
+    pending_category = None
     for path, value in _fields(document):
+        if pending_category is not None and (path != pending_category or value is None):
+            raise ValueError("missing Hx category name")
         if path == "0.44":
             enumeration = True
         if enumeration:
@@ -291,9 +295,21 @@ def _records(document):
         if path in _LAYOUTS and value is None:
             prefix = path + "/"
             summary = _LAYOUTS[path]
-            records.append({})
+            # Search and delta headers can omit labels on a categorized item.
+            # Only full fetches and folder windows establish an empty set.
+            records.append({"categories": []} if path in
+                           ("13.31/18.56", _ENUM_RECORD, "9.56/0.49") else {})
         elif prefix and path.startswith(prefix):
             relative = path[len(prefix):]
+            if relative == summary + "5.12":
+                if value is None:
+                    pending_category = path
+                else:
+                    if pending_category != path or not isinstance(value, str) or not value.strip():
+                        raise ValueError("invalid Hx category")
+                    records[-1].setdefault("categories", []).append(value)
+                    pending_category = None
+                continue
             if summary and relative.startswith("18.57/") and value is None:
                 records[-1].setdefault("detail_tags", set()).add(relative.split("/")[1])
             if summary and relative.startswith("18.57/"):
@@ -333,6 +349,8 @@ def _records(document):
                 if name in records[-1]:
                     raise ValueError("ambiguous Hx field")
                 records[-1][name] = value
+    if pending_category is not None:
+        raise ValueError("missing Hx category name")
     if enumeration and (not container or (not records and (unexpected or (metadata and parent is None)))):
         raise ValueError("missing or unrecognized Hx summary collection")
     for record in records:

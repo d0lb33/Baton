@@ -1,4 +1,4 @@
-"""Human review for sends and recoverable deletes via MCP or a local dialog."""
+"""Human review for sends, moves to Deleted Items and master category deletion."""
 import json
 import subprocess
 import sys
@@ -18,7 +18,8 @@ const msg = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, 
 const app = $.NSApplication.sharedApplication
 app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
 const alert = $.NSAlert.alloc.init
-alert.messageText = msg.deletion ? "Move selection to Deleted Items?" : "Send one email from Outlook?"
+alert.messageText = msg.category ? "Delete this Outlook category?" :
+    msg.deletion ? "Move selection to Deleted Items?" : "Send one email from Outlook?"
 alert.informativeText = msg.deletion ? msg.summary : "From: " + msg.sender + "\\nTo: " + msg.to +
     "\\nNo Cc, Bcc or attachments.\\n\\nSubject: " + msg.subject
 const view = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(0, 0, 510, 240))
@@ -34,7 +35,7 @@ body.textContainer.widthTracksTextView = true
 view.documentView = body
 alert.accessoryView = view
 alert.addButtonWithTitle("Cancel")
-alert.addButtonWithTitle(msg.deletion ? "Move to Deleted Items" : "Send once")
+alert.addButtonWithTitle(msg.category ? "Delete category" : msg.deletion ? "Move to Deleted Items" : "Send once")
 app.activateIgnoringOtherApps(true)
 Number(alert.runModal) === Number($.NSAlertSecondButtonReturn) ? "approved" : "cancelled"
 """
@@ -86,6 +87,15 @@ def approve_deletion(review, *, account, context=None):
     """One explicit decision for the exact selection. Never put mail bodies in the prompt."""
     def label(value):
         return json.dumps("".join(c if c.isprintable() else " " for c in (value or "")), ensure_ascii=False)
+
+    if review.get("action") == "delete_category":
+        summary = f"Outlook account {account}. {review['warning']}"
+        color = review["color"] or f"code {review['color_code']}"
+        body = f"Category {label(review['name'])} ({color})"
+        if context is not None and supports_form(context):
+            return anyio.from_thread.run(_elicit, context, f"Delete this Outlook category?\n{summary}\n\n{body}",
+                                         "delete", "Delete this category once?")
+        return _mac_dialog(dict(category=True, deletion=True, summary=summary, body=body))
 
     lines = []
     for row in review["results"]:

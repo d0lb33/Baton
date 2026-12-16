@@ -119,7 +119,8 @@ def body(box, args):
         if not row or not 0 <= time.time() - row["checked"] < TTL:
             return None
         msg = box.read(local)
-        if (not isinstance(msg.get("body"), str) or msg.get("partial") or msg.get("truncated")
+        if (msg.get("categories") is None or not isinstance(msg.get("body"), str)
+                or msg.get("partial") or msg.get("truncated")
                 or msg.get("is_draft") or msg.get("folder") == "drafts"):
             return None
         from .hx_tools import HxTools
@@ -132,9 +133,13 @@ def body(box, args):
         return None
 
 
-def invalidate(box):
+def invalidate(box, *, local=None):
     with box.db:
         for table in ("recent_windows", "hx_query_results"):
             box.db.execute(f"DELETE FROM {table} WHERE account=?", (box.account,))
-        box.db.execute("DELETE FROM recent_details WHERE message IN (SELECT id FROM messages WHERE account=?)",
-                       (box.account,))
+        if local is None:
+            box.db.execute("DELETE FROM recent_details WHERE message IN (SELECT id FROM messages WHERE account=?)",
+                           (box.account,))
+        else:
+            box.db.execute("DELETE FROM recent_details WHERE message=? AND message IN "
+                           "(SELECT id FROM messages WHERE account=?)", (local, box.account))

@@ -318,6 +318,30 @@ def trash_folder(target):
     return w.finish()
 
 
+def get_categories():
+    # This fetch uses a single contentless root, with no END token.
+    return HEADER + bytes((0, 6, 55))
+
+
+def create_category(name, color):
+    w = _Writer()
+    w.tag(26, 22)
+    w.tag(5, 12)
+    w.tag(0, 9, empty=True)
+    w.text(6, 57, name)
+    w.number(6, 29, color)
+    w.end()
+    return w.finish()
+
+
+def delete_category(key):
+    """Remove one master-list entry by the ID returned by get_categories."""
+    w = _Writer()
+    w.tag(26, 23)
+    w.text(0, 9, key)
+    return w.finish()
+
+
 def category(item, name, add):
     w = _Writer()
     w.tag(26, 16)

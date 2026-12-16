@@ -83,14 +83,22 @@ class LocalSearch(Fixture):
         self.assertEqual(len(calls), 1)
         self.assertEqual(search("server")["source"], "hx-search")
         self.assertEqual(search("auto", "category:blue")["source"], "hx-search")
-        with self.assertRaises(MailError):
-            search("local", "category:blue")
+        self.assertEqual(search("local", "category:blue")["result"], [])
         with self.db:
             self.db.execute("UPDATE hx_query_results SET fetched=0")
         self.assertEqual(search("auto")["source"], "hx-search")
 
+    def test_exact_category_search_excludes_unknown_even_when_negated(self):
+        a = self.add("a", categories=["Blue", "Needs review"])
+        b = self.add("b", categories=[])
+        self.add("unknown")
+        self.add("missing", categories=None)
+        for expr, expected in [('category:"Needs Review"', [a]), ('category:blu', []),
+                               ('NOT category:blue', [b]), ('categories:blue isread:no', [a])]:
+            self.assertEqual([m["local_id"] for m in self.cache.search(expr, outlook=True)], expected)
+
     def test_invalid_queries(self):
-        for q in ('subject:', 'from:"bad', 'test AND', 'NOT', '((word)', 'category:unsupported',
+        for q in ('subject:', 'from:"bad', 'test AND', 'NOT', '((word)', 'unsupported:field',
                   'received:2026-02-31', 'NOT ' * 100 + 'x'):
             with self.assertRaises(MailError):
                 self.cache.search(q, outlook=True)

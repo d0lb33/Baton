@@ -321,14 +321,19 @@ class FolderTests(unittest.TestCase):
         local, = client.ingest(details())
         for name, args, op in (("set_flag", {"flagged": True}, (2, 32)),
                                ("set_category", {"category": "Blue", "add": False}, (26, 16))):
+            category = name == "set_category"
+            before = details(categories=("Blue", "Keep")) if category else details()
             self.peer.reset_mock()
-            self.peer.side_effect = [details(), hx.HEADER + element(*op, b"")]
+            self.peer.side_effect = [before, hx.HEADER + element(*op, b""), details(categories=("Keep",))]
             result = tools.call_tool(name, dict(local_id=local, **args))["result"]
-            self.assertEqual(result["outcome"], "acknowledged")
-            self.assertFalse(result["readback_verified"])
-            self.assertEqual(self.peer.call_count, 2)
+            self.assertEqual(result["outcome"], "updated" if category else "acknowledged")
+            self.assertIs(result["readback_verified"], category)
+            self.assertEqual(self.peer.call_count, 3 if category else 2)
+            if category:
+                self.assertEqual(result["categories"], ["Keep"])
+                self.assertEqual(client.cache.read(local)["categories"], ["Keep"])
             self.peer.reset_mock()
-            self.peer.side_effect = [details(), RENAMED]
+            self.peer.side_effect = [before, RENAMED]
             with self.assertRaises(MailError) as caught:
                 tools.call_tool(name, dict(local_id=local, **args))
             self.assertEqual(caught.exception.code, "property_unconfirmed")

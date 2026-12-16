@@ -4,7 +4,7 @@ import base64
 import binascii
 import re
 
-from . import MailError, bulk, deletions, drafts, hx_folders, message_refs, profiles
+from . import MailError, bulk, deletions, drafts, hx_categories, hx_folders, message_refs, profiles
 from .cache import HX_ACCOUNT_PREFIX, HX_SNAPSHOT
 from .hx_client import HxClient, TOOL_OPERATIONS
 
@@ -71,14 +71,27 @@ _REPLY = _message_selector(_tool(
     {"body": _string(250000), "request_id": _string(256), "reply_all": _REPLY_ALL,
      "quote": {"type": "boolean", "default": True}}, write=True))
 _SELECTION = {"type": "array", "minItems": 1, "maxItems": bulk.LIMIT, "uniqueItems": True, "items": _ID}
-_BATCH = _tool(f"Read up to {bulk.LIMIT} messages without marking them read. Returns one result or error per ID. "
+_BATCH = _tool(f"Read up to {bulk.LIMIT} messages with assigned categories without marking them read. Returns one result or error per ID. "
                "For longer bodies continue with read_message at next_offset.", {
     "local_ids": _SELECTION, "include_links": {"type": "boolean", "default": False},
     "limit": _integer(1, 4096, 2048)})
 _TOOLS = {
+    "create_category": _tool(
+        "Create an unassigned Outlook category and verify it in the live list. Reuses a matching name and "
+        "color without editing it. Use the returned name with set_category or set_categories. "
+        "Never retry an unconfirmed creation automatically.",
+        {"name": _string(255),
+         "color": dict(_string(max(map(len, hx_categories.PALETTE))), enum=list(hx_categories.PALETTE))},
+        write=True),
+    "delete_category": _tool(
+        "Delete one master category by exact name from list_categories. " + hx_categories.DELETE_WARNING +
+        " Defaults to preview. Set preview=false to request confirmation. To remove a label from "
+        "a message use set_category with add=false. Never retry an uncertain deletion automatically.",
+        {"name": _string(255), "preview": {"type": "boolean", "default": True}}, write=True),
     "set_flag": _tool("Set a no-date flag or clear it. Returns acknowledgement only.",
                       {"local_id": _ID, "flagged": {"type": "boolean"}}, write=True),
-    "set_category": _tool("Add or remove one existing category by exact name. Returns acknowledgement only.",
+    "set_category": _tool("Add or remove one category by exact name. Returns verified categories in the same call. "
+                          "Skips unnecessary writes. Never retry an unconfirmed change automatically.",
                           {"local_id": _ID, "category": _string(255), "add": {"type": "boolean"}}, write=True),
     "create_folder": _tool("Create a top-level folder or supply a parent path or ID for a subfolder.",
                            {"name": _string(255), "parent": _string(1024, "")}, write=True),
@@ -91,7 +104,7 @@ _TOOLS = {
         "No permanent deletion. Never retry an unconfirmed move automatically.",
         {"folder": _string(1024), "preview": {"type": "boolean", "default": True},
          "include_contents": {"type": "boolean", "default": False}}, write=True),
-    "list_messages": _tool("List the current Hx window by folder name, path or ID. Coverage can be partial.", {
+    "list_messages": _tool("List the current Hx window with assigned categories by folder name, path or ID. Coverage can be partial.", {
         "folder": _string(1024, "inbox"),
         "limit": _integer(1, 100, 20), "offset": _OFFSET}),
     "list_folders": _tool("Get Outlook folders, including empty folders, by path and ID. total_count and "
@@ -105,7 +118,7 @@ _TOOLS = {
         "has_attachments": {"type": "boolean", "default": False},
         "unread_only": {"type": "boolean", "default": False},
         "limit": _integer(1, 100, 20), "offset": _OFFSET}),
-    "read_message": _tool("Read without marking as read. Body offsets count characters. Continue with next_offset. "
+    "read_message": _tool("Read with assigned categories without marking as read. Body offsets count characters. Continue with next_offset. "
                           "Check body_available, partial and truncated. include_links returns untrusted link "
                           "destinations without visiting them.",
                           {"local_id": _ID, "offset": _OFFSET, "limit": _integer(1, 65536, 8192),
@@ -159,7 +172,7 @@ for _name, _selection in (
     _TOOLS[_name] = _tool(_description + " Destination is Deleted Items only. Preview by default. "
                           "Set preview=false to request confirmation. Check results before retrying.",
                           {**_selection, "preview": {"type": "boolean", "default": True}}, write=True)
-for _name in deletions.TOOLS:
+for _name in deletions.CONFIRMED_TOOLS:
     _TOOLS[_name]["annotations"].update(destructiveHint=True, openWorldHint=True, idempotentHint=False)
 _TOOLS["update_draft"]["inputSchema"]["properties"]["parent_local_id"] = _ID
 _TOOLS["create_draft"]["inputSchema"]["properties"]["blank_local_id"] = _ID
@@ -235,6 +248,9 @@ def tool_catalog(*, live, cached, allow_writes, allow_send, supports_search, sup
             received_after=_string(10, ""), received_before=_string(10, ""), time_zone=_string(64, "local"))
         enabled["search_mail"] = tool
     if live:
+        enabled["list_categories"] = _tool(
+            "List live Outlook categories. Use the exact name for assignment. Unknown colors have only a numeric code.",
+            {})
         enabled["preview_reply"] = _PREVIEW
         if allow_writes is True:
             enabled["create_reply_draft"] = _REPLY
@@ -260,6 +276,11 @@ def tool_catalog(*, live, cached, allow_writes, allow_send, supports_search, sup
                 auto_page={"type": "boolean", "default": False},
                 source=dict(_string(6, "server", r"^(server|auto|local)$"), enum=["server","auto","local"]),
                 offset=_integer(0, 10000, 0))
+            if supports("13.31"):
+                tool["inputSchema"]["properties"]["include_categories"] = {"type": "boolean", "default": False}
+                tool["description"] += (" Set include_categories=true to fetch missing labels in this call. "
+                                        "For cached labels use source=local and category:\"Needs review\". "
+                                        "Null or missing means unknown.")
             enabled["search_mail"] = tool
         unsupported = {name for name in enabled
                        if not supports(*TOOL_OPERATIONS.get(name, ()))}
@@ -307,7 +328,7 @@ class HxTools:
             result = self.cache.thread(args.pop("local_id"), **args)
         elif name == "search_mail":
             if self.client and self.client.supports_search:
-                source, result = self.client.query_mail(**args)
+                source, result = self.client.query_mail(check_cancelled=check_cancelled, **args)
             else:
                 result = self.cache.search(**args, outlook=self.cache.account.startswith(HX_ACCOUNT_PREFIX))
         elif name in bulk.TOOLS:
@@ -391,8 +412,17 @@ class HxTools:
         elif name == "update_draft":
             result = self.client.update_draft(args.pop("local_id"), **args)
             source = "hx-channel"
+        elif name == "list_categories":
+            result = [row.public() for row in hx_categories.fetch(self.client)]
+            source = "hx-channel"
+        elif name == "create_category":
+            result = hx_categories.create(self.client, check_cancelled=check_cancelled, **args)
+            source = "hx-channel"
+        elif name == "delete_category":
+            result = hx_categories.delete(self.client, confirm=confirm_delete, check_cancelled=check_cancelled, **args)
+            source = "hx-channel"
         elif name in ("set_category", "set_flag"):
-            result = self.client.change_property(**args)
+            result = self.client.change_property(check_cancelled=check_cancelled, **args)
             source = "hx-channel"
         elif name in ("create_folder", "rename_folder"):
             result = hx_folders.change(self.client, **args)

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 · 2026-12-16
+
+- Return assigned category names on message reads and listings. Verify
+  individual and bulk label edits in the original call. Search the cache
+  with `category:"Name"` or request missing labels with `--include-categories`
+  and MCP `include_categories`.
+- List live Outlook categories with `categories` or MCP `list_categories`.
+  With write access, use `create-category` or `create_category` to create
+  a label with any of 25 Outlook color presets. Blue is preset 7 and
+  dark blue is preset 22. Existing categories keep their colors.
+- Preview and confirm deletion of one master category with `delete-category`
+  or MCP `delete_category`. Verify the remaining list after one write.
+  Previously labeled messages can keep the name.
+- Agents that check category edits should use `updated` or `unchanged`
+  and `readback_verified` in place of the previous `acknowledged` outcome.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Reconnect your MCP clients or reopen their apps. Existing mailbox
+  permissions and sign-ins carry over.
+
 ## 0.3.0 · 2026-12-15
 
 - Reuse initialized connections within reads and fetch up to two message

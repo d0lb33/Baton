@@ -312,16 +312,22 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["counts"], {"failed": 1, "updated": 1})
             self.assertEqual(self.peer.operations[-3:], ["13.31", "2.28", "13.31"])
 
-    async def test_batch_properties_report_acknowledgement_only(self):
+    async def test_batch_flags_acknowledge_and_categories_return_verified_labels(self):
         self.peer.initial.append(details(b"other"))
         async with connected(create_server(MailBridge(access="writes"))) as client:
-            for name, fields, tag in (("set_flags", {"flagged": True}, (2, 32)),
-                                      ("set_categories", {"category": "Review", "add": False}, (26, 16))):
-                ack = hx.HEADER + element(*tag, b"")
-                self.peer.replies = [details(), ack, details(b"other"), ack]
-                result = (await self.call(client, name, dict(local_ids=[1, 2], preview=False, **fields)))["result"]
-                self.assertEqual(result["counts"], {"acknowledged": 2})
-                self.assertTrue(all(r["readback_verified"] is False for r in result["results"]))
+            ack = hx.HEADER + element(2, 32, b"")
+            self.peer.replies = [details(), ack, details(b"other"), ack]
+            args = dict(local_ids=[1, 2], preview=False)
+            result = (await self.call(client, "set_flags", dict(args, flagged=True)))["result"]
+            self.assertEqual(result["counts"], {"acknowledged": 2})
+            self.assertTrue(all(r["readback_verified"] is False for r in result["results"]))
+            self.peer.replies = [details(categories=["Keep", "Review"]), hx.HEADER + element(26, 16, b""),
+                                 details(categories=["Keep"]), details(b"other")]
+            result = (await self.call(client, "set_categories", dict(args, category="Review", add=False)))["result"]
+            self.assertEqual(result["counts"], {"updated": 1, "unchanged": 1})
+            self.assertTrue(all(r["readback_verified"] for r in result["results"]))
+            self.assertEqual([r["categories"] for r in result["results"]], [["Keep"], []])
+            self.assertEqual(self.peer.operations[-4:], ["13.31", "26.16", "13.31", "13.31"])
 
     async def test_write_mode_respects_capabilities_and_never_exposes_send(self):
         self.peer.supported_operations = {"4.45", "1.62", "13.31"}

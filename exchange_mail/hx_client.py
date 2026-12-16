@@ -14,7 +14,7 @@ import time
 from typing import Callable
 
 from . import MailError, compose, drafts, hx, hx_attachments, hx_wire, hx_search, message_refs, profiles
-from . import bulk, read_cache, send_confirmation
+from . import bulk, hx_categories, read_cache, send_confirmation
 from .cache import Mailbox, hx_account
 from .hx_flows import is_mail_document
 
@@ -108,6 +108,8 @@ def _draft_key(reply):
 
 # Each change also needs a fresh message readback.
 TOOL_OPERATIONS = {
+    "list_categories": ("6.55",), "create_category": ("6.55", "26.22"),
+    "delete_category": ("6.55", "26.23"),
     "set_category": ("26.16", "13.31"), "set_flag": ("2.32", "13.31"),
     "create_folder": ("2.19",), "rename_folder": ("4.50",), "delete_folder": ("4.30", "2.26"),
     "delete_folders": ("4.30", "2.26"),
@@ -154,7 +156,19 @@ class HxClient:
     def supports_search(self):
         return self.operations is not None and "32.36" in self.operations
 
-    def query_mail(self, source, *, auto_page=False, **args):
+    def query_mail(self, source, *, auto_page=False, include_categories=False, check_cancelled=None, **args):
+        """Keep the search page and its cursor independent of optional label lookups."""
+        origin, rows = self._query_page(source, auto_page=auto_page, **args)
+        if include_categories and source != "local":
+            missing = {r["local_id"]: r for r in rows if r.get("categories") is None}
+            if missing:
+                self._fill_categories(missing, check_cancelled)
+                if self.search_coverage is not None:
+                    self.search_coverage["category_lookups"] = sum(
+                        r.get("categories_error") != "skipped" for r in missing.values())
+        return origin, rows
+
+    def _query_page(self, source, *, auto_page, **args):
         """Only reuse a complete recent server result when the local matches agree."""
         db = self.cache.db
         self.search_coverage = None
@@ -276,11 +290,11 @@ class HxClient:
             return None
         return {"partial": True, "page_limit": self.page_limit, "session_messages": self.session_count}
 
-    def _call(self, request, root):
+    def _call(self, request, root, *, changed_local=None):
         self.require(root)
-        if root not in ("4.30", "13.31", "2.34", "32.36"):
+        if root not in ("4.30", "6.55", "13.31", "2.34", "32.36"):
             # Invalidate before an attempted mutation, including uncertain outcomes.
-            read_cache.invalidate(self.cache)
+            read_cache.invalidate(self.cache, local=changed_local)
         try:
             reply = self._exchange(request)
         except MailError:
@@ -703,7 +717,7 @@ class HxClient:
         number, = self._store([record])
         return record[0], self.cache.read(number)
 
-    def read_pairs(self, ids, check_cancelled):
+    def read_pairs(self, ids, check_cancelled, *, categories_only=False):
         """Two independent read channels. Resolve IDs and commit results on the caller thread."""
         fetch_other = self.second_reader()
         stopped = False
@@ -739,12 +753,40 @@ class HxClient:
                         if local == pair[0]:
                             record = record.result()
                         item = self._save_read(local, record)[1]
-                        item.update(self.reference(local))
+                        if categories_only:
+                            item = {"categories": item["categories"], "body_cached": bool(item.get("body"))}
+                        else:
+                            item.update(self.reference(local))
                         results[local] = item
                     except MailError as exc:
                         stopped |= exc.code not in bulk.ITEM_ERRORS
                         results[local] = {"local_id": local, **exc.as_dict()}
         return results
+
+    def _fill_categories(self, missing, check_cancelled):
+        """Resolve missing search labels in this session without returning message bodies."""
+        self.require("13.31")
+        if self.second_reader and len(missing) >= 3:
+            details = self.read_pairs(list(missing), check_cancelled, categories_only=True)
+            for local, item in details.items():
+                if "error" in item:
+                    missing[local]["categories_error"] = item["error"]
+                else:
+                    missing[local].update(item)
+            return
+        stopped = False
+        for local, row in missing.items():
+            if stopped:
+                row["categories_error"] = "skipped"
+                continue
+            if check_cancelled:
+                check_cancelled()
+            try:
+                item = self.read(local)
+                row.update(categories=item["categories"], body_cached=bool(item.get("body")))
+            except MailError as exc:
+                stopped = exc.code not in bulk.ITEM_ERRORS
+                row["categories_error"] = exc.code
 
     def read_with_reference(self, identifier):
         result = self.read(identifier)
@@ -801,23 +843,24 @@ class HxClient:
         return result
 
     def change_property(self, local_id, *, flagged=None, category=None, add=None, preview=False, check_cancelled=None):
-        """Check the target by immutable ID, submit once and report acknowledgement only."""
+        """Check the target by immutable ID. Verify category changes with a fresh fetch."""
         if type(flagged) is bool and category is None and add is None:
             operation = "2.32"
         elif (flagged is None and type(add) is bool and isinstance(category, str)
               and category and category.strip() == category and len(category) <= 255
-              and not any(ord(ch) < 32 for ch in category)):
+              and category.isprintable()):
             operation = "26.16"
         else:
             raise MailError("Specify an existing category or a flag state.", code="invalid_arguments")
         self.require(operation, "13.31")
         before = self.read(local_id)
+        if operation == "26.16":
+            return self._change_category(local_id, before, category, add, preview, check_cancelled)
         if preview:
             return dict(local_id=local_id, subject=before["subject"], folder_id=before["folder_id"],
                         outcome="would_request", readback_verified=False)
         key = self._key(local_id)
-        doc = (hx_wire.flag(key, flagged) if operation == "2.32" else
-               hx_wire.category(key, category, add))
+        doc = hx_wire.flag(key, flagged)
         if check_cancelled:
             check_cancelled()
         try:
@@ -828,6 +871,45 @@ class HxClient:
             raise MailError("Property change unconfirmed. Check Outlook before retrying.",
                             code="property_unconfirmed") from None
         return dict(local_id=local_id, outcome="acknowledged", readback_verified=False)
+
+    def _change_category(self, local, before, category, add, preview, check_cancelled):
+        names = before.get("categories")
+        if names is None:
+            raise MailError("Cannot verify current categories.", code="invalid_hx_reply")
+        folded = hx_categories.normalized(category)
+        matches = [name for name in names if hx_categories.normalized(name) == folded]
+        if matches and matches != [category]:
+            raise MailError("Use the exact unambiguous category name on the message.", code="category_conflict")
+        change = bool(matches) != add
+        expected = list(names)
+        if change:
+            if add:
+                expected.append(category)
+            else:
+                expected.remove(category)
+        result = dict(local_id=local, categories=names, outcome="unchanged", readback_verified=True)
+        if preview:
+            return dict(result, subject=before["subject"], folder_id=before["folder_id"],
+                        expected_categories=expected, outcome="would_update" if change else "unchanged",
+                        readback_verified=False)
+        if not change:
+            return result
+        doc = hx_wire.category(self._key(local), category, add)
+        if check_cancelled:
+            check_cancelled()
+        try:
+            reply = self._call(doc, "26.16", changed_local=local)
+            if list(hx._fields(reply)) != [("26.16", None)]:
+                raise _invalid()
+            after = self.read(local)
+            if (after.get("categories") is None or after["folder_id"] != before["folder_id"]
+                    or after.get("is_read") != before.get("is_read")
+                    or Counter(after["categories"]) != Counter(expected)):
+                raise _invalid()
+        except Exception:
+            raise MailError("Category change unconfirmed. Read the message live before taking further action. "
+                            "Do not retry automatically.", code="property_unconfirmed") from None
+        return dict(result, outcome="updated", categories=after["categories"])
 
     def mark_read(self, local, *, is_read, preview=False, check_cancelled=None):
         """Set an explicit read state and verify the same message in the same folder."""

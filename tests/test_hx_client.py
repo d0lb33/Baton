@@ -17,11 +17,12 @@ from test_hx import reply_envelope, binary, document, element, text, transfer
 
 
 def details(item=b"item-key", parent=b"inbox-key", code=1, *, subject="Mail", body="Body",
-            file=None, detail_id=None):
+            file=None, detail_id=None, categories=()):
     def ref(value):
         return element(21, 27, binary(value))
     folder = element(1, 21, ref(parent) + element(0, 8, bytes([194, code])))
     summary = ref(item) + folder + element(0, 51, text(subject))
+    summary += b"".join(element(5, 12, text(name)) for name in categories)
     content = ref(detail_id or item)
     if body is not None:
         content += element(30, 22, element(2, 29, text("<pre>" + body + "</pre>")))

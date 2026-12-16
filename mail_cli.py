@@ -12,7 +12,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
-from exchange_mail import __version__, agents, managed, sync_settings, updates
+from exchange_mail import __version__, agents, hx_categories, managed, sync_settings, updates
 from exchange_mail import MailError, auth, bulk, deletions, downloads, drafts, message_refs, profiles, sync_service
 from exchange_mail.cache import HX_SNAPSHOT, Mailbox, connect, hx_account
 from exchange_mail.hx_session import inspect_reply, open_session
@@ -24,6 +24,7 @@ from exchange_mail.history import History
 OUTLOOK_CLIENT_ID = "d3590ed6-52b3-4102-aeff-aad2292ab01c"
 DELETE_COMMANDS = {"delete": "delete_messages", "delete-folders": "delete_folders"}
 SESSION_WRITES = {**DELETE_COMMANDS, "flag": "set_flag", "category": "set_category",
+                  "create-category": "create_category", "delete-category": "delete_category",
                   "create-folder": "create_folder", "rename-folder": "rename_folder",
                   "delete-folder": "delete_folder",
                   "mark-read": "set_read_state", "mark-unread": "set_read_state",
@@ -107,6 +108,7 @@ Reads preserve unread status. Use --json before the command for structured outpu
     commands.add_parser("status", help="check live access or show local cache counts")
     commands.add_parser("inspect-reply", help="classify one Hx reply on stdin with --json --hx")
     commands.add_parser("folders", help="fetch the Outlook folder tree, including empty folders")
+    commands.add_parser("categories", help="list Outlook category names and colors live")
     thread = commands.add_parser("thread", help="list cached Hx messages in this conversation")
     thread.add_argument("id", type=int, help="local Hx message number")
     thread.add_argument("--limit", type=int, default=20)
@@ -132,6 +134,8 @@ Reads preserve unread status. Use --json before the command for structured outpu
     search.add_argument("--before", default="", help="received before YYYY-MM-DD")
     search.add_argument("--time-zone", default="local", help="local (default), UTC or an IANA time zone for dates")
     search.add_argument("--single-page", action="store_true", help="stop at the first server page")
+    search.add_argument("--include-categories", action="store_true",
+                        help="fetch missing category names for live hits, local searches stay offline")
     search.add_argument("--from", dest="sender", help="part of sender name or address")
     search.add_argument("--folder", default="all", help="folder name or Hx folder ID")
     search.add_argument("--has-attachments", action="store_true")
@@ -219,6 +223,15 @@ Reads preserve unread status. Use --json before the command for structured outpu
         command.add_argument("--attach", type=Path, action="append", default=[], metavar="FILE",
                              help="attach a local file to the saved Hx draft, repeat for more")
     for name in SESSION_WRITES:
+        if name == "delete-category":
+            cmd = commands.add_parser(name, allow_abbrev=False,
+                                      help="preview category deletion, apply with --allow-writes and --confirm",
+                                      description=hx_categories.DELETE_WARNING)
+            cmd.add_argument("name", help="exact name from categories")
+            mode = cmd.add_mutually_exclusive_group()
+            mode.add_argument("--preview", action="store_true", help="show the target only (default)")
+            mode.add_argument("--confirm", action="store_true", help="delete the category from the mailbox list")
+            continue
         if name in DELETE_COMMANDS:
             cmd = commands.add_parser(name, allow_abbrev=False,
                                       help="preview moves to Deleted Items, apply with --allow-writes and --confirm")
@@ -241,6 +254,11 @@ Reads preserve unread status. Use --json before the command for structured outpu
             continue
         cmd = commands.add_parser(name, help="preview or apply to selected IDs with --allow-writes"
                                   if name in BATCH_WRITES else "requires --allow-writes")
+        if name == "create-category":
+            cmd.add_argument("name", help="new Outlook category name")
+            cmd.add_argument("--color", choices=hx_categories.PALETTE, metavar="COLOR", required=True,
+                             help="Outlook preset. Choose from " + ", ".join(hx_categories.PALETTE))
+            continue
         if name in ("create-folder", "rename-folder"):
             if name == "rename-folder":
                 cmd.add_argument("folder", help="current folder path or ID")
@@ -395,6 +413,10 @@ def show_attachments(attachments):
                     + (" (inline)" if a["inline"] else "") + state))
 
 
+def category_text(names):
+    return "unknown" if names is None else ", ".join(names) or "none"
+
+
 def show(command, data):
     if command == "folders":
         server_counts = any("total_count" in row for row in data)
@@ -431,7 +453,11 @@ def show(command, data):
             date = (m.get("received") or m.get("created", ""))[:16].replace("T", " ")
             sender = m.get("from_name") or m.get("from", "")
             subject = " ".join(m.get("subject", "").split()) or "(no subject)"
-            print(clean(f"{m['local_id']:6}  {flags}  {date:16}  {sender[:26]:26}  {subject[:90]}"))
+            labels = m.get("categories")
+            suffix = f"  [{category_text(labels)}]" if labels else ""
+            if labels is None:
+                suffix = f"  [categories {m.get('categories_error', 'unknown')}]"
+            print(clean(f"{m['local_id']:6}  {flags}  {date:16}  {sender[:26]:26}  {subject[:90]}{suffix}"))
         if not data:
             print("(no messages)")
         else:
@@ -458,6 +484,7 @@ def show(command, data):
             print("Read" if data["is_read"] else "Unread")
         if data.get("is_replied") is True:
             print("Replied")
+        print(clean(f"Categories: {category_text(data.get('categories'))}"))
         if data.get("truncated") or data.get("partial"):
             print("[Incomplete message returned by Outlook]")
         for key in ("from", "to", "cc", "bcc", "received"):
@@ -482,6 +509,12 @@ def show(command, data):
     elif command == "download":
         for path in data:
             print(clean(path))
+    elif command in ("categories", "create-category", "delete-category"):
+        for row in data if command == "categories" else [data]:
+            color = row["color"] or "unknown"
+            print(clean(f"{row.get('outcome', '')}  {row['name']}  ({color}, code {row['color_code']})".lstrip()))
+            if row.get("warning"):
+                print(row["warning"])
     elif command in ("create-folder", "rename-folder"):
         print(clean(f"{data['outcome']}  {data['path']}  {data['folder_id']}"))
     elif command == "delete-folder":
@@ -515,6 +548,14 @@ def show(command, data):
         if data["preview"] and data["requires_include_contents"]:
             print("Moving this selection also requires --include-contents.")
         print(", ".join(f"{n} {outcome}" for outcome, n in data["counts"].items()))
+    elif command == "category":
+        for item in data.get("results", [data]):
+            detail = item.get("message") or category_text(item.get("categories"))
+            if "expected_categories" in item:
+                detail += " -> " + category_text(item["expected_categories"])
+            print(clean(f"#{item['local_id']}  {item['outcome']}  {detail}"))
+        if "counts" in data:
+            print(", ".join(f"{count} {outcome}" for outcome, count in data["counts"].items()))
     elif command in BATCH_WRITES and "results" in data:
         if data["preview"]:
             print("Preview only")
@@ -542,9 +583,9 @@ def validate_session_mode(args):
         cmd = args.command = "read-many"
     if cmd in BATCH_WRITES or cmd == "delete":
         bulk.validate_ids(args.ids)
-    if cmd in DELETE_COMMANDS:
+    if cmd in DELETE_COMMANDS or cmd == "delete-category":
         args.preview = not args.confirm
-    if cmd == "call" and args.confirm and (args.name not in deletions.TOOLS or not args.allow_writes):
+    if cmd == "call" and args.confirm and (args.name not in deletions.CONFIRMED_TOOLS or not args.allow_writes):
         raise MailError("--confirm requires a deletion tool and --allow-writes.", code="invalid_arguments")
     if cmd in ("import", "inspect-reply", "transfers") or getattr(args, "transfer", False):
         if not args.hx_mode:
@@ -646,7 +687,8 @@ def validate_session_mode(args):
         raise MailError("Self-test tools require --allow-writes --allow-send and tools or call.",
                         code="invalid_mode")
     if ((cmd in SESSION_WRITES or cmd == "draft") and not args.allow_writes
-            and not ((cmd in BATCH_WRITES or cmd in DELETE_COMMANDS or cmd == "delete-folder") and args.preview)):
+            and not ((cmd in BATCH_WRITES or cmd in DELETE_COMMANDS or cmd in ("delete-folder", "delete-category"))
+                     and args.preview)):
         raise MailError("Hx changes require --allow-writes.", code="writes_disabled")
     if cmd == "draft":
         if args.preview is not None or not args.request_id:
@@ -687,6 +729,7 @@ def execute_session(args, client):
         return call("search_mail", query=args.query, folder=args.folder, subject=args.subject, source=args.source or "server",
                     sender=args.sender or "", received_after=args.after, received_before=args.before,
                     time_zone=args.time_zone, auto_page=not args.single_page,
+                    **({"include_categories": True} if args.include_categories else {}),
                     has_attachments=args.has_attachments, unread_only=args.unread, limit=args.limit, offset=args.offset)
     if cmd == "search" and (args.subject or args.after or args.before or args.source):
         raise MailError("Provider does not support live search.", code="unsupported_hx_operation")
@@ -760,6 +803,15 @@ def execute_session(args, client):
         if len(args.ids) == 1:
             return call(SESSION_WRITES[cmd], local_id=args.ids[0], **fields)
         return call(BATCH_WRITES[cmd], local_ids=args.ids, preview=False, **fields)
+    if cmd == "categories":
+        return call("list_categories")
+    if cmd == "create-category":
+        return call("create_category", name=args.name, color=args.color)
+    if cmd == "delete-category":
+        if args.preview:
+            return "hx-channel", hx_categories.delete(client, args.name)
+        reply = tools.call_tool("delete_category", dict(name=args.name, preview=False), confirm_delete=lambda _: True)
+        return reply["source"], reply["result"]
     if cmd == "create-folder":
         return call("create_folder", name=args.name, parent=args.parent)
     if cmd == "rename-folder":
@@ -988,7 +1040,7 @@ def run(args):
             result = execute(args, Mailbox(db, hx_account(auth.session()["account"])))
         elif args.hx_session is not None:
             required = SESSION_WRITES.get(args.command) or {
-                "folders": "list_folders",
+                "folders": "list_folders", "categories": "list_categories",
                 "read": "read_message", "read-many": "read_messages", "reference": "get_message_reference",
                 "attachments": "list_attachments",
                 "read-attachment": "read_attachment", "download": "download_attachments",
@@ -998,7 +1050,8 @@ def run(args):
             elif args.command == "reply":
                 required = "preview_reply" if args.preview else "create_reply_draft"
             elif args.command == "call" and (args.allow_writes or args.name in (
-                    "list_folders", "preview_reply", "read_message", "read_messages", "get_message_reference", "list_attachments", "read_attachment")):
+                    "list_folders", "list_categories", "preview_reply", "read_message", "read_messages",
+                    "get_message_reference", "list_attachments", "read_attachment")):
                 required = args.name
             cmd = args.command
             folder = "all" if cmd == "folders" else getattr(args, "folder", None)

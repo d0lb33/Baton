@@ -5,9 +5,10 @@ from typing import Callable
 from . import MailError, hx_frames
 
 # Limit the transport to single-reply operations understood by the mail client.
-_FAMILIES = {"4.30": {"sync"}, "26.16": {"sync"}, "2.32": {"sync"}, "2.19": {"sync"}, "4.50": {"sync"},
+_FAMILIES = {"4.30": {"sync"}, "6.55": {"fetch"}, "26.16": {"sync"}, "2.32": {"sync"}, "2.19": {"sync"}, "4.50": {"sync"},
              "13.31": {"sync", "fetch"}, "32.36": {"search"}, "2.34": {"sync"}, "4.45": {"sync"}, "2.6": {"sync"},
-             "2.26": {"sync"}, "2.28": {"sync"}, "0.34": {"sync"}, "0.41": {"sync"}}
+             "2.26": {"sync"}, "2.28": {"sync"}, "0.34": {"sync"}, "0.41": {"sync"},
+             "26.22": {"sync"}, "26.23": {"sync"}}
 
 
 def _root(document):

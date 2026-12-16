@@ -139,6 +139,12 @@ class Parser:
                 raise _unsupported()
             self.params.append(1 - truth if field in ("unread", "isunread") else truth)
             return "json_extract(summary,'$." + _FLAGS[field] + "') = ?"
+        if field in ("category", "categories"):
+            # Preserve SQL NULL for unknown labels, even under NOT.
+            self.params.append(value.casefold())
+            return ("CASE WHEN json_type(summary,'$.categories')='array' THEN "
+                    "EXISTS(SELECT 1 FROM json_each(summary,'$.categories') c "
+                    "WHERE casefold(c.value)=?) END")
         if field and field not in _FIELDS:
             raise _unsupported()
         if "*" in value or "?" in value:

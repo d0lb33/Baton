@@ -234,8 +234,8 @@ Use `flag … clear` to clear flags and `category … remove NAME` to remove a c
 The four MCP edit tools require write access and **default to preview**.
 Check the selection and arguments, then repeat with `"preview":false` to
 apply the requested changes. A preview never reserves the messages.
-Each edit checks its target again. Moves and read changes verify the
-result in Outlook. Flag and category edits report acknowledgement only.
+Each edit checks its target again. Moves, read changes and category edits
+verify the result in Outlook. Flag edits report acknowledgement only.
 
 One call shares one Hx session and handles each message separately. Earlier
 changes survive a later failure. Inspect `result.ok`, `counts` and each
@@ -519,9 +519,11 @@ The live CLI and MCP `search_mail` accept three sources.
 - `local` searches downloaded data only. `--hx-cache search` also works offline.
   SQLite uses a trigram index when available. Supported filters include
   `from:`, `to:`, `subject:`, `body:`, `attachment:`, `hasattachment:`,
-  `isread:`, `received:` and `sent:`. Combine phrases with parentheses and
+  `isread:`, `category:`, `received:` and `sent:`. Combine phrases with parentheses and
   uppercase `AND`, `OR`, `NOT`. Local matching uses case-insensitive substrings
-  and UTC dates in raw query expressions. Use the structured date filters
+  and UTC dates in raw query expressions. Category names match exactly
+  ignoring case. Unknown labels never count as an empty list, even under
+  `NOT category:`. Use the structured date filters
   for local days. Missing fields, bodies and attachment names limit matches.
 - `auto` (MCP default) can search a recent folder window for date-bounded
   queries when the window spans the start date. Text searches also require
@@ -563,9 +565,94 @@ has not been established.
 ```
 
 Use an existing Outlook category by its exact name. The flag is undated.
-These property commands verify the target before one write. An acknowledgement
-has `readback_verified=false`. Check Outlook for final state before retrying
-any uncertain write.
+Flag changes return an acknowledgement with `readback_verified=false`.
+Check Outlook for final state before retrying any uncertain write.
+
+### Read and verify message categories
+
+Message reads, bulk reads, folder listings and cached threads include
+assigned names in `categories`. An empty array means no labels. A missing
+field or `null` means unknown, for example in an older cache or a sparse
+search hit. A name can remain on an email after master category deletion.
+
+```sh
+./mail read 12 15
+./mail search "invoice" --include-categories --limit 10
+./mail --offline search 'category:"Needs review"'
+```
+
+When labels matter, use one MCP `search_mail` call with
+`{"query":"invoice","include_categories":true,"include_replies":false,"limit":10}`.
+Supply the account label on multi-account servers. This option fetches
+missing labels through message reads and caches the details. It keeps
+the search response compact. Limit the page size to control network cost.
+Check `categories_error` on rows with failed or skipped lookups.
+Local searches never contact Exchange.
+
+`set_category` and `set_categories` return the final `categories` and
+`readback_verified` per item. Successful edits report `updated`. Already
+satisfied requests report `unchanged` after a live check and skip the write.
+Previews show current and `expected_categories`. A verified result needs
+no follow-up read. For an unconfirmed edit, check `read_message` with
+`source=live` before taking further action.
+
+### Create and assign Outlook categories
+
+Use the live mailbox to list categories and create missing ones. To label two
+messages, replace the example IDs with IDs from the same account.
+
+```sh
+./mail categories
+./mail --allow-writes create-category "Needs review" --color red
+./mail category 12 15 add "Needs review" --preview
+./mail --allow-writes category 12 15 add "Needs review"
+```
+
+MCP agents can call `list_categories`, then `create_category` with `name`
+and `color` under write access. Use the exact returned name with
+`set_category` or `set_categories`. Batch assignment defaults to preview.
+Creation leaves all messages untouched.
+
+Use any of the 25 [Outlook desktop color presets](https://learn.microsoft.com/en-us/graph/api/resources/outlookcategory#properties).
+The names below follow preset order from 0 through 24. Outlook clients
+can display different shades. `blue` uses code 7 and `dark-blue` uses 22.
+Earlier development builds labeled 22 as blue. Existing labels keep
+their colors. `categories` shows numeric codes alongside known names.
+
+```text
+red        orange       brown       yellow       green
+teal       olive        blue        purple       cranberry
+steel      dark-steel   gray        dark-gray    black
+dark-red   dark-orange  dark-brown  dark-yellow  dark-green
+dark-teal  dark-olive   dark-blue   dark-purple  dark-cranberry
+```
+
+A matching name and color returns `already_exists`. A different color
+or ambiguous name returns a conflict. Creation checks the returned ID
+against a fresh list. If it reports `category_unconfirmed`, check the list
+before taking further action. Never retry automatically. Removing a label
+from a message keeps it in the mailbox category list.
+
+### Delete a master category
+
+To remove a label from one email, use `category ID remove NAME`. To
+delete the category from the entire mailbox, supply its exact name.
+**Messages can keep the category name after deletion.** In a live test,
+Exchange continued returning the name on a previously labeled email
+after the category disappeared from the master list. To clear labels from
+specific messages, remove them on those messages before deleting the
+category. Recovery of a deleted category is unverified.
+
+```sh
+./mail delete-category "Temporary review"
+./mail --allow-writes delete-category "Temporary review" --confirm
+```
+
+MCP `delete_category` defaults to a preview. With write access,
+`preview=false` requests confirmation from the user. The server checks
+the category ID, name and color again after approval. It submits once
+and compares the remaining list with a separate live fetch. If the
+outcome is unconfirmed, inspect `list_categories` before any further action.
 
 ### Move a folder to Deleted Items
 

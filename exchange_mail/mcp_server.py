@@ -26,7 +26,7 @@ from .hx_tools import HxTools, _ID, _string, _tool, tool_catalog, validate_argum
 _DRAFTS = {"create_draft", "create_reply_draft", "update_draft", "attach_file", "attach_from_message",
            "remove_attachment"}
 _WRITES = _DRAFTS | {"move_message", "set_read_state", "create_folder", "rename_folder", "set_category", "set_flag",
-                     *deletions.TOOLS, *bulk.TOOLS}
+                     "create_category", *deletions.CONFIRMED_TOOLS, *bulk.TOOLS}
 _STATUS = {
     "name": "mail_status",
     "description": "Show the selected mail source, enabled tools and local cache counts. No network check.",
@@ -84,6 +84,10 @@ _INSTRUCTIONS = (
     "later_in_thread means a later send in that conversation. Unknown or partial evidence cannot "
     "establish that the user hasn't replied. When relevant search Sent Items for older or missing replies "
     "and compare conversation IDs. Honor local-only requests. "
+    "Message categories are assigned names. [] means none, missing or null means unknown. "
+    "Use search_mail with include_categories=true when labels matter. Category edits return verified labels. "
+    "Use list_categories for the master palette and create_category for a missing label. "
+    "Only use delete_category for an explicitly requested mailbox-wide category deletion. "
     "For several local_ids use move_messages, set_read_states, set_flags or set_categories. "
     "Preview first, then set preview=false only for the requested selection. Inspect partial results. "
     "For deletion use delete_message, delete_messages, delete_folder or delete_folders. "
@@ -210,7 +214,7 @@ class MailBridge:
                     "account": None if self.offline == "snapshot" else profiles.active,
                     "access": self.access, "provider": None if self.offline else self.provider,
                     "send_confirmation": self.confirmation if "send_draft" in names else None,
-                    "delete_confirmation": self.confirmation if deletions.TOOLS.intersection(names) else None,
+                    "delete_confirmation": self.confirmation if deletions.CONFIRMED_TOOLS.intersection(names) else None,
                     "cache": tools.cache.status(),
                     "downloads_enabled": "download_attachments" in names,
                     "sync": sync_service.checkpoints(tools.cache),
@@ -565,7 +569,8 @@ def create_server(bridge):
             if not bridge.offline and bridge.provider == "live" and updates.local_source().is_file():
                 bridge.update = await anyio.to_thread.run_sync(updates.check)
             handler = partial(bridge.call, context=server.request_context) if name in (
-                "send_draft", "read_messages", "list_messages", "search_mail", *deletions.TOOLS, *bulk.TOOLS) else bridge.call
+                "send_draft", "read_messages", "list_messages", "search_mail", "create_category", "set_category",
+                *deletions.CONFIRMED_TOOLS, *bulk.TOOLS) else bridge.call
             data = await anyio.to_thread.run_sync(handler, name, arguments, limiter=limiter)
             if bridge.update["status"] == "available" and bridge.announced != bridge.update["latest"]:
                 data = dict(data, update_notice=bridge.update)

@@ -164,6 +164,13 @@ class Mailbox:
             previous = json.loads(old["summary"])
             unchanged = msg.get("change_key") and msg["change_key"] == previous.get("change_key")
             if self.account.startswith(HX_ACCOUNT_PREFIX):
+                # A search snippet can omit even a nonempty category list.
+                # Reuse labels only with matching message version and parent.
+                if (reuse_body and unchanged and msg.get("categories") is None
+                        and msg.get("folder_id") and msg["folder_id"] == previous.get("folder_id")
+                        and isinstance(previous.get("categories"), list)):
+                    summary["categories"] = previous["categories"]
+                    msg = dict(msg, categories=previous["categories"])
                 # Search returns a query-dependent snippet and often omits
                 # thread indices. Keep canonical fields for the same version.
                 if (search_hit and reuse_body and unchanged and msg.get("folder_id")

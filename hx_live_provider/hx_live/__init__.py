@@ -30,10 +30,10 @@ FETCH_PROFILE = tuple(bytes.fromhex(hex_key) for hex_key in (
     "edce16a291773546a7525a4ac0a5eb93",
     "0eee9dd3c3fd1540af8d94d4d49294b3",
 ))
-COMMANDS = {"4.30": 31, "26.16": 188, "2.32": 21, "2.19": 13, "4.50": 41, "2.26": 17,
+COMMANDS = {"4.30": 31, "6.55": 56, "26.16": 188, "2.32": 21, "2.19": 13, "4.50": 41, "2.26": 17,
             "224.59": 11, "0.44": 6, "32.36": 243, "13.31": 94, "2.34": 23, "2.6": 12, "4.45": 37,
             "1.62": 10, "2.28": 18, "0.34": 4, "0.41": 5, "19.6": 126, "34.20": 253,
-            "6.53": 55, "10.38": 89, "38.21": 11454}
+            "6.53": 55, "10.38": 89, "38.21": 11454, "26.22": 190, "26.23": 191}
 EMPTY = object()
 
 
@@ -467,7 +467,7 @@ class LiveSession:
         if operation not in COMMANDS:
             raise MailError("Unsupported Hx operation.", code="unsupported_hx_operation")
         self._ensure_initialized()
-        family = "search" if operation == "32.36" else "sync"
+        family = {"32.36": "search", "6.55": "fetch"}.get(operation, "sync")
         return _envelope(family, next(self._numbers), sess31=self._device_number, p38=3)
 
     def post(self, frame):

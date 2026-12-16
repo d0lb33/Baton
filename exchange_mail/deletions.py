@@ -6,6 +6,8 @@ from . import MailError, bulk, hx_folders
 
 
 TOOLS = {"delete_message", "delete_messages", "delete_folder", "delete_folders"}
+# Master categories have their own protocol and are never moved to Deleted Items.
+CONFIRMED_TOOLS = TOOLS | {"delete_category"}
 
 
 def _source_path(index, source, trash):
