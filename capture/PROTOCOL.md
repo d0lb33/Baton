@@ -11,8 +11,16 @@ the Hx operation map. See the [release guide](../RELEASING.md) and
 
 ## Request path
 
+All MCP sessions use [the shared worker](../exchange_mail/mcp_worker.py).
+Keep protocol and mailbox code out of [the relay](../exchange_mail/mcp_relay.py).
+A worker-wide limiter serializes profile selection, SDK tool calls and cursor
+reads. The relay may restore MCP initialization and resource subscriptions
+after reconnecting. Never restore a tool call or a confirmation.
+
 ```text
-./mail → mail_cli.py                      mail-mcp → MailBridge
+                                   mail-mcp → stdio relay
+                                                   ↓ private Unix socket
+./mail → mail_cli.py                      shared worker → MailBridge
         └───────────── open_session + HxTools ─────────────┘
                        HxClient / operation helpers
                        HxChannel ↔ live provider

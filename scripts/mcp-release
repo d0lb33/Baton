@@ -26,12 +26,14 @@ exec "$PWD/.venv/bin/python" -I -m exchange_mail.mcp_server "$@"
 """
 
 
-LAUNCH = LEGACY_LAUNCH.replace(
+PRE_SERVICE = LEGACY_LAUNCH.replace(
     "test -d .exchange-mail",
     'IFS= read -r EXCHANGE_MAIL_STATE_DIR < state-path\n'
     'export EXCHANGE_MAIL_STATE_DIR\n'
     'test -d "$EXCHANGE_MAIL_STATE_DIR"',
 )
+
+LAUNCH = PRE_SERVICE.replace("exchange_mail.mcp_server", "exchange_mail.mcp_relay")
 
 
 def snapshot(root, destination=None, launcher=LAUNCH):
@@ -137,15 +139,15 @@ def main():
                 if not previous:
                     raise SystemExit("No previous build available.")
                 new = previous
-                launcher = LAUNCH if (new / "state-path").exists() else LEGACY_LAUNCH
-                if (snapshot(new, launcher=launcher) != (new / "fingerprint").read_text()
-                        or (new / "run-mcp").read_text() != launcher):
+                launcher = (new / "run-mcp").read_text()
+                allowed = (LAUNCH, PRE_SERVICE) if (new / "state-path").exists() else (LEGACY_LAUNCH,)
+                if launcher not in allowed or snapshot(new, launcher=launcher) != (new / "fingerprint").read_text():
                     raise SystemExit("Previous build has changed. Review before using it.")
             if current:
                 link("previous", current)
             link("current", new)
             current, previous = new, current
-            print("Restart Outlook MCP in each host to load the selected build.")
+            print("Shared MCP workers reload the selected build. Reconnect hosts when crossing the 0.6 boundary.")
         for label, build in (("Current", current), ("Previous", previous)):
             print(label, build.name if build else "none")
         if current:

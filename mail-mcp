@@ -6,4 +6,4 @@ if [ ! -x .venv/bin/python ]; then
     echo 'Run uv sync --all-packages --locked in the project directory first.' >&2
     exit 1
 fi
-exec .venv/bin/python -m exchange_mail.mcp_server "$@"
+exec .venv/bin/python -m exchange_mail.mcp_relay "$@"

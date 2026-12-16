@@ -1,10 +1,9 @@
-"""Local stdio MCP adapter for the CLI's Hx provider and SQLite mailboxes."""
+"""Local MCP relay for the required shared Exchange Mail service."""
 import argparse
 from copy import deepcopy
 from contextlib import ExitStack, asynccontextmanager, closing, contextmanager
 from functools import partial
 import json
-import logging
 from pathlib import Path
 from sqlcipher3 import dbapi2 as sqlite3
 import sys
@@ -14,7 +13,6 @@ import anyio
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
-from mcp.server.stdio import stdio_server
 
 from . import __version__, agents, background, managed, read_cache, reply_context, sync_settings, updates
 from . import MailError, auth, bulk, deletions, downloads, drafts, profiles, send_confirmation, sync_service
@@ -474,6 +472,8 @@ def _result(data, *, error=False):
 class MailServer(Server):
     def get_capabilities(self, *args, **kwargs):
         caps = super().get_capabilities(*args, **kwargs)
+        if caps.tools:
+            caps.tools.listChanged = True
         if caps.resources:
             caps.resources.subscribe = True
         return caps
@@ -500,7 +500,13 @@ def _cursor(bridge):
                                       (tools.cache.account,)).fetchone()[0]
 
 
-def create_server(bridge):
+def _scoped(bridge, handler, *args):
+    # Only bind process-wide profile paths inside the worker's serialized section.
+    with profiles.select(getattr(bridge, "profile", profiles.DEFAULT)):
+        return handler(*args)
+
+
+def create_server(bridge, *, limiter=None, releases=None):
     notice = ("Each send requires its own user confirmation. Never approve it for the user."
               if bridge.allow_send else "This server cannot send mail.")
     routing = _ROUTING if isinstance(bridge, AccountBridge) else ""
@@ -508,14 +514,15 @@ def create_server(bridge):
                         lifespan=_lifespan)
     # Keep blocking HTTP and SQLite off the event loop. A canceled request
     # must not release the next write while its worker is still running.
-    limiter = anyio.CapacityLimiter(1)
+    if limiter is None:
+        limiter = anyio.CapacityLimiter(1)
     subscriptions = {}
 
     async def cursor(uri):
         if str(uri) != _URI:
             raise ValueError("Unknown resource")
         try:
-            return await anyio.to_thread.run_sync(_cursor, bridge, limiter=limiter)
+            return await anyio.to_thread.run_sync(_scoped, bridge, _cursor, bridge, limiter=limiter)
         except Exception:
             raise ValueError("Sync cursor unavailable for this account") from None
 
@@ -567,27 +574,30 @@ def create_server(bridge):
 
     @server.list_tools()
     async def list_tools():
-        entries = await anyio.to_thread.run_sync(bridge.list_tools, limiter=limiter)
+        entries = await anyio.to_thread.run_sync(_scoped, bridge, bridge.list_tools, limiter=limiter)
         return [types.Tool(**entry) for entry in entries]
 
     # HxTools validates strictly. Generic schema errors can echo private input.
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
         try:
-            if not bridge.offline and bridge.provider == "live" and updates.local_source().is_file():
+            if releases is not None:
+                bridge.update = releases.update
+            elif not bridge.offline and bridge.provider == "live" and updates.local_source().is_file():
                 bridge.update = await anyio.to_thread.run_sync(updates.check)
             handler = partial(bridge.call, context=server.request_context) if name in (
                 "send_draft", "read_messages", "list_messages", "search_mail", "create_category", "set_category",
                 *deletions.CONFIRMED_TOOLS, *bulk.TOOLS) else bridge.call
-            data = await anyio.to_thread.run_sync(handler, name, arguments, limiter=limiter)
+            data = await anyio.to_thread.run_sync(_scoped, bridge, handler, name, arguments, limiter=limiter)
             if bridge.update["status"] == "available" and bridge.announced != bridge.update["latest"]:
                 data = dict(data, update_notice=bridge.update)
                 bridge.announced = bridge.update["latest"]
             return _result(data)
         except auth.LoginRequired:
+            profile = getattr(bridge, "profile", profiles.DEFAULT)
             return _result({"error": "login_required",
-                            "message": f"Run exchange-mail --account {profiles.active} setup in a terminal "
-                                       f"(from the checkout, ./mail --account {profiles.active} setup), "
+                            "message": f"Run exchange-mail --account {profile} setup in a terminal "
+                                       f"(from the checkout, ./mail --account {profile} setup), "
                                        "then refresh MCP tools."}, error=True)
         except MailError as exc:
             return _result(exc.as_dict(), error=True)
@@ -608,20 +618,7 @@ async def _check_releases(bridge):
                                      + updates.DAY - time.time())))
 
 
-async def serve(bridge):
-    server = create_server(bridge)
-    async with stdio_server() as (incoming, outgoing):
-        async with anyio.create_task_group() as tasks:
-            if not bridge.offline and bridge.provider == "live" and not updates.local_source().is_file():
-                bridge.update = {"status": "checking"}
-                tasks.start_soon(_check_releases, bridge)
-            try:
-                await server.run(incoming, outgoing, server.create_initialization_options())
-            finally:
-                tasks.cancel_scope.cancel()
-
-
-def main(argv=None):
+def _parse(argv):
     parser = argparse.ArgumentParser(prog="mail-mcp", description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=f"exchange-mail-mcp {__version__}")
     parser.add_argument("--account", help="pin this server to one profile and disable account management")
@@ -671,6 +668,11 @@ def main(argv=None):
         parser.error("--confirmation macos requires --allow-send or --allow-writes on a Mac")
     if not args.hx_session.strip():
         parser.error("provide a nonempty Hx provider name")
+    return parser, args, multi
+
+
+def main(argv=None):
+    parser, args, multi = _parse(argv)
     if args.print_config or args.install_agents:
         directory = args.download_dir
         if directory is None and not multi and not args.no_downloads:
@@ -687,15 +689,20 @@ def main(argv=None):
         else:
             print(json.dumps({"mcpServers": {server: entry}}, indent=2))
         return
-    # The SDK may log raw invalid requests and unknown tool names.
-    logging.getLogger("mcp").setLevel(logging.CRITICAL)
+    from .mcp_relay import Relay
+    Relay(sys.argv[1:] if argv is None else argv).run()
+
+
+def bridge_for(argv):
+    _, args, multi = _parse(argv)
+    if args.print_config or args.install_agents:
+        raise ValueError("Registration is only available from the CLI")
     if multi:
-        bridge = AccountBridge(download_dir=args.download_dir, confirmation=args.confirmation)
-    else:
-        bridge = MailBridge(provider=args.hx_session, offline=args.offline, access=args.access,
-                            download_dir=args.download_dir, allow_send=args.allow_send, confirmation=args.confirmation)
-    with profiles.select(args.account):
-        anyio.run(serve, bridge)
+        return AccountBridge(download_dir=args.download_dir, confirmation=args.confirmation)
+    bridge = MailBridge(provider=args.hx_session, offline=args.offline, access=args.access,
+                        download_dir=args.download_dir, allow_send=args.allow_send, confirmation=args.confirmation)
+    bridge.profile = args.account
+    return bridge
 
 
 if __name__ == "__main__":

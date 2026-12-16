@@ -97,12 +97,16 @@ def formula(archive, local=False, revision=0):
       Choose on demand in sync-settings before uninstalling to remove login jobs.
       For manual configuration, run exchange-mail-mcp --print-config.
       Check for releases with exchange-mail check-update.
+      Upgrading from before 0.6? Reconnect Outlook in each host once.
+      The shared MCP service starts automatically. Check it with exchange-mail doctor.
+      Run exchange-mail service stop before uninstalling.
     EOS
   end
 
   test do
     assert_match version.to_s, shell_output("#{bin}/exchange-mail --version")
     assert_match version.to_s, shell_output("#{bin}/exchange-mail-mcp --version")
+    assert_match "service", shell_output("#{bin}/exchange-mail service --help")
     assert_match "mailbox", shell_output("#{bin}/exchange-mail permissions --help")
     assert_match "mailbox", shell_output("#{bin}/exchange-mail sync-settings --help")
     system libexec/"bin/python", "-I", "-c", "import hx_live, sqlcipher3, exchange_mail.background"

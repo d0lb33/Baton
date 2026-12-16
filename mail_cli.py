@@ -68,6 +68,9 @@ Reads preserve unread status. Use --json before the command for structured outpu
     parser.add_argument("--allow-writes", action="store_true", help="enable Hx changes for this command only")
     parser.add_argument("--allow-send", action="store_true", help="also enable the Hx self-test tools")
     commands = parser.add_subparsers(dest="command", required=True)
+    service = commands.add_parser("service", help="control the shared MCP worker for this installation")
+    service.add_argument("action", choices=("start", "stop", "restart", "status"))
+    commands.add_parser("doctor", help="show MCP service status, versions and connected client count")
     commands.add_parser("check-update", help="check the local Homebrew tap or the daily GitHub release cache")
     commands.add_parser("accounts", help="list saved login labels without opening mail")
     settings = commands.add_parser("sync-settings", help="review background sync and history for one mailbox")
@@ -938,6 +941,9 @@ def sync_command(args):
 def main():
     first_run = len(sys.argv) == 1 and sys.stdin.isatty() and not auth.SESSION.is_file()
     args = cli().parse_args(["setup"] if first_run else None)
+    if args.command in ("service", "doctor"):
+        from exchange_mail import service
+        return service.cli(args.action if args.command == "service" else "doctor", args.json)
     if args.command == "check-update":
         if args.hx_mode or args.hx_cache:
             raise MailError("Update checks require online mode.", code="invalid_mode")
@@ -956,7 +962,7 @@ def main():
             print(info["url"])
         if "command" in info:
             print(info["command"])
-            print("After upgrading, quit and reopen your MCP apps.")
+            print("MCP relays refresh automatically. For pre-0.6 clients, reconnect Outlook or quit and reopen the host once.")
         return
     if args.command == "sync-worker":
         return sync_settings.run(args.job)

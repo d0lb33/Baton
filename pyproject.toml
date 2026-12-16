@@ -1,6 +1,6 @@
 [project]
 name = "exchange-mail"
-version = "0.5.1"
+version = "0.6.0"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = [
@@ -16,7 +16,7 @@ dependencies = [
 
 [project.scripts]
 exchange-mail = "mail_cli:entrypoint"
-exchange-mail-mcp = "exchange_mail.mcp_server:main"
+exchange-mail-mcp = "exchange_mail.mcp_relay:main"
 
 [project.urls]
 Homepage = "https://github.com/d0lb33/exchange-mail-mcp"

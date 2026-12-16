@@ -9,7 +9,8 @@ Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or n
 ## Prepare a release
 
 1. Start from a clean, reviewed checkout. Use a patch for compatible fixes,
-   a minor version for features and a major version for breaking changes.
+   a minor version for features and a major version for breaking changes
+   after 1.0. Before 1.0, bump the minor version for breaking changes.
    Document any migration in the changelog. Never reuse a published tag.
 2. Run `uv sync --all-packages --locked`, then
    `.venv/bin/python scripts/bump_version.py 0.1.1` with the next version.
@@ -24,6 +25,12 @@ Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or n
    ./mail-mcp --version
    git diff --check
    ```
+
+   On a logged-in test Mac, also exercise the temporary LaunchAgent with
+   `EXCHANGE_MAIL_TEST_LAUNCHD=1 .venv/bin/python -m unittest discover -s tests -p test_shared_service.py -q`.
+   Two SDK clients should survive a launcher change and restart, receive
+   catalog notifications and keep separate synthetic prompts. The test
+   cleans up its job. It uses a disposable state directory.
 
 4. Commit the reviewed release and build from that exact commit with
    `uv run --python 3.13 scripts/homebrew.py`. The build writes two project
@@ -47,7 +54,10 @@ gh release create "v$version" --verify-tag --title "Exchange Mail $version" \
 Verify anonymous download and compare SHA-256 with the formula. Copy the generated
 `exchange-mail.rb` to `Formula/exchange-mail.rb` in the tap. Review, commit
 and push it promptly. Verify a fresh install and `brew test d0lb33/mail/exchange-mail`.
-Restart the MCP app and check `list_accounts`. For a regression, release a new patch.
+Check `exchange-mail doctor` and `list_accounts` in the same open chat.
+Reconnect once if upgrading from before 0.6. Maintain the relay handshake
+and notification framing across compatible upgrades. Existing sessions
+retain the relay version they started with. For a regression, release a new patch.
 Changing binaries cannot undo mailbox operations.
 
 The daily checker reads GitHub's latest published release. A tag alone

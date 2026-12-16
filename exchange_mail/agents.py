@@ -26,7 +26,7 @@ def configuration(account, *, hx_session="live", offline=None, access="read", al
     """Use the same stable launcher and permissions for manual and guided setup."""
     launcher = Path(__file__).resolve().parents[1] / "mail-mcp"
     command, options = (str(launcher), []) if launcher.is_file() else (
-        sys.executable, ["-I", "-m", "exchange_mail.mcp_server"])
+        sys.executable, ["-I", "-m", "exchange_mail.mcp_relay"])
     homebrew = Path(sys.prefix) / "homebrew-install"
     if homebrew.is_file():
         command, options = homebrew.read_text().strip(), []

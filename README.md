@@ -838,11 +838,70 @@ each page and pass it as `--after` on the next call.
 
 ## Local MCP server
 
+### Shared MCP service and migration to 0.6
+
+**Breaking change.** All MCP sessions now use one worker per macOS user,
+installation and mail state directory. The first client starts it automatically.
+Homebrew uses a LaunchAgent in your login session. Each client starts a small
+stdio relay that talks to the worker over a private Unix socket. There is no
+standalone MCP mode, HTTP listener, port, or new token to configure. The
+ordinary CLI can still run independently.
+
+If you already use the Homebrew `opt` command with `--hx-session live`, keep
+that registration. After upgrading from 0.5.x or older, **reconnect Outlook
+once in each running host**. Use Claude Code's `/mcp` menu or reconnect the
+server in Codex. If your app has no reconnect control, quit and reopen it when
+convenient. An old process cannot turn into a relay. For a custom command
+pointing inside a particular Cellar version, use the stable path from
+`exchange-mail-mcp --print-config`. Keep your existing account, permission
+and confirmation settings. No new sign-in is required for this migration.
+
+For subsequent compatible upgrades, leave chats open. After Homebrew switches
+the launcher, the worker finishes accepted requests, restarts and reconnects
+the relays. The relays restore subscriptions and send
+`notifications/tools/list_changed`. Existing tool calls use the new backend
+after reconnection. Hosts that cache instructions or ignore that notice may
+need a reconnect to see new tools or schemas. Ask the same chat for
+`list_accounts` to check its serving version. Use `mail_status` in pinned mode.
+
+```sh
+exchange-mail doctor
+exchange-mail service status
+exchange-mail --json service status
+exchange-mail service restart
+exchange-mail service stop
+exchange-mail service start
+```
+
+Status reports the installed and running versions, worker PID, connected
+relays and pending requests. It excludes standalone clients from older
+installs. Stopping pauses existing relays. Starting the service or opening a
+new relay brings them back. A manual restart also refreshes a source checkout
+after editing Python files. With a checkout, substitute `./mail` for
+`exchange-mail`. Use the same installation and state directory as the host.
+
+The worker serializes mailbox operations, so a long operation or unanswered
+confirmation may delay other chats or an upgrade. A new call during shutdown
+can return a temporary error. If the connection fails mid-call, the relay
+reports an unknown outcome. **Check the mailbox before retrying.** The relay
+never replays a tool call or approval. Each chat keeps its own MCP session
+and confirmation prompts. The worker can reuse HTTPS connections for reads
+within one profile and sign-in. The separate per-mailbox sync jobs, CLI
+processes and other Outlook clients still operate independently.
+
+The socket directory and socket permit only the current OS user, and both
+ends check the peer's user ID. Other software running as that same user is
+inside the trust boundary. Only connect trusted clients. If the service
+fails to start, check that you are logged into the Mac desktop, the configured
+state directory is available and the client can start the LaunchAgent.
+Run `exchange-mail service start` in Terminal to diagnose startup failures.
+The service never falls back to a private copy of the server.
+
 ### Keeping the installed server up to date
 
 Check the running version with `mail_status`. From a terminal use
 `./mail --version`, `./mail-mcp --version` or `./mail check-update`.
-The live MCP server checks GitHub anonymously at startup if due and every
+The shared worker checks GitHub anonymously on its first live connection if due and every
 24 hours while running. The CLI and MCP servers share the result, including
 failed checks. After an upgrade, the first check refreshes once even if
 the previous version checked earlier that day. `current` means the versions
@@ -860,11 +919,12 @@ mounted and allow the host to read the local tap. The CLI command
 version and update status even before signing in.
 
 A newer stable release adds `update_notice` to the next successful tool
-response once per running server per version. The agent decides how to
+response once per connected session per version. The agent decides how to
 show it. There is no popup, idle chat message, download or automatic install.
 Use the returned command for local builds. For public Homebrew installations
 use `brew update && brew upgrade d0lb33/mail/exchange-mail`.
-Fully quit and reopen Claude Desktop and verify `mail_status` in a new chat.
+Check `exchange-mail doctor` and verify `list_accounts` in an existing chat.
+See [the 0.6 migration](#shared-mcp-service-and-migration-to-06) for the one-time reconnect.
 
 For development installs the release helper uses Python 3.10+ and `uv`.
 Run it from the checkout with the intended state directory. Installed hosts
@@ -901,13 +961,12 @@ for each mailbox with `./mail permissions`.
   uses `~/Library/Application Support/Claude/claude_desktop_config.json`
   on macOS. Merge the server entry into `mcpServers` and preserve other entries.
 
-After promotion or rollback, restart the server in Codex, reconnect in
-Claude Code's `/mcp` menu, and fully quit and reopen Claude Desktop.
-Start a new chat and request `mail_status` to check the account, tools
-and confirmation setting. Registration only needs to happen once.
+The shared worker watches the developer installer's `current` link. After
+promotion or rollback between compatible builds, check `list_accounts` in
+the same chat. Reconnect when crossing the 0.6 boundary.
 
 For rollback after a second successful install, run
-`./scripts/mcp-release rollback` and restart those servers. This swaps the
+`./scripts/mcp-release rollback`. This swaps the
 last two builds. It leaves login data and SQLite unchanged and cannot undo
 mailbox operations or database migrations. Old builds remain under
 `~/.local/share/exchange-mail-mcp/releases`. Keep local state outside these build directories.
@@ -921,8 +980,9 @@ private or malicious content. Do not put credentials in host configuration.
 
 Run `uv sync --all-packages --locked` from this checkout to install the
 server and provider. The `mail-mcp` launcher uses the same login and SQLite
-cache as `./mail`. It speaks MCP over stdio, so your MCP client starts it
-and owns the connection. Running the launcher directly waits for JSON-RPC
+cache as `./mail`. Your MCP client starts the stdio relay. It starts the shared
+worker on demand. A checkout worker exits after ten idle seconds unless
+explicitly started with `./mail service start`. Running the launcher directly waits for JSON-RPC
 on standard input. Use `./mail-mcp --help` to check the installation.
 
 For a client that accepts JSON configuration, replace the path below with

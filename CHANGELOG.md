@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 · 2026-12-16
+
+- **Breaking change** — MCP requires the shared local service. The standard
+  command launches a lightweight stdio relay. Homebrew starts the worker
+  automatically through launchd. Standalone MCP execution has been removed.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Reconnect pre-0.6 clients once. Keep standard registrations and logins.
+  Subsequent compatible upgrades drain active calls, reconnect open relays
+  and notify hosts to refresh tools. Hosts that cache schemas or instructions
+  may still need a reconnect.
+- Use `exchange-mail doctor` or `exchange-mail service status` to compare
+  installed and serving versions. Use `service start`, `stop` or `restart`
+  to control the worker independently of mail sync.
+- Serialize mailbox work across clients, isolate confirmations per session,
+  and reuse HTTPS connections for reads within a profile and login. If an
+  in-flight call loses its reply, verify its outcome before any retry.
+
 ## 0.5.1 · 2026-12-16
 
 - Show Outlook display names for To, Cc, Bcc and Reply-To on full reads.

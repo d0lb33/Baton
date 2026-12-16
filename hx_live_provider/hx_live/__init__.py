@@ -209,8 +209,9 @@ class LiveSession:
 
     @contextmanager
     def read_connection(self):
-        """Limit connection and initialization reuse to a single read operation."""
-        with requests.Session() as pool:
+        """Keep Hx initialization per operation. The MCP worker can reuse HTTPS sockets."""
+        from exchange_mail import read_pool
+        with read_pool.connection(self._binding) as pool:
             self._read_pool = pool
             try:
                 yield
