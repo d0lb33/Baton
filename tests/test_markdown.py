@@ -43,7 +43,7 @@ class MarkdownTests(unittest.TestCase):
             with self.subTest(md=md), self.assertRaises(MailError):
                 hx.prepare_draft("Test", md, body_format="markdown")
         with self.assertRaises(MailError):
-            hx.prepare_draft("Test", "text", body_format="html")
+            hx.prepare_draft("Test", "text", body_format="rtf")
 
     def test_markdown_quote_mismatch(self):
         with self.assertRaises(MailError) as exc:

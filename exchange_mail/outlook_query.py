@@ -1,8 +1,8 @@
 """Parse a bounded subset of Outlook AQS into parameterized SQLite predicates."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import re
 
-from . import MailError
+from . import MailError, hx_search
 
 _TOKEN = re.compile(r'\s*(?:([a-zA-Z]+:)|("(?:[^"]|"")*")|([()-])|([^\s()"]+))')
 _FIELDS = {"from": "sender", "subject": "subject", "body": "body", "contents": "body",
@@ -23,8 +23,7 @@ def _invalid():
     return MailError("Check search quotes, parentheses and operators.", code="invalid_query")
 
 
-def _day(value):
-    today = datetime.now(timezone.utc).date()
+def _day(value, today):
     if value in ("today", "yesterday", "tomorrow"):
         return today + timedelta(days={"today": 0, "yesterday": -1, "tomorrow": 1}[value])
     if "/" in value:
@@ -32,9 +31,9 @@ def _day(value):
     return date.fromisoformat(value)
 
 
-def _dates(value):
+def _dates(value, zone="local"):
     value = value.casefold()
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(hx_search.zone(zone)).date()
     if value in ("this week", "last week"):
         start = today - timedelta(days=today.weekday() + (7 if value == "last week" else 0))
         return start, start + timedelta(days=7)
@@ -45,16 +44,25 @@ def _dates(value):
         return start, (start + timedelta(days=32)).replace(day=1)
     if ".." in value:
         a, b = value.split("..", 1)
-        return _day(a), _day(b) + timedelta(days=1)
+        return _day(a, today), _day(b, today) + timedelta(days=1)
     op = re.match(r"<=|>=|<|>|=", value)
-    day = _day(value[op.end():] if op else value)
+    day = _day(value[op.end():] if op else value, today)
     following = day + timedelta(days=1)
     return {">=": (day, None), ">": (following, None), "<=": (None, following),
             "<": (None, day), "=": (day, following)}[op.group() if op else "="]
 
 
+def interval(value, time_zone):
+    try:
+        start, end = _dates(value, time_zone)
+    except (ValueError, OverflowError):
+        raise _unsupported() from None
+    return hx_search.bounds(start.isoformat() if start else "", end.isoformat() if end else "", time_zone)
+
+
 class Parser:
-    def __init__(self, query, indexed):
+    def __init__(self, query, indexed=False, time_zone="local"):
+        self.time_zone = time_zone
         self.tokens = []
         self.params = []
         self.indexed = indexed
@@ -81,17 +89,17 @@ class Parser:
         return token
 
     def parse(self):
-        sql = self.disjunction("")
+        self.tree = self.disjunction("")
         if self.peek() is not None:
             raise _invalid()
-        return sql, self.params
+        return self.sql(self.tree), self.params
 
     def disjunction(self, field):
         terms = [self.conjunction(field)]
         while self.peek() == "OR":
             self.take()
             terms.append(self.conjunction(field))
-        return "(" + " OR ".join(terms) + ")"
+        return ("OR", terms) if len(terms) > 1 else terms[0]
 
     def conjunction(self, field):
         terms = [self.atom(field)]
@@ -99,12 +107,12 @@ class Parser:
             if self.peek() == "AND":
                 self.take()
             terms.append(self.atom(field))
-        return "(" + " AND ".join(terms) + ")"
+        return ("AND", terms) if len(terms) > 1 else terms[0]
 
     def atom(self, field):
         token = self.take()
         if token in ("NOT", "-"):
-            return "NOT (" + self.atom(field) + ")"
+            return ("NOT", self.atom(field))
         if token == "(":
             sql = self.disjunction(field)
             if self.take() != ")":
@@ -122,17 +130,24 @@ class Parser:
         if field in ("received", "sent"):
             if value.casefold() in ("this", "last") and self.peek() in ("week", "month"):
                 value += " " + self.take()
-            try:
-                start, end = _dates(value)
-            except (ValueError, OverflowError):
-                raise _unsupported() from None
+        return ("term", field, value)
+
+    def sql(self, node, negated=False):
+        op = node[0]
+        if op in ("AND", "OR"):
+            return "(" + (" " + op + " ").join(self.sql(part, negated) for part in node[1]) + ")"
+        if op == "NOT":
+            return "NOT (" + self.sql(node[1], not negated) + ")"
+        _, field, value = node
+        if field in ("received", "sent"):
+            low, high = interval(value, self.time_zone)
             col = "date" if field == "received" else "json_extract(summary,'$.sent')"
-            parts = [col + " != ''"]
-            for op, bound in ((">=", start), ("<", end)):
+            parts = []
+            for operator, bound in ((">=", low), ("<", high)):
                 if bound:
-                    parts.append(col + " " + op + " ?")
-                    self.params.append(bound.isoformat())
-            return "(" + " AND ".join(parts) + ")"
+                    parts.append("substr(" + col + ",1,19) " + operator + " ?")
+                    self.params.append(bound)
+            return "(CASE WHEN " + col + " != '' THEN " + " AND ".join(parts) + " END)"
         if field in _FLAGS:
             truth = {"true": 1, "false": 0, "yes": 1, "no": 0, "1": 1, "0": 0}.get(value.casefold())
             if truth is None:
@@ -150,7 +165,24 @@ class Parser:
         if "*" in value or "?" in value:
             raise _unsupported()
         cols = [_FIELDS[field]] if field else ["subject", "sender", "preview", "body", "filenames"]
-        folded = value.casefold()
+        predicate = self._text(cols, value.casefold())
+        if not negated:
+            return predicate
+        # A missing field cannot prove absence. SQL NULL propagates through NOT,
+        # while another definite match can still decide an OR or AND.
+        known = {
+            "subject": "json_type(summary,'$.subject')='text'",
+            "sender": "json_type(summary,'$.from')='text'",
+            "to": "(json_type(details,'$.recipient_names')='object' OR json_type(details,'$.to')='array') "
+                  "AND NOT coalesce(json_extract(details,'$.recipients_incomplete'),0)",
+            "filenames": "(json_type(summary,'$.has_attachments')='false' OR "
+                         "json_type(details,'$.attachments')='array')",
+            "body": "json_type(details,'$.body')='text' AND NOT coalesce(json_extract(details,'$.partial'),0) "
+                    "AND NOT coalesce(json_extract(details,'$.truncated'),0)",
+        }
+        return "(CASE WHEN " + predicate + " THEN 1 WHEN " + known[_FIELDS.get(field, "body")] + " THEN 0 END)"
+
+    def _text(self, cols, folded):
         if self.indexed and len(folded) >= 3 and cols != ["to"]:
             self.params.append("{" + " ".join(cols) + '} : "' + folded.replace('"', '""') + '"')
             return "id IN (SELECT rowid FROM mail_trigrams WHERE mail_trigrams MATCH ?)"

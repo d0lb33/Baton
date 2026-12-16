@@ -88,9 +88,9 @@ covers implemented paths, including provider-only and incoming operations.
 | `4.28` | incoming | Notification batch, `watch`, daemon and `list_changes` | Validate established subscription, refresh affected state and record changes. |
 | `4.30` | 31 | GetFolder, `list_folders` | Validate returned tree, including empty folders. No message scan required. |
 | `13.31` | 94 | Fetch message, `read_message`, `read_messages`, attachment metadata | Match key, header, detail and parent per item. Pair display name `1.35` and address `0.58` within each To, Cc, Bcc or Reply-To detail record. Up to two independent read sessions preserve read state. |
-| `32.36` | 243 | Server `search_mail`, historical `mirror` | Check IDs and scope per page. Structured dates trim UTC results at local midnight. Follow `coverage.next_offset`. |
+| `32.36` | 243 | Server `search_mail`, historical `mirror` | Check IDs and scope per page. [Search verification](../exchange_mail/search_engine.py) trims UTC candidates, checks evidence and merges cached results. Follow `coverage.next_offset` only when `has_more`. |
 | `2.34` | 23 | Attachment transfer, `read_attachment`, `download_attachments` | Check IDs, byte ranges and completeness before caching. |
-| `2.6` | 12 | SaveDraft, `create_draft`, `create_reply_draft`, `update_draft` | Render plain text or Markdown and the optional local signature before quoted history into `2.11/0.37`. Check draft revisions before editing. Verify saved text, Markdown and signature markup, recipients and reply parent when available with a fresh fetch. |
+| `2.6` | 12 | SaveDraft, `create_draft`, `create_reply_draft`, `update_draft` | Render plain text, Markdown or [validated HTML](../exchange_mail/html_body.py) and the optional local signature before quoted history into `2.11/0.37`. Check draft revisions before editing. Verify saved text, formatted HTML, signature markup, recipients and reply parent when available with a fresh fetch. |
 | `0.34` | 4 | `attach_file`, `attach_from_message` | Verify draft and downloaded bytes. Embedded signature PNGs also use inline flag `0.38` and ContentId `0.39`. |
 | `0.41` | 5 | `remove_attachment` | Reopen draft and verify the expected attachment set. |
 | `2.28` | 18 | `set_read_state`, `set_read_states` | Check fresh read state and unchanged parent. |
@@ -136,7 +136,7 @@ is a controlled observation tied to a specific Outlook action.
 Check the channel allowlist and tool capabilities before claiming support. For example,
 `40.53` in Outlook traffic carried a list of known subscriptions. The actual
 folder directory came from `4.30`. A local `list_thread` uses cached conversation
-data. MCP Inbox lists and searches can refresh a single Sent Items window
+data. MCP Inbox lists and searches with `include_replies=true` can refresh a single Sent Items window
 and match conversation IDs locally. A direct parent match also requires
 the conversation index relationship. See [reply context](../exchange_mail/reply_context.py)
 and [synthetic checks](../tests/test_reply_context.py).

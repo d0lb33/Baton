@@ -233,7 +233,7 @@ class Background(unittest.TestCase):
         self.call("sync_now")
         self.assertEqual(self.call("sync_status")["result"]["coverage"]["windows"][0]["scope"], "inbox")
         with patch.object(self.peer, "initial_documents", side_effect=AssertionError("network fetch")):
-            data = self.call("list_messages", limit=1)
+            data = self.call("list_messages", limit=1, detail="full")
             self.assertEqual(data["source"], "hx-cache")
             ref = data["result"][0]["email_id"]
             self.assertNotIn(ref, database_text(self.db))

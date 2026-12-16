@@ -204,10 +204,10 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
             for name in ("create_draft", "create_reply_draft", "update_draft", "send_draft"):
                 rule = tools[name].inputSchema["properties"]["body_format"]
                 self.assertEqual(rule["default"], "plain")
-                self.assertEqual(rule["enum"], ["plain", "markdown"])
+                self.assertEqual(rule["enum"], ["plain", "markdown", "html"])
             self.assertIn("Prefer body_format=markdown", tools["create_reply_draft"].description)
             args = dict(subject="Mail", body="**Body**", request_id="md-test", body_format="markdown")
-            await self.call(client, "create_draft", dict(args, body_format="html"), "invalid_arguments")
+            await self.call(client, "create_draft", dict(args, body_format="rtf"), "invalid_arguments")
             created = await self.call(client, "create_draft", dict(args, to=[recipient]))
             self.peer.initial = [formatted]
             args.update(local_id=created["result"]["local_id"], to=recipient)
@@ -218,6 +218,30 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
                 await self.call(client, "send_draft", args, "send_cancelled")
                 self.assertEqual(review.call_args.kwargs["body"], "Body")
             self.assertNotIn("1.62", self.peer.operations)
+
+    async def test_html_draft_revision_send_review_and_no_implicit_submission(self):
+        recipient = "user@example.org"
+        self.peer.own_addresses = ("sender@example.org",)
+        blank = details(b"new", b"drafts", 2, subject="", body="")
+        original = test_hx_writes.WriteTests.recipient_copy(destinations=(recipient,))
+        body = '<a href="https://example.org/" style="background-color:#461d7c;color:white">Details</a>'
+        html = compose.render(body, body_format="html")
+        formatted = original.replace(text("<pre>Body</pre>"), b"\x03" + html.encode() + b"\0")
+        self.peer.replies = [ack(), blank, ack(), formatted]
+        bridge = MailBridge(provider="fixture", access="drafts", allow_send=True)
+        async with connected(create_server(bridge)) as client:
+            args = dict(subject="Mail", body=body, request_id="html-test", body_format="html", to=[recipient])
+            await self.call(client, "create_draft", dict(args, body="<script>bad()</script>"), "invalid_draft")
+            created = (await self.call(client, "create_draft", args))["result"]
+            self.assertEqual(created["outcome"], "saved")
+            self.peer.initial = [formatted]
+            self.peer.replies = [formatted]
+            send = dict(expected_revision=created["draft_revision"], local_id=created["local_id"])
+            with patch.object(send_confirmation, "approve", return_value=False) as review:
+                await self.call(client, "send_draft", send, "send_cancelled")
+                self.assertEqual(review.call_args.kwargs["body"], "Details")
+                self.assertIn("Link: https://example.org/", review.call_args.kwargs["details"])
+        self.assertNotIn("1.62", self.peer.operations)
 
     async def test_send_requires_separate_access(self):
         with self.assertRaises(ValueError):

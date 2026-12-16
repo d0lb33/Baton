@@ -63,8 +63,11 @@ def _message_selector(tool):
 _REPLY_ALL = {"type": "boolean", "default": False}
 _NAMES = ("Use supplied recipient_names[role][address] for to, cc, bcc and reply_to. "
           "Never guess a name from an email address. If unknown, use the address.")
-_BODY_FORMAT = dict(_string(8, "plain", r"^(plain|markdown)$"), enum=["plain", "markdown"],
-                    description="Prefer markdown for formatted mail. Use plain for literal text. No raw HTML or images.")
+_BODY_FORMAT = dict(_string(8, "plain", r"^(plain|markdown|html)$"), enum=["plain", "markdown", "html"],
+                    description='Prefer markdown for ordinary mail. Use html for colors, fonts and layouts. '
+                    'Supply a body fragment, e.g. <p style="color:#461d7c">Hello</p>. Use inline CSS, '
+                    'tables, absolute links and HTTPS images with alt text. No scripts or stylesheets. '
+                    'Use plain for literal text.')
 _SIGNATURE = dict(_string(5, "auto", r"^(auto|new|reply|none)$"), enum=list(signatures.CHOICES),
                   description="Auto uses the mailbox default and preserves the selection on edits. "
                               "Omit the signature from body. Select new or reply to override, none to skip.")
@@ -75,7 +78,7 @@ _PREVIEW = _message_selector(_tool(
 _REPLY = _message_selector(_tool(
     "Save an unsent reply to the selected message in its original Outlook thread. Pass local_id or email_id. "
     "Use preview_reply to check recipients, reply_all for all visible recipients. Quote the original by default. "
-    "Prefer body_format=markdown for replies. Format your new text only. The server adds the quote. "
+    "Prefer body_format=markdown for replies. Use html for colors or custom styling. The server adds the quote. "
     "Reuse request_id on retry. Use the returned draft local_id with attach_file or attach_from_message.",
     {"body": _string(250000), "body_format": _BODY_FORMAT, "signature": _SIGNATURE, "request_id": _string(256), "reply_all": _REPLY_ALL,
      "quote": {"type": "boolean", "default": True}}, write=True))
@@ -137,7 +140,7 @@ _TOOLS = {
         "local_id": _ID, "attachment_id": _string(72, pattern=r"^hx-file:[0-9a-f]{64}$"),
         "offset": _OFFSET, "limit": _integer(1, 65536, 32768)}),
     "create_draft": _tool("Save an unsent new email. To, Cc and Bcc take arrays of plain email addresses. "
-                          "Prefer body_format=markdown for headings, emphasis, lists, links and tables. "
+                          "Prefer body_format=markdown for headings, emphasis, lists, links and tables. Use html for custom styling. "
                           "Reuse the same request ID on retry. Use create_reply_draft for threads. "
                           "Only for recovery, specify a verified empty blank_local_id and a new request ID.", {
         "subject": _string(1024), "body": _string(250000), "request_id": _string(256),
@@ -149,7 +152,7 @@ _TOOLS = {
         "attachment_ids": {"type": "array", "maxItems": 100, "uniqueItems": True,
                            "items": _string(72, pattern=r"^hx-file:[0-9a-f]{64}$")}}, write=True),
     "update_draft": _tool("Prefer the last draft_revision as expected_revision instead of copying expected_body. "
-                          "For quoted replies use preserve_quote=true and body_format=markdown with only the new "
+                          "For quoted replies use preserve_quote=true and markdown or html with only the new "
                           "reply text. Otherwise body replaces the entire draft. Supply parent_local_id if known.", {
         "local_id": _ID, "expected_subject": _string(1024),
         "preserve_quote": {"type": "boolean", "default": False},
@@ -281,7 +284,10 @@ def tool_catalog(*, live, cached, allow_writes, allow_send, supports_search, sup
             tool = deepcopy(enabled["search_mail"])
             tool["description"] = ("Search Outlook with source server (default), local (downloaded mail only) "
                                    "or auto (check Outlook for missing or stale results). Use a keyword or "
-                                   "Outlook query, sender, subject, unread or attachment filters. "
+                                   "Outlook query. Words imply AND, quote phrases, use uppercase AND/OR/NOT, "
+                                   "parentheses, from:, to:, subject:, body: or attachment:. "
+                                   "Use deep=true to broaden phrase candidates and verify up to 32 messages. "
+                                   "match.verified=false means unverified. Check incomplete_reasons. "
                                    "Dates use YYYY-MM-DD, start inclusive and end exclusive. "
                                    "Repeat the same filters with offset=coverage.next_offset until null, "
                                    "even on short pages. Use list_messages for browsing.")
@@ -289,8 +295,9 @@ def tool_catalog(*, live, cached, allow_writes, allow_send, supports_search, sup
                 received_after=_string(10, ""), received_before=_string(10, ""),
                 time_zone=dict(_string(64, "local"), description="Mac local time, UTC or an IANA zone for date filters."),
                 auto_page={"type": "boolean", "default": False},
+                deep={"type": "boolean", "default": False},
                 source=dict(_string(6, "server", r"^(server|auto|local)$"), enum=["server","auto","local"]),
-                offset=_integer(0, 10000, 0))
+                offset=_integer(0, 2**31-1, 0))
             if supports("13.31"):
                 tool["inputSchema"]["properties"]["include_categories"] = {"type": "boolean", "default": False}
                 tool["description"] += (" Set include_categories=true to fetch missing labels in this call. "
@@ -344,8 +351,11 @@ class HxTools:
         elif name == "search_mail":
             if self.client and self.client.supports_search:
                 source, result = self.client.query_mail(check_cancelled=check_cancelled, **args)
+            elif self.cache.account.startswith(HX_ACCOUNT_PREFIX):
+                from .search_engine import local_page
+                result, search_coverage = local_page(self.cache, args)
             else:
-                result = self.cache.search(**args, outlook=self.cache.account.startswith(HX_ACCOUNT_PREFIX))
+                result = self.cache.search(**args)
         elif name in bulk.TOOLS:
             result = bulk.run(self.client, name, check_cancelled=check_cancelled, **args)
             source = "hx-channel"
@@ -471,6 +481,8 @@ class HxTools:
             response["coverage"] = {"partial": True, "local_only": True}
         elif name == "search_mail" and self.client and self.client.supports_search:
             response["coverage"] = self.client.search_coverage or {"partial": True, "local_only": True}
+        elif name == "search_mail" and self.cache.account.startswith(HX_ACCOUNT_PREFIX):
+            response["coverage"] = search_coverage
         elif name == "list_folders":
             response["coverage"] = {"partial": True, "folders": len(result)}
         elif name == "list_messages" and self.client.coverage:

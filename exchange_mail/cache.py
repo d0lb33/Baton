@@ -329,6 +329,15 @@ class Mailbox:
             if fid:
                 by_id[fid] = entry
         result.extend(dict(meta, messages=0) for meta in seen.values())
+        return self._paths(result)
+
+    def folder_paths(self):
+        """Use the account's folder directory without grouping the entire message table."""
+        rows = self.db.execute("SELECT metadata FROM hx_folders WHERE account=?", (self.account,))
+        return {f["folder_id"]: f["path"] for f in self._paths([json.loads(r[0]) for r in rows]) if f.get("path")}
+
+    @staticmethod
+    def _paths(result):
         # Show a usable hierarchy even when parents and messages arrive in
         # separate windows. Missing parents are possible in a partial sync.
         index = {f["folder_id"]: f for f in result if f.get("folder_id")}
@@ -372,7 +381,7 @@ class Mailbox:
         return matches.pop()
 
     def search(self, query="", *, folder="all", sender=None, has_attachments=False,
-               limit=20, offset=0, conversation_id=None, unread_only=False, local_ids=None,
+               limit=20, offset=0, conversation_id=None, unread_only=False, local_ids=None, exclude_ids=None,
                outlook=False, subject="", received_after="", received_before="", time_zone="local"):
         """Literal, case-insensitive cache search. Returns only summaries."""
         if not 1 <= limit <= 1000 or offset < 0:
@@ -390,7 +399,7 @@ class Mailbox:
         if outlook and any((query, sender, subject, unread_only, has_attachments)):
             expr = hx_search.expression(query, sender=sender or "", subject=subject, unread_only=unread_only,
                                         has_attachments=has_attachments)
-            predicate, values = outlook_query.Parser(expr, local_search.available(self.db)).parse()
+            predicate, values = outlook_query.Parser(expr, local_search.available(self.db), time_zone).parse()
             sql += " AND " + predicate
             args.extend(values)
             query = sender = ""
@@ -399,6 +408,9 @@ class Mailbox:
         if match and local_search.available(self.db):
             sql += " AND id IN (SELECT rowid FROM mail_trigrams WHERE mail_trigrams MATCH ?)"
             args.append(match)
+        if exclude_ids:
+            sql += " AND id NOT IN (SELECT value FROM json_each(?))"
+            args.append(json.dumps(exclude_ids))
         if local_ids is not None:
             sql += " AND id IN (SELECT value FROM json_each(?))"
             args.append(json.dumps(list(local_ids)))

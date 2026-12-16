@@ -13,6 +13,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
+from exchange_mail import result_view, search_engine
 from exchange_mail import __version__, agents, hx_categories, managed, signatures, sync_settings, updates
 from exchange_mail import MailError, auth, bulk, deletions, downloads, drafts, message_refs, profiles, sync_service
 from exchange_mail.cache import HX_SNAPSHOT, Mailbox, connect, hx_account
@@ -132,7 +133,10 @@ Reads preserve unread status. Use --json before the command for structured outpu
     search = commands.add_parser("search", help="query Outlook in live Hx mode or search offline mail")
     search.add_argument("query", nargs="?", default="", help="Outlook query or offline literal text")
     search.add_argument("--source", choices=("auto", "local", "server"),
-                        help="live defaults to server, auto reuses recent confirmed local matches")
+                        help="auto (default) combines cached and Outlook results, local stays offline")
+    search.add_argument("--deep", action="store_true", help="verify more candidates with up to 32 body reads")
+    search.add_argument("--fields", type=result_view.field_list, help="comma-separated JSON fields from " +
+                        ", ".join(result_view.FIELDS))
     search.add_argument("--subject", default="", help="subject filter")
     search.add_argument("--after", default="", help="received on or after YYYY-MM-DD")
     search.add_argument("--before", default="", help="received before YYYY-MM-DD")
@@ -315,6 +319,9 @@ Reads preserve unread status. Use --json before the command for structured outpu
                              help="replace only the authored reply and retain the existing quoted history")
             cmd.add_argument("--subject", required=True)
             body_options(cmd)
+    for name in result_view.CLI:
+        commands.choices[name].add_argument("--detail", choices=result_view.DETAIL,
+                                           help="JSON detail (compact for Outlook search, full elsewhere)")
     return parser
 
 
@@ -322,8 +329,10 @@ def body_options(cmd, *, required=True):
     cmd.add_argument("--signature", choices=signatures.CHOICES, default="auto",
                      help="use the account default, select a signature or omit it (auto preserves on edits)")
     fmt = cmd.add_mutually_exclusive_group()
-    fmt.add_argument("--body-format", choices=("plain", "markdown"), default="plain",
-                     help="format the authored text as plain text (default) or Markdown")
+    fmt.add_argument("--body-format", choices=("plain", "markdown", "html"), default="plain",
+                     help="format the authored body as plain text (default), Markdown or inline-styled HTML")
+    fmt.add_argument("--html", dest="body_format", action="store_const", const="html",
+                     help="use an HTML fragment with inline styles for colors, typography and layout")
     fmt.add_argument("--markdown", dest="body_format", action="store_const", const="markdown",
                      help="shorthand for --body-format markdown")
     body = cmd.add_mutually_exclusive_group(required=required)
@@ -396,7 +405,9 @@ def execute(args, box):
     if args.command == "tools":
         return HxTools(box).list_tools()
     if args.command == "call":
-        return HxTools(box).call_tool(args.name, tool_arguments())["result"]
+        reply = HxTools(box).call_tool(args.name, tool_arguments())
+        args.search_coverage = reply.get("coverage")
+        return reply["result"]
     if args.command == "folders":
         return box.folders()
     if args.command == "thread":
@@ -406,10 +417,14 @@ def execute(args, box):
     if args.command == "transfers":
         return box.list_transfers(args.limit, args.offset)
     if args.command == "search":
-        return box.search(args.query, folder=args.folder, sender=args.sender,
-                          has_attachments=args.has_attachments, limit=args.limit, offset=args.offset,
-                          unread_only=args.unread, subject=args.subject, received_after=args.after,
-                          received_before=args.before, time_zone=args.time_zone, outlook=args.hx_cache)
+        options = dict(query=args.query, folder=args.folder, sender=args.sender,
+                       has_attachments=args.has_attachments, limit=args.limit, offset=args.offset,
+                       unread_only=args.unread, subject=args.subject, received_after=args.after,
+                       received_before=args.before, time_zone=args.time_zone)
+        if args.hx_cache:
+            rows, args.search_coverage = search_engine.local_page(box, options, args.deep)
+            return rows
+        return box.search(**options)
     if args.command in ("list", "inbox", "drafts"):
         if not 1 <= args.limit <= 1000 or args.offset < 0:
             raise MailError("Use --limit 1–1000 and --offset 0 or greater.")
@@ -493,9 +508,16 @@ def show(command, data):
             subject = " ".join(m.get("subject", "").split()) or "(no subject)"
             labels = m.get("categories")
             suffix = f"  [{category_text(labels)}]" if labels else ""
-            if labels is None:
-                suffix = f"  [categories {m.get('categories_error', 'unknown')}]"
+            if m.get("categories_error"):
+                suffix = f"  [categories {m['categories_error']}]"
+            if m.get("match", {}).get("verified") is False:
+                suffix += "  [unverified]"
+            if m.get("cached_only"):
+                suffix += "  [cache only]"
             print(clean(f"{m['local_id']:6}  {flags}  {date:16}  {sender[:26]:26}  {subject[:90]}{suffix}"))
+            match = m.get("match", {})
+            if match.get("excerpt") and match["field"] not in ("subject", "from", "from_name"):
+                print(clean("        " + match["field"] + " · " + match["excerpt"]))
         if not data:
             print("(no messages)")
         else:
@@ -683,6 +705,8 @@ def validate_session_mode(args):
             return
         if cmd == "daemon" and not 3 <= args.interval <= 86400:
             raise MailError("Use a 3–86400 second interval.", code="invalid_arguments")
+    if cmd == "search" and (args.fields or args.detail) and not args.json:
+        raise MailError("Use --json before search to select fields or detail.", code="invalid_arguments")
     if cmd == "search" and args.source and not (args.hx_session or (args.hx_cache and args.source == "local")):
         raise MailError("Search sources require a live profile or --hx-cache --source local.", code="invalid_mode")
     if cmd == "mirror":
@@ -772,8 +796,9 @@ def execute_session(args, client):
     if cmd == "folders":
         return "hx-session", client.folders()
     if cmd == "search" and client.supports_search:
-        return call("search_mail", query=args.query, folder=args.folder, subject=args.subject, source=args.source or "server",
-                    sender=args.sender or "", received_after=args.after, received_before=args.before,
+        return call("search_mail", query=args.query, folder=args.folder, subject=args.subject,
+                    source=args.source or "auto", deep=args.deep, sender=args.sender or "",
+                    received_after=args.after, received_before=args.before,
                     time_zone=args.time_zone, auto_page=not args.single_page,
                     **({"include_categories": True} if args.include_categories else {}),
                     has_attachments=args.has_attachments, unread_only=args.unread, limit=args.limit, offset=args.offset)
@@ -928,7 +953,9 @@ def watch_summaries(args, db):
 def sync_command(args):
     def emit(data):
         if args.json:
-            print(json.dumps({"source": "hx-sync", "result": data}), flush=True)
+            if args.command == "changes" and args.detail:
+                data = result_view.project("list_changes", data, args.detail)
+            print(json.dumps({"source": "hx-sync", "result": data}, separators=(",", ":")), flush=True)
         elif "events" in data:
             for event in data["events"]:
                 suffix = f"  #{event['local_id']}" if event["local_id"] else ""
@@ -1137,7 +1164,9 @@ def run(args):
             return watch_summaries(args, db)
         if args.hx_cache:
             source = "hx-cache"
-            result = execute(args, Mailbox(db, hx_account(auth.session()["account"])))
+            box = Mailbox(db, hx_account(auth.session()["account"]))
+            result = execute(args, box)
+            coverage = getattr(args, "search_coverage", None)
         elif args.hx_session is not None:
             required = SESSION_WRITES.get(args.command) or {
                 "folders": "list_folders", "categories": "list_categories",
@@ -1179,8 +1208,9 @@ def run(args):
             with open_session(db, args.hx_session, allow_submit=args.allow_send, folder=folder, window=window,
                               search=cmd in ("search", "mirror") or (cmd == "call" and args.name == "search_mail"),
                               required_tool=required, initialize=initialize) as client:
+                box = client.cache
                 source, result = execute_session(args, client)
-                if cmd == "call" and getattr(args, "payload", {}).get("source") == "local":
+                if cmd == "call" and args.name != "search_mail" and getattr(args, "payload", {}).get("source") == "local":
                     coverage = {"partial": True, "local_only": True}
                 elif args.command in ("status", "list", "inbox", "drafts", "sync") or (
                         args.command == "call" and args.name == "list_messages"):
@@ -1201,7 +1231,14 @@ def run(args):
                 result["previews_only"] = sum("body" not in m and bool(m.get("preview"))
                                               for m in snapshot.items.values())
         else:
-            result = execute(args, Mailbox(db, HX_SNAPSHOT))
+            box = Mailbox(db, HX_SNAPSHOT)
+            result = execute(args, box)
+        if args.json and args.command in result_view.CLI:
+            detail = getattr(args, "detail", None)
+            fields = getattr(args, "fields", None)
+            if detail or fields or (args.command == "search" and source != HX_SNAPSHOT):
+                result = result_view.project(result_view.CLI[args.command], result, detail or "compact",
+                                             fields, box.folder_paths())
     if args.command == "read" and not args.links:
         result.pop("links", None)
         result.pop("links_truncated", None)
@@ -1211,19 +1248,24 @@ def run(args):
             response["account"] = profiles.active
         if coverage:
             response["coverage"] = coverage
-        print(json.dumps(response, ensure_ascii=True))
+        print(json.dumps(response, ensure_ascii=False, separators=(",", ":") if args.command in result_view.CLI else None))
     else:
         if coverage and coverage["partial"] and args.command != "mirror":
-            if coverage.get("local_only"):
+            if "incomplete_reasons" in coverage:
+                print("[incomplete · " + ", ".join(coverage["incomplete_reasons"]) + "]", file=sys.stderr)
+            elif coverage.get("local_only"):
                 print("[local cache · downloaded mail only]", file=sys.stderr)
-            elif coverage.get("limit_reached"):
+            if coverage.get("limit_reached"):
                 print("[search limit reached · narrow your search by date]", file=sys.stderr)
-            elif "next_offset" in coverage:
+            if coverage.get("next_offset") is not None:
                 print(f"[more search results · use --offset {coverage['next_offset']}]", file=sys.stderr)
             elif "folders" in coverage:
                 print("[folder coverage may be partial · cached counts are local]", file=sys.stderr)
-            else:
+            elif "page_limit" in coverage:
                 print(f"[partial Hx results · up to {coverage['page_limit']} per folder]", file=sys.stderr)
+        for tip in (coverage or {}).get("suggestions", []):
+            print(tip.replace("deep=true", "--deep").replace("source=server", "--source server")
+                  .replace("folder=all", "--folder all"), file=sys.stderr)
         if source in (HX_SNAPSHOT, "hx-cache"):
             print(f"[{source} · stored mail only]", file=sys.stderr)
         if source == HX_SNAPSHOT and args.command in ("inbox", "drafts", "list", "search") and not result:

@@ -9,12 +9,19 @@ from uuid import uuid4
 from . import MailError, hx
 
 
+def zone(name):
+    try:
+        return None if name == "local" else ZoneInfo(name)
+    except (ValueError, ZoneInfoNotFoundError, UnicodeError):
+        raise MailError("Use local, UTC or an IANA time zone.", code="invalid_arguments") from None
+
+
 def bounds(after, before, time_zone="local"):
     """Convert each civil midnight separately so DST transitions are respected."""
     if not (after or before):
         return "", ""
     try:
-        zone = None if time_zone == "local" else ZoneInfo(time_zone)
+        tz = zone(time_zone)
         def midnight(day):
             if not day:
                 return ""
@@ -22,7 +29,7 @@ def bounds(after, before, time_zone="local"):
             if value.isoformat() != day:
                 raise ValueError
             # astimezone on a naive datetime uses the system zone on that date.
-            instant = datetime.combine(value, datetime.min.time(), tzinfo=zone)
+            instant = datetime.combine(value, datetime.min.time(), tzinfo=tz)
             return instant.astimezone(timezone.utc).isoformat()[:19]
         low, high = midnight(after), midnight(before)
         if low and high and low >= high:
@@ -112,7 +119,7 @@ def page(request, reply, offset):
         # Outlook sometimes clears MoreDataAvailable on a full page even
         # though the next offset returns another message. Allow a final empty page.
         partial = bool(more) or (hits >= limit and next_page > offset)
-        return {"partial": partial, "next_offset": next_page if partial else None}
+        return {"partial": partial, "next_offset": next_page if partial else None, "hits": hits}
     except (ValueError, KeyError, TypeError):
         raise MailError("Invalid Outlook search reply.", code="invalid_hx_reply") from None
 

@@ -23,11 +23,16 @@ def draft_content(subject, body, *, body_format="plain"):
 class PreparedDraft:
     fields: bytes
     text: str
-    markdown_html: str | None
+    formatted_html: str | None
+
+    @property
+    def markdown_html(self):
+        # Older callers used this name for all markup, including signatures.
+        return self.formatted_html
 
     def matches(self, raw, msg):
         return (msg.get("body") == self.text
-                and (self.markdown_html is None or compose.same_markup(self.markdown_html, raw.get("html"))))
+                and (self.formatted_html is None or compose.same_markup(self.formatted_html, raw.get("html"))))
 
 
 def visible_text(html):
@@ -41,21 +46,21 @@ def prepare_draft(subject, body, *, original_html=None, body_format="plain", sig
     if "\0" in subject + body:
         raise MailError("Remove NUL characters from the draft.")
     html = compose.render(body, original_html=original_html, body_format=body_format, signature=signature)
-    markdown = body_format == "markdown"
+    formatted = body_format in ("markdown", "html")
     text = body.strip()
-    if original_html or markdown:
+    if original_html or formatted:
         # Check authored text and quoted history independently of the footer.
         text = visible_text(html.replace(signature.html, "", 1) if signature else html)
         intro, marker, history = text.partition(compose.SEPARATOR)
-        if markdown and (not intro.strip() or text.startswith(compose.DIVIDER + "\n")):
-            raise MailError("Include visible text in the Markdown body.", code="invalid_draft")
+        if formatted and (not intro.strip() or text.startswith(compose.DIVIDER + "\n")):
+            raise MailError("Include visible text in the formatted body.", code="invalid_draft")
         if original_html and (not marker or history != body.strip().partition(compose.SEPARATOR)[2]
-                              or (not markdown and text != body.strip())):
+                              or (not formatted and text != body.strip())):
             raise MailError("Could not preserve the original quoted text. Review before replying without a quote.",
                             code="quote_mismatch")
     if signature:
         text = visible_text(html)
-    return PreparedDraft(_content_fields(subject, html), text, html if markdown or signature else None)
+    return PreparedDraft(_content_fields(subject, html), text, html if formatted or signature else None)
 
 
 def draft_fields(subject, body, *, original_html=None, body_format="plain"):
@@ -225,13 +230,26 @@ _DETAILS = {"18.57/21.27": "detail_key", "18.57/1.21/21.27": "detail_parent",
             "18.57/30.22/30.30": "body_version"}
 
 
+_MAIL_CLASSES = {
+    "IPM.Note": "mail", "IPM.Note.SMIME.MultipartSigned": "signed_mail",
+    "IPM.Schedule.Meeting.Request": "meeting_request",
+    "IPM.Schedule.Meeting.Canceled": "meeting_cancellation",
+    "IPM.Schedule.Meeting.Resp.Pos": "meeting_response",
+    "IPM.Schedule.Meeting.Resp.Neg": "meeting_response",
+    "IPM.Schedule.Meeting.Resp.Tent": "meeting_response",
+}
+
+
 def _message(fields):
     key = fields.get("key")
     if (not isinstance(key, bytes) or not key or not isinstance(fields.get("subject"), str)
-            or fields.get("kind", "IPM.Note") != "IPM.Note"):
+            or fields.get("kind", "IPM.Note") not in _MAIL_CLASSES):
         return None
     msg = {"id": "hx:" + hashlib.sha256(key).hexdigest(),
            "categories": fields.get("categories")}
+    kind = _MAIL_CLASSES[fields.get("kind", "IPM.Note")]
+    if kind != "mail":
+        msg["item_type"] = kind
     parent = fields.get("parent")
     if isinstance(parent, bytes) and parent:
         msg["folder"] = FOLDER_CLASSES.get(fields.get("folder_class"), "unknown")

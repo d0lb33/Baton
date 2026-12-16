@@ -297,8 +297,9 @@ empty-trash operation is exposed.
 
 ### Saving a reference to a message
 
-For private notes, store **account** and **email_id** together. Live JSON
-listings, server searches and message reads return both in the CLI and MCP.
+For private notes, store **account** and **email_id** together. Use
+`--detail full` in live CLI JSON or `"detail":"full"` on live MCP lists
+and searches for portable IDs. A full single-message read remains detailed.
 If you only have a local number, use
 `reference` or MCP `get_message_reference` with the numeric `local_id`.
 The CLI prints a ready-to-run recall command.
@@ -435,10 +436,59 @@ or use `plain` for literal text. Use Markdown only for the part you write.
 
 Use paragraphs, line breaks, headings, **bold**, *italics*, numbered and
 bulleted lists, block quotes, code, pipe tables and named links. Use absolute
-HTTP, HTTPS or mailto targets. Raw HTML is escaped. Attach images as files.
+HTTP, HTTPS or mailto targets. Markdown mode escapes raw HTML.
 Reads return visible text. Keep the Markdown source for later edits.
 The client checks the saved markup and text against a fresh Outlook fetch.
 If a save is unconfirmed, check Drafts before any further action.
+
+#### Rich HTML, colors and custom layouts
+
+Use `--html` or `--body-format html` for custom formatting in `draft`, `reply`
+and `edit-draft`. Use `"body_format":"html"` with the same MCP tools listed
+above. Supply only your own body fragment. The server applies the signature
+and reply history separately. Use `preserve_quote=true` when editing a
+quoted reply. Keep your source for later edits. Reads return text and the
+draft revision binds the formatting, even if only a color changed.
+
+```sh
+./mail --allow-writes draft --subject 'Project update' --request-id update-01 --html --body-file - <<'HTML'
+<h2 style="color:#461D7C;font-family:Georgia,serif">Project update</h2>
+<p>The review is <strong style="background-color:#FDD023;color:#241337">ready</strong>.</p>
+<p><a href="https://example.org/review" style="background-color:#461D7C;color:white;padding:8px 12px;display:inline-block;text-decoration:none">Open review</a></p>
+HTML
+```
+
+Example MCP arguments for an unsent reply follow. Replace the account,
+parent ID and request ID with the values for your message.
+
+```json
+{
+  "account": "default",
+  "local_id": 12,
+  "request_id": "review-reply-12",
+  "body_format": "html",
+  "body": "<p>Thanks! I can review this by <strong style='color:#176746'>Friday</strong>.</p>"
+}
+```
+
+- Use headings, paragraphs, spans, lists, block quotes, code, tables,
+  links and images. Inline styles support text and background colors,
+  font family, size and weight, spacing, borders, alignment and dimensions.
+  Use hex colors for predictable output. For data tables use `thead`,
+  `th` and `tbody`. Use `role="presentation"` for layout tables.
+- Link to absolute HTTP, HTTPS, mailto or telephone destinations. Use
+  approved public HTTPS images with descriptive `alt` text. Recipients may
+  block remote images. The client never downloads them during composition.
+  Do not add tracking images. Attach local images as files. The embedded
+  signature logo is managed separately.
+- Provide a fragment without document wrappers or external stylesheets.
+  Unsupported tags, event handlers, scripts, forms, unsafe links and CSS
+  resource loads are rejected before saving. Use simple inline styles and
+  balanced tags. The [HTML renderer](exchange_mail/html_body.py) defines the
+  accepted elements and properties. Rendering varies between email apps.
+- To send with permission, pass the saved revision to `send_draft`. Review
+  the text, recipients, links, image targets and files. Confirmation is
+  still required for every send.
 
 ### Email signatures
 
@@ -464,7 +514,7 @@ Software Engineer
 [sam@example.org](mailto:sam@example.org) | [example.org](https://example.org/)
 ```
 
-Line breaks and inline Markdown work with either plain or Markdown message
+Line breaks and inline Markdown work with plain, Markdown or HTML message
 bodies. Raw HTML is escaped. Prefer `--logo-file` with a small PNG (up to
 256 KiB and 4096 pixels per side). The CLI embeds it as an inline attachment,
 checks its content ID and downloads the bytes to verify it. A hosted image
@@ -576,27 +626,100 @@ and of which messages have previously been synced.
 ./mail --hx-session live watch --folder inbox --interval 60
 ```
 
-Replace ID with a returned local message number. The search string accepts
-Outlook query syntax. Additional filters are combined with AND. Start dates
-are inclusive and end dates exclusive. The structured filters `--after` and
-`--before` use local calendar days by default. Pass `--time-zone UTC` or an
-IANA zone such as `--time-zone America/Chicago` to override this. Exchange
-receives whole UTC days. The client trims results at each local midnight,
-including across daylight saving changes. Use a folder path
-or ID from `folders` when names repeat. Omit the folder to search across
-the primary mailbox. Online Archive and shared mailboxes are unverified.
+### Searching Outlook
 
-Live searches can follow up to five Exchange pages to fill the result limit.
-Use `--single-page` to request just one. In JSON, `source: hx-search`
-confirms a server query. Repeat the same query
-and filters with `--offset` set to `coverage.next_offset` until it is null.
-Results follow Outlook's ranking. A page can be short after duplicate
-removal, or empty at the end. Search order can change during delivery.
-The latest search for the same account, filters and folder replaces its
-previous continuation. Restart after 15 minutes of inactivity. If
-`coverage.limit_reached` appears, narrow the date range. The CLI keeps
-query digests, paging IDs and result IDs locally. The server receives
-the actual query.
+Use a single Outlook expression in the CLI or MCP. For example, an agent
+looking for one of two phrases in old mail can make one call to
+`search_mail` with these arguments, using the account from `list_accounts`.
+
+```json
+{
+  "account": "default",
+  "query": "\"project tracker\" OR \"project register\"",
+  "received_before": "2021-01-01",
+  "deep": true
+}
+```
+
+```sh
+./mail search '"project tracker" OR "project register"' --before 2021-01-01 --deep
+./mail --json search 'subject:(invoice OR receipt) NOT from:example.org' --limit 50
+./mail --json search 'from:example.org' --fields subject,from,received,preview
+./mail --json search 'hasattachment:yes' --detail minimal
+./mail --json search 'attachment:budget' --detail full
+```
+
+#### What matches
+
+Outlook supplies candidates. The client checks the following forms against
+available message data, including cached bodies. The same checks guide SQLite
+search. Exchange can rank, tokenize or index other fields differently.
+
+| Expression | Client check | Live Hx evidence |
+| --- | --- | --- |
+| `project tracker`, `project AND tracker` | Both terms, possibly in different fields | Hx returned loose candidates for two words, including with explicit AND |
+| `"project tracker"` | Contiguous, case-insensitive substring in one field | Accepted. A zero-hit response alone cannot establish phrase semantics |
+| `("project tracker" OR "project register") NOT subject:sample` | Parentheses, uppercase NOT, AND, OR in that precedence order | Grouped and Boolean requests accepted. Check the resulting messages |
+| `from:example.org`, `to:user@example.org` | Sender address or display name, To address | Both returned candidates. To may require a detail read |
+| `subject:budget`, `body:budget` | Substring within the named field | Subject matches verified. Body coverage depends on available text |
+| `attachment:budget`, `hasattachment:yes` | Attachment filename or presence | Both returned candidates. Attachment contents are outside client verification |
+| `received:<2021-01-01`, `sent:2025-04-01..2025-04-30` | Calendar boundaries, inclusive range endpoints | Inline received cutoff agreed with the structured cutoff in a live check. Sent filtering needs further verification |
+| `isread:no`, `category:"Needs review"` | Read flag or exact label ignoring case | A category probe gave zero hits. Missing metadata limits verification |
+
+Unqualified terms check subject, sender, preview, body and available filenames.
+For structured filters use `sender`, `subject`, `unread_only`, `has_attachments`,
+`received_after` and `received_before`. These combine with the expression using
+AND. The start is inclusive and the end exclusive. Structured and supported
+inline dates use local days by default. Set `--time-zone America/Chicago` or
+`time_zone` to an IANA zone or UTC. Each midnight is converted independently
+across daylight saving changes. The live query covers whole UTC days, then
+the client checks the edges. Use a folder path or ID from `folders` when
+names repeat. Omitting the folder searches across the primary mailbox.
+Online Archive and shared mailboxes remain unverified.
+
+A `match.field` identifies evidence for one term. A short `match.excerpt`
+shows matching text when useful. A row marked `match.verified=false` is an
+Outlook candidate or a match with insufficient data. Check it before citing
+it. Definitive nonmatches in the checked fields are counted in
+`coverage.excluded_nonmatches`. Unsupported local expressions can go to
+Outlook with `outlook_only_syntax` reported. Their semantics remain unverified.
+
+For a difficult search use `--deep` or `deep=true`. This can broaden a positive
+quoted phrase to an AND query, then check the original phrase. Within a page
+it prefers verified server matches and subject evidence. A normal quoted
+search can fetch up to four missing details. Deep search can fetch up to 32
+per call. These reads preserve read state and may cache message bodies.
+Optional category and reply lookups have separate costs. No file is downloaded
+for text matching.
+
+#### Results and paging
+
+MCP defaults to `detail="compact"` for search, message and thread lists,
+batch reads, folders and changes. `read_message` stays detailed. CLI JSON
+defaults to compact for Outlook search and retains previous defaults for
+other commands. Use `minimal` for triage or `full` for IDs and metadata.
+For search, `fields` is an optional list such as `["subject","from","received"]`.
+It overrides the preset. The client retains `local_id` and relevant warnings.
+Keep the account label with local IDs. Compact rows use known folder paths.
+`folder_resolved=false` means the folder could not be named. Unknown categories
+are omitted and `[]` confirms no labels.
+
+- Follow `coverage.next_offset` when `has_more` is true. Repeat the same
+  expression, source, deep setting and filters with that offset. Treat it as
+  opaque. Pages can be short or empty after filtering and deduplication.
+- `complete` concerns the search candidates and verification work. Even a
+  completed search cannot prove that Outlook indexed every message or file.
+  If `partial` is true with no next page, check `incomplete_reasons` and any
+  `suggestions`. For example, `undecodable_hits` means the client could not
+  read those items. `duplicates` are counted separately. Earlier gaps can
+  remain in `previous_page_gaps` after the last page.
+- A call follows up to five server pages, or twelve for deep searches.
+  Set `--single-page` or `auto_page=false` for one. At the server offset
+  limit, narrow the dates. Repeating a search from the start replaces its
+  cursor. Server cursors expire after 15 minutes of inactivity. Cached
+  continuations and prior coverage expire after two minutes or invalidation.
+  Restart on `hx_search_expired`. Query state stores digests, paging IDs,
+  local IDs and coverage indicators. Live requests send the query to Outlook.
 
 ### Fast local search and history downloads
 
@@ -626,24 +749,21 @@ The tool cannot verify a complete server inventory or remove stale messages.
 
 The live CLI and MCP `search_mail` accept three sources.
 
-- `server` (CLI default) runs the Outlook query and caches results.
-- `local` searches downloaded data only. `--hx-cache search` also works offline.
-  SQLite uses a trigram index when available. Supported filters include
-  `from:`, `to:`, `subject:`, `body:`, `attachment:`, `hasattachment:`,
-  `isread:`, `category:`, `received:` and `sent:`. Combine phrases with parentheses and
-  uppercase `AND`, `OR`, `NOT`. Local matching uses case-insensitive substrings
-  and UTC dates in raw query expressions. Category names match exactly
-  ignoring case. Unknown labels never count as an empty list, even under
-  `NOT category:`. Use the structured date filters
-  for local days. Missing fields, bodies and attachment names limit matches.
-- `auto` (MCP default) can search a recent folder window for date-bounded
-  queries when the window spans the start date. Text searches also require
-  cached bodies.
-  These results carry `window_only` and partial coverage. It can also reuse
-  a complete first page confirmed by Outlook within two minutes when the
-  local IDs still match. Otherwise it asks Outlook, including for
-  unsupported local syntax, empty results and subsequent pages. Use `local`
-  to keep query text on this computer.
+- `auto` is the default for CLI search and MCP. A recent folder window
+  spanning the requested start can answer a date-bounded search, with
+  `window_only` reported. Text queries also require bodies in that window.
+  A complete Outlook result can be reused for two minutes when local
+  membership agrees. Otherwise the client queries Outlook. After the last
+  server page it adds matching cached messages that Outlook did not return,
+  deduplicated by local ID. Rows labeled `cached_only` may be stale.
+- `server` requires a live Outlook query and excludes cache-only supplements.
+  The client can still use matching, version-checked body text to verify hits.
+- `local` searches only downloaded mail. `--hx-cache search` works offline.
+  SQLite uses a trigram index when available. Local results carry
+  `local_cache_only`. For local and deep searches, `coverage.mirror` reports
+  the latest applicable history job when available. Its dates are UTC and
+  its counts describe that job. Missing fields and partial downloads limit
+  what can be found. Use this source to keep queries on the computer.
 
 ### Folder and message actions
 
@@ -1191,17 +1311,18 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   arguments are `{"query":"budget","folder":"Archive","received_after":"2025-01-01","has_attachments":true}`.
   Optional fields include `sender`, `subject`, `received_before`, `unread_only`,
   `limit` and `offset`. Use `time_zone` for local, UTC or an IANA zone.
-  Dated searches default to 100 results when the limit is omitted.
-  Automatic paging follows up to five pages. Set `auto_page` to false for
+  Searches default to 20 results. See [search examples and coverage](#searching-outlook).
+  Automatic paging follows up to five pages or twelve with `deep=true`. Set `auto_page` to false for
   one page. Follow `coverage.next_offset` with the same filters until null.
   Omit `folder` to search everywhere, including Archive, Deleted Items and
   Sent Items. Use `folder="inbox"` for Inbox alone.
 - The CLI marks messages Outlook considers replied to with `↩` in lists and
   `Replied` in individual reads. JSON and MCP return `is_replied` when Hx
-  supplies the flag. A false or absent flag cannot rule out a response.
+  supplies the flag and the selected fields include it. A false or absent flag cannot rule out a response.
 - For a morning briefing try “Summarize this morning's Inbox, include my
   replies and flag anything I still need to answer.” Live MCP `list_messages`
-  and `search_mail` add `reply_context` to Inbox rows. `direct_reply` verifies
+  adds `reply_context` to Inbox rows by default. On `search_mail`, request it
+  with `"include_replies":true`. `direct_reply` verifies
   a sent message's parent by conversation ID and index. `replied` means
   Outlook marked the original but the exact sent copy is unverified.
   `later_in_thread` describes other activity. `unknown` leaves the question open.

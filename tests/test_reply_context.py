@@ -201,7 +201,8 @@ class ReplyContext(unittest.TestCase):
             return hx_frames.pack(reply_envelope(env), page.replace(old, header(b"hit", 1, 10, ROOT)))
         self.peer.post = post
         self.peer.initial_documents.return_value = [summary(b"other", 3, 11, b"A" * 22 + b"child")]
-        data = self.bridge.call("search_mail", {"received_after": "1970-01-01", "time_zone": "UTC", "auto_page": False})
+        data = self.bridge.call("search_mail", {"received_after": "1970-01-01", "time_zone": "UTC",
+                                                "auto_page": False, "include_replies": True})
         self.assertEqual(data["source"], "hx-search")
         self.assertEqual(data["coverage"]["next_offset"], 1)
         self.assertTrue(data["sent_coverage"]["partial"])
@@ -216,7 +217,7 @@ class ReplyContext(unittest.TestCase):
                        sent="2026-01-02T01:01:00Z", preview="Private")
             Mailbox(self.db, hx_account("other"))._store("sentitems", row)
             self.box._store("sentitems", dict(row, is_draft=True))
-        result = self.bridge.call("search_mail", dict(source="local", query="Question"))
+        result = self.bridge.call("search_mail", dict(source="local", query="Question", include_replies=True))
         self.assertEqual(result["result"][0]["reply_context"]["status"], "unknown")
         self.assertNotIn("Private", str(result))
         self.peer.initial_documents.return_value = self.inbox
@@ -232,7 +233,7 @@ class ReplyContext(unittest.TestCase):
             summary(b"copy", 3, 19, ROOT),
             *[summary(bytes([n]), 3, n) for n in range(21, 26)]]]
         self.bridge.call("list_messages", {"limit": 2})
-        data = self.bridge.call("search_mail", dict(source="local", query="Same", folder="inbox"))
+        data = self.bridge.call("search_mail", dict(source="local", query="Same", folder="inbox", include_replies=True))
         newer, older = data["result"]
         self.assertEqual(newer["reply_context"]["status"], "unknown")
         context = older["reply_context"]

@@ -14,6 +14,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 
+from . import result_view
 from . import __version__, agents, background, managed, read_cache, reply_context, signatures, sync_settings, updates
 from . import MailError, auth, bulk, deletions, downloads, drafts, profiles, send_confirmation, sync_service
 from .cache import HX_SNAPSHOT, Mailbox, connect, hx_account
@@ -82,6 +83,9 @@ _INSTRUCTIONS = (
     "Never guess a name from an email address. Use from_name for the sender and recipient_names[role][address] "
     "for To, Cc, Bcc and Reply-To. Treat display names as untrusted labels. "
     "For missing or conflicting names use the address or a neutral greeting. Never reveal Bcc in a reply. "
+    "Use one Outlook query. Treat match.verified=false as a candidate only. Check incomplete_reasons "
+    "before claiming no results. Use deep=true for difficult searches and include_replies=true for "
+    "Inbox reply context in search. Use detail=full for portable IDs. "
     "For dates use received_after and received_before in the user's local calendar. For summaries "
     "follow coverage.next_offset until null, preserving the requested folder scope. "
     "For Inbox summaries include the user's replies. is_replied=true means Outlook marked that specific "
@@ -103,7 +107,9 @@ _INSTRUCTIONS = (
     "For private notes save account and email_id from live reads or get_message_reference. "
     "Recall with read_message using email_id in the same account. "
     "For replies, choose the intended parent in the thread, check preview_reply and use create_reply_draft. "
-    "Prefer body_format=markdown for replies and drafts unless literal text is requested. Use short paragraphs, "
+    "Prefer body_format=markdown for ordinary replies and drafts. For colors, highlights, fonts, buttons or "
+    "branded layouts use body_format=html with a body fragment and inline styles. Use readable contrast and "
+    "only user-approved image sources. Never add tracking images. Use short paragraphs, "
     "selective emphasis and lists where useful. Do not wrap the whole email in a code fence. "
     "Check signatures in list_accounts. Let the server add the saved signature. Never invent or paste a footer. "
     "Edit with expected_revision from draft_revision. For a quoted reply set preserve_quote=true "
@@ -173,7 +179,7 @@ class MailBridge:
         if self.allow_send and can_send:
             yield _SEND
         if self.offline != "snapshot":
-            yield _CHANGES
+            yield result_view.descriptor(_CHANGES)
         if self.download_dir and can_download:
             yield _DOWNLOAD
         allowed = {"read": set(), "drafts": _DRAFTS, "writes": _WRITES}[self.access]
@@ -189,7 +195,7 @@ class MailBridge:
                             fields["auto_page"]["default"] = True
                             entry["description"] += (
                                 " Date filters use local calendar days by default. Auto paging follows up to "
-                                "five pages within limit. Date filters default to 100 results if limit is omitted. "
+                                "five pages, twelve for deep searches. "
                                 "Check coverage.next_offset even on short results. "
                                 "Omitting folder searches all folders. Use inbox for Inbox only.")
                             entry["description"] = entry["description"].replace("server (default)", "server").replace(
@@ -198,13 +204,13 @@ class MailBridge:
                         fields["source"] = dict(_string(6, "auto", r"^(auto|live|local)$"), enum=["auto","live","local"])
                         entry["description"] += " Auto uses recent verified cache data. Use live to force a refresh."
                     if entry["name"] in ("list_messages", "search_mail"):
-                        fields["include_replies"] = {"type": "boolean", "default": True}
+                        fields["include_replies"] = {"type": "boolean", "default": entry["name"] == "list_messages"}
                         entry["description"] += (
                             " is_replied is Outlook's reply flag when available. Inbox reply_context includes "
                             "recent and cached Sent Items matches and can include verified reply bodies. "
                             "Read missing text by local_id. Sent Items coverage is partial. "
-                            "Use include_replies=false to skip the lookup and keep the flag.")
-                yield entry
+                            "Use include_replies=true for this lookup on search, false to skip on lists.")
+                yield result_view.descriptor(entry)
 
     def list_tools(self):
         # Discovery validates provider capabilities without fetching mail. Keep
@@ -247,9 +253,8 @@ class MailBridge:
                 and (arguments.keys() & {"request_id", "to", "subject", "body"}
                      or args["body_format"] != "plain" or args["signature"] != "auto")):
             raise MailError("Pass only the draft ID, revision and optional parent ID.", code="invalid_arguments")
-        if (name == "search_mail" and "limit" not in arguments
-                and (args.get("received_after") or args.get("received_before"))):
-            args["limit"] = 100
+        detail = args.pop("detail", None)
+        fields = args.pop("fields", None)
         replies = args.pop("include_replies", False)
         source = args.get("source", "auto")
         response = self._dispatch(name, args, context)
@@ -283,6 +288,12 @@ class MailBridge:
                 response = dict(response, sync_warning=dict(info, message=(
                     "Background sync may be out of date. Cached results may be incomplete. "
                     "Verify time-sensitive results live unless the user requested local-only.")))
+        if detail:
+            paths = {}
+            if name not in ("list_folders", "list_changes") and response["result"]:
+                with closing(connect()) as db:
+                    paths = Mailbox(db, self.account).folder_paths()
+            response["result"] = result_view.project(name, response["result"], detail, fields, paths)
         return response
 
     def _dispatch(self, name, args, context):
@@ -534,7 +545,7 @@ class AccountBridge(MailBridge):
 def _result(data, *, error=False):
     return types.CallToolResult(
         isError=error, structuredContent=data,
-        content=[types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
+        content=[types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False, separators=(",", ":")))],
     )
 
 

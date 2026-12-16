@@ -147,7 +147,7 @@ def same_markup(expected, actual):
 
 
 def render(body, *, original_html=None, body_format="plain", signature=None):
-    """Format only the authored portion. Never interpret quoted mail as Markdown."""
+    """Apply the requested body format only to authored content. Sanitize the quoted history separately."""
     intro, split, history = body.partition(SEPARATOR)
     headers, gap, source = history.partition("\n\n")
     fields = [HEADER.fullmatch(line) for line in headers.splitlines()]
@@ -165,9 +165,10 @@ def render(body, *, original_html=None, body_format="plain", signature=None):
     else:
         intro, reply = body, ""
     footer = signature.html if signature else ""
-    if body_format == "markdown":
-        from . import markdown_body
-        return f'<html><body style="{STYLE}">{markdown_body.render(intro)}{footer}{reply}</body></html>'
+    if body_format in ("markdown", "html"):
+        from . import html_body, markdown_body
+        authored = f"<div>{html_body.render(intro)}</div>" if body_format == "html" else markdown_body.render(intro)
+        return f'<html><body style="{STYLE}">{authored}{footer}{reply}</body></html>'
     if body_format != "plain":
-        raise MailError("Use plain or markdown for body_format.", code="invalid_draft")
+        raise MailError("Use plain, markdown or html for body_format.", code="invalid_draft")
     return f'<html><body><div style="{STYLE}">{_lines(intro)}</div>{footer}{reply}</body></html>'

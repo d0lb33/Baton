@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0 · 2026-12-16
+
+Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+Existing 0.6.x and 0.7.x connections pick up the shared service update automatically.
+
+- Create and edit rich HTML drafts and threaded replies with `--html` or
+  `body_format="html"`. Style text, highlights, fonts, buttons and tables.
+  HTML is validated before saving and checked on readback. Saved revision
+  sends keep the existing user confirmation and link review.
+- Search with one Outlook expression. Check words, quoted phrases, Boolean
+  groups and field filters against available message data. Use `--deep` or
+  `deep=true` for more verification and matching excerpts. Structured and
+  inline date filters share local calendar boundaries.
+- **Changed defaults.** CLI Outlook search now uses automatic cache and
+  server search. Search JSON and MCP collection results default to compact.
+  Request `detail=full` for portable IDs or select search `fields`. MCP
+  searches default to 20 results even with date filters. Use
+  `include_replies=true` to add Inbox reply context on searches.
+- Distinguish additional pages from missing data. Report duplicates,
+  skipped hits, unverified candidates, cache-only results and mirror
+  progress separately. Recognize signed mail and common meeting notices.
+- Resolve cached folder paths and omit unknown category lists in search.
+  Confirmed empty category lists remain `[]`.
+
 ## 0.7.0 · 2026-12-16
 
 Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.

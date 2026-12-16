@@ -129,6 +129,32 @@ class Replies(unittest.TestCase):
             self.tools.call_tool("create_reply_draft", dict(args, body_format="plain"))
         self.assertEqual(err.exception.code, "request_conflict")
 
+    def test_html_reply_all_and_color_only_edit_keep_quote(self):
+        parent = b"p" * 22
+        source = message(body="**Original**", index=parent)
+        original = hx.messages(source)[0]
+
+        def formatted(intro):
+            content = drafts.quoted_body(original, intro)
+            html = compose.render(content, body_format="html", original_html="<pre>**Original**</pre>")
+            return saved(body="stub", index=parent + b"child").replace(b"<pre>stub</pre>", html.encode())
+
+        body = '<span style="color:#461d7c">Thanks</span>'
+        revised = body.replace("#461d7c", "green")
+        before, after = formatted(body), formatted(revised)
+        self.peer.side_effect = [source, ack(), before, before, ack(), after]
+        args = dict(self.args, quote=True, body=body, body_format="html")
+        reply = self.tools.call_tool("create_reply_draft", args)["result"]
+        self.assertTrue(reply["parent_verified"])
+        edit = dict(local_id=reply["local_id"], expected_revision=reply["draft_revision"], preserve_quote=True,
+                    expected_subject="Re: Update", subject="Re: Update", body=revised, body_format="html")
+        change = self.tools.call_tool("update_draft", edit)["result"]
+        self.assertEqual(change["outcome"], "updated")
+        self.assertNotEqual(reply["draft_revision"], change["draft_revision"])
+        wire = dict(scalars(self.peer.call_args_list[4].args[0]))["2.6/2.11/0.37"]
+        self.assertIn("color:green", wire)
+        self.assertIn("<pre>**Original**</pre>", wire)
+
     def test_format_only_edit_and_verified_noop(self):
         original = saved()
         local, = self.c.ingest(original)

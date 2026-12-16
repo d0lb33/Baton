@@ -54,7 +54,7 @@ class LocalSearch(Fixture):
                     ('subject:"a\' OR 1=1 --"', []),
                 ]:
                     with self.subTest(query=query, indexed=indexed):
-                        self.assertEqual([m["local_id"] for m in self.cache.search(query, outlook=True)], result)
+                        self.assertEqual([m["local_id"] for m in self.cache.search(query, outlook=True, time_zone="UTC")], result)
 
     def test_index_has_no_stale_text_or_cross_account_results(self):
         self.add("a", body="unshared")

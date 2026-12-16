@@ -172,88 +172,10 @@ class HxClient:
     def supports_search(self):
         return self.operations is not None and "32.36" in self.operations
 
-    def query_mail(self, source, *, auto_page=False, include_categories=False, check_cancelled=None, **args):
-        """Keep the search page and its cursor independent of optional label lookups."""
-        origin, rows = self._query_page(source, auto_page=auto_page, **args)
-        if include_categories and source != "local":
-            missing = {r["local_id"]: r for r in rows if r.get("categories") is None}
-            if missing:
-                self._fill_categories(missing, check_cancelled)
-                if self.search_coverage is not None:
-                    self.search_coverage["category_lookups"] = sum(
-                        r.get("categories_error") != "skipped" for r in missing.values())
-        return origin, rows
-
-    def _query_page(self, source, *, auto_page, **args):
-        """Only reuse a complete recent server result when the local matches agree."""
-        db = self.cache.db
-        self.search_coverage = None
-        if source == "local":
-            return "hx-cache", self.cache.search(**args, outlook=True)
-        bounds = hx_search.bounds(args.get("received_after", ""), args.get("received_before", ""),
-                                  args.get("time_zone", "local"))
-        key = self.cache.account, sha256(json.dumps(
-            [bounds, {k: v for k, v in args.items() if k not in ("limit", "offset")}], sort_keys=True
-        ).encode()).hexdigest()
-        if source == "auto" and not args["offset"]:
-            local = read_cache.search(self, args)
-            if local:
-                rows, self.search_coverage = local
-                return "hx-cache", rows
-            try:
-                cached = self.cache.search(**dict(args, limit=args["limit"] + 1), outlook=True)
-            except MailError as exc:
-                if exc.code not in ("unsupported_local_query", "invalid_query"):
-                    raise
-                cached = []
-            recent = db.execute("""
-                SELECT ids,fetched FROM hx_query_results WHERE account=? AND digest=? AND fetched>? AND fetched<=?
-            """, (*key, time.time() - 120, time.time())).fetchone()
-            if recent and cached and len(cached) <= args["limit"]:
-                ids = json.loads(recent["ids"])
-                by_id = {m["local_id"]: m for m in cached}
-                if set(ids) == set(by_id):
-                    self.search_coverage = dict(partial=False, next_offset=None, checked_at=recent["fetched"])
-                    return "hx-cache", [by_id[k] for k in ids]
-        rows = self._search_pages(args, bounds, auto_page)
-        if not args["offset"]:
-            with db:
-                db.execute("DELETE FROM hx_query_results WHERE (account=? AND digest=?) OR fetched<?",
-                           (*key, time.time() - 120))
-                if rows and not self.search_coverage["partial"]:
-                    db.execute("INSERT INTO hx_query_results VALUES(?,?,?,?)",
-                               (*key, time.time(), json.dumps([r["local_id"] for r in rows])))
-        return "hx-search", rows
-
-    def _search_pages(self, args, bounds, auto_page):
-        low, high = bounds
-        params = dict(args)
-        params.pop("time_zone", None)
-        if low or high:
-            params["received_after"], params["received_before"] = hx_search.server_days(low, high)
-            params["namespace"] = ["calendar", low, high]
-        rows = []
-        skipped = 0
-        for page in range(1, 6):
-            params["limit"] = args["limit"] - len(rows)
-            for row in self.search(**params):
-                stamp = row.get("received", "")[:19]
-                if (low or high) and not stamp:
-                    skipped += 1
-                    continue
-                if (not low or low <= stamp) and (not high or stamp < high):
-                    rows.append(row)
-            coverage = self.search_coverage
-            skipped += coverage.get("skipped_hits", 0)
-            cursor = coverage.get("next_offset")
-            if not auto_page or cursor is None or len(rows) >= args["limit"]:
-                break
-            params["offset"] = cursor
-        if page > 1:
-            coverage["pages"] = page
-        if skipped:
-            coverage.update(skipped_hits=skipped, partial=True)
-        return rows
+    def query_mail(self, source, *, auto_page=False, include_categories=False, deep=False,
+                   check_cancelled=None, **args):
+        from .search_engine import Search
+        return Search(self, source, args, deep, auto_page, check_cancelled).run(include_categories)
 
     def search(self, query="", *, folder="all", limit=20, offset=0, namespace=None, **filters):
         """Use only this query's results, in service order, even for older messages."""
@@ -276,14 +198,17 @@ class HxClient:
         response = self._call(request, "32.36")
         coverage = hx_search.page(request, response, offset)
         records = _decode(response)
-        if namespace is not None:
-            hits = sum(v is None and p == "32.36/32.38/32.39/20.54" for p, v in hx._fields(response))
-            coverage["skipped_hits"] = max(0, hits - len(records))
+        missed = max(0, coverage.pop("hits") - len(records))
+        if missed:
+            coverage["skipped_hits"] = missed
         if len(records) > limit or (key and any(raw.get("parent") != key for raw, _ in records)):
             raise _invalid()
         if coverage["next_offset"] is not None and coverage["next_offset"] > 10000:
             coverage.update(next_offset=None, limit_reached=True)
         ids = [k for k in dict.fromkeys(self._store(records, search_hit=True)) if k not in cursor.seen]
+        if len(records) > len(ids):
+            coverage["duplicates"] = len(records) - len(ids)
+        self.search_seen = cursor.seen.union(ids)
         cursor.save(ids, coverage["next_offset"])
         self.search_coverage = coverage
         by_id = {row["local_id"]: row for row in self.cache.search(local_ids=ids, limit=1000)}
@@ -557,7 +482,7 @@ class HxClient:
             groups = drafts.recipients([address])
         digest = (drafts.fingerprint(subject=subject, body=body, recipients=groups, body_format=body_format,
                                     signature=footer)
-                  if addressed or footer or body_format == "markdown"
+                  if addressed or footer or body_format != "plain"
                   else _content_hash(subject, body, address))
         if addressed and len(hx_wire.save_draft(prepared.fields, item=b"x", recipients=groups)) > hx.MAX_DOCUMENT - 4096:
             raise MailError("Draft exceeds the Hx document limit.", code="invalid_draft")
@@ -716,7 +641,7 @@ class HxClient:
         prepared = hx.prepare_draft(subject, body, original_html=original_html, body_format=body_format,
                                     signature=footer)
         return self._submit_checked(local_id, self._stored_key(local_id), to, subject, prepared.text, [],
-                                    expected_html=prepared.markdown_html, signature=footer,
+                                    expected_html=prepared.formatted_html, signature=footer,
                                     review=True, parent=parent, context=review_context, local_only=local_only)
 
     def _submit_checked(self, local, key, address, expected_subject, expected_body, attachment_ids,
@@ -725,7 +650,7 @@ class HxClient:
         account, db = self.cache.account, self.cache.db
         raw, draft = self._fetch_key(key)
         saved = expected_revision is not None
-        if (draft.get("is_draft") is not True or draft.get("folder") != "drafts"
+        if (draft.get("item_type") or draft.get("is_draft") is not True or draft.get("folder") != "drafts"
                 or self.cache._row(local)["remote_id"] != draft["id"]):
             raise MailError("This is no longer the selected draft.", code="send_conflict")
         if saved:
