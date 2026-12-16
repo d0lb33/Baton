@@ -51,7 +51,7 @@ def _prefetch(client, ids, attachments, stop):
     return count
 
 
-def _history(client, scope, config, today, stop):
+def _history(client, scope, config, today, stop, *, max_requests=3):
     box = client.cache
     db = box.db
     after, initial, end = _bounds(config, today)
@@ -61,7 +61,7 @@ def _history(client, scope, config, today, stop):
                           WHERE account=? AND scope=? AND anchor=? AND days=?""", key).fetchone()
     after, before = tuple(saved) if saved else (after, initial)
     job = History(box, scope, after, before)
-    result = job.run(client, max_requests=3)
+    result = job.run(client, max_requests=max_requests)
     busy = result["state"] in ("scanning", "downloading")
     if config["attachments"] and not busy and not stop.is_set():
         # History may already contain bodies downloaded without their files.
@@ -90,20 +90,24 @@ def _step(db, identity, folder, config, stop):
         scope = box.resolve_folder(folder)
         window = db.execute("SELECT versions FROM sync_windows WHERE account=? AND scope=?",
                             (identity, scope)).fetchone()
+        recent_busy = False
         if window:
             ids = list(map(int, json.loads(window[0])))
-            if _prefetch(client, ids, config["attachments"], stop) >= 4:
-                return {"state": "recent_bodies"}, True
+            recent_busy = _prefetch(client, ids, config["attachments"], stop) >= 4
         if stop.is_set():
             return {}, False
-        return _history(client, scope, config, datetime.now(timezone.utc).date(), stop)
+        # Reserve a history slot even under sustained arrivals. Reopen the
+        # persisted range and pending queue rather than starting a new scan.
+        result, busy = _history(client, scope, config, datetime.now(timezone.utc).date(), stop,
+                                max_requests=1 if recent_busy else 3)
+        return result, recent_busy or busy
 
 
 def maintain(identity, config, report, stop, wake):
     """Keep history resumable without holding up the Inbox notification stream."""
     while not stop.is_set() and not wake.wait(1):
         pass
-    next_refresh, due, progress, errors = {}, {}, {}, {}
+    next_refresh, due, progress, errors, checked = {}, {}, {}, {}, {}
     while not stop.is_set():
         if wake.is_set():
             wake.clear()
@@ -118,7 +122,8 @@ def maintain(identity, config, report, stop, wake):
                 with closing(connect()) as db:
                     if folder != "inbox" and now >= next_refresh.get(folder, 0):
                         refresh(db, identity, folder)
-                        next_refresh[folder] = now + 90
+                        checked[folder] = time.time()
+                        next_refresh[folder] = time.monotonic() + 90
                     result, busy = _step(db, identity, folder, config, stop)
                 progress[folder] = result
                 errors.pop(folder, None)
@@ -126,13 +131,9 @@ def maintain(identity, config, report, stop, wake):
                 if folder != "inbox":
                     due[folder] = min(due[folder], next_refresh[folder])
             except auth.LoginRequired:
-                report(dict(error="login_required"))
-                stop.set()
-                return
+                raise
             except Exception as exc:
                 errors[folder] = exc.code if isinstance(exc, MailError) else "background_error"
                 due[folder] = now + 60
-            report(dict(history=dict(progress), background_error=dict(errors)))
-            if folder != "inbox" and wake.is_set():
-                break
+            report(dict(history=dict(progress), background_error=dict(errors), folder_checked=dict(checked)))
         wake.wait(1)

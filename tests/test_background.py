@@ -338,3 +338,68 @@ class Background(unittest.TestCase):
         status = self.call("sync_status")["result"]["worker"]
         self.assertEqual(status["error"], "account_changed")
         self.assertNotIn("history", status)
+
+    def test_restart_reuses_exact_saved_job_and_rejects_foreign_launcher(self):
+        with self.assertRaises(MailError):
+            self.cli("daemon", "restart")
+        self.cli("sync-settings", "school", answers="3\n\n\n\ny\n")
+        saved = sync_settings._path().read_bytes()
+        self.launch.reset_mock()
+        self.assertTrue(json.loads(self.cli("--json", "daemon", "restart"))["result"]["restart_requested"])
+        self.assertEqual(self.launch.call_args.args[:2], ("kickstart", "-k"))
+        self.assertEqual(sync_settings._path().read_bytes(), saved)
+        self.launch.side_effect = [1, 0]
+        self.cli("daemon", "restart")
+        self.assertEqual(self.launch.call_args.args[0], "bootstrap")
+        sync_settings._plist().write_bytes(plistlib.dumps(dict(sync_settings._job(), ProgramArguments=["other"])))
+        self.launch.reset_mock()
+        with self.assertRaises(MailError):
+            self.cli("daemon", "restart")
+        self.launch.assert_not_called()
+
+    def test_doctor_and_cached_results_warn_per_profile_without_refresh(self):
+        from exchange_mail import service
+        self.cli("sync-settings", "school", answers="3\n\n\n\ny\n")
+        self.save("other", "second")
+        managed.share("other", hx_account("second"), [], "read", False, False)
+        sync_service._write(auth.STATE / "sync-status.json", dict(identity=self.identity, running=True,
+                            checked_at=1234, error="hx_reply_mismatch", instance="hidden"))
+        with patch.object(service, "manage", return_value=dict(running=False, clients=0,
+                          supervisor="local", socket="test", version_match=None)):
+            info = json.loads(self.cli("--json", "doctor"))
+            self.assertEqual([r["state"] for r in info["background_sync"]], ["stopped", "on_demand"])
+            self.assertIn("hx_reply_mismatch", self.cli("doctor"))
+        rows = self.bridge.call("list_accounts", {})["result"]["accounts"]
+        self.assertTrue(rows[0]["sync_warning"]["stale"])
+        self.assertNotIn("sync_warning", rows[1])
+        self.peer.supported_operations = {"32.36", "13.31", "0.44"}
+        result = self.call("search_mail", source="local", query="missing")
+        self.assertEqual(result["sync_warning"]["state"], "stopped")
+        self.assertEqual(result["source"], "hx-cache")
+        self.assertNotIn("hidden", str(info) + str(result))
+        self.assertNotIn(self.identity, str(info) + str(result))
+        self.assertEqual(self.peer.operations, [])
+        live = self.call("list_messages", source="live", include_replies=False)
+        self.assertNotIn("sync_warning", live)
+
+    def test_quiet_push_polling_and_stale_extra_folders(self):
+        from exchange_mail.sync_report import health
+        config = dict(mode="extended", folders=["inbox", "Archive"])
+        state = dict(mode="streaming", running=True, started=1, checked_at=100, folder_checked={"Archive": 990})
+        self.assertEqual(health(config, state, 980)["state"], "healthy")
+        self.assertEqual(health(config, state, 1000)["state"], "stale")
+        self.assertEqual(health(config, dict(state, checked_at=999, folder_checked={}), 1000)["stale_folders"], 1)
+        self.assertEqual(health(config, dict(state, background_error={"Archive": "timeout"}), 200)["state"], "degraded")
+        self.assertEqual(health(config, dict(state, mode="polling", interval=30), 221)["state"], "stale")
+        self.assertEqual(health(config, dict(state, mode="polling", interval=60), 221)["state"], "healthy")
+        self.assertEqual(health(config, dict(state, mode="reconnecting"), 110)["state"], "reconnecting")
+        self.assertFalse(health(dict(mode="on_demand"), {}, 9999)["stale"])
+
+    def test_recent_arrivals_cannot_starve_historical_queue(self):
+        self.call("sync_now")
+        with patch.object(background, "_prefetch", return_value=4), \
+                patch.object(background, "_history", return_value=({"state": "downloading"}, True)) as history:
+            result, busy = background._step(self.db, self.identity, "inbox", dict(attachments=False), threading.Event())
+        self.assertTrue(busy)
+        self.assertEqual(result["state"], "downloading")
+        self.assertEqual(history.call_args.kwargs["max_requests"], 1)

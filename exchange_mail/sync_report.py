@@ -2,6 +2,44 @@
 from . import MailError
 
 
+def health(config, worker, now):
+    """Assess checks, not delivery times. A quiet push stream can be healthy."""
+    mode = worker.get("mode", "stopped")
+    running = bool(worker.get("running"))
+    checked = worker.get("checked_at")
+    age = max(0, int(now - checked)) if checked is not None else None
+    result = dict(state="healthy", mode=mode, age_seconds=age, stale=False)
+    if worker.get("version"):
+        result["version"] = worker["version"]
+    if not running and config["mode"] == "on_demand":
+        return dict(result, state="on_demand")
+    if worker.get("error"):
+        result["error"] = worker["error"]
+    if not running:
+        return dict(result, state="stopped", stale=True)
+    if mode == "reconnecting" or worker.get("error"):
+        return dict(result, state="reconnecting", stale=True)
+    # Push can be silent until the 600 second transport timeout. Do not
+    # interpret a lack of new mail as proof that the session has failed.
+    limit = 900 if mode == "streaming" else max(120, 3 * worker.get("interval", 30))
+    uptime = now - worker.get("started", now)
+    if age is None or mode in ("connecting", "starting"):
+        if uptime < 120 and (age is None or age < 120):
+            return dict(result, state="starting")
+        return dict(result, state="stale", stale=True)
+    if age >= limit:
+        return dict(result, state="stale", stale=True)
+    errors = worker.get("background_error") or {}
+    if errors:
+        return dict(result, state="degraded", stale=True, folder_errors=len(errors))
+    last = worker.get("folder_checked", {})
+    old = sum(now - last.get(folder, worker.get("started", now)) >= 300
+              for folder in config.get("folders", []) if folder != "inbox")
+    if old and "folder_checked" in worker:
+        return dict(result, state="degraded", stale=True, stale_folders=old)
+    return result
+
+
 def _name(folder):
     return {"inbox": "Inbox", "sentitems": "Sent Items", "sent items": "Sent Items",
             "drafts": "Drafts"}.get(folder.casefold(), folder)
@@ -86,7 +124,12 @@ def display(report, now):
     def line(label, value):
         lines.append(f"  {label:<16}  {value}")
 
+    quality = report["health"]
+    if quality["stale"] and status == "🟢 Connected":
+        status = "Needs attention"
     line("Status", status)
+    if quality["stale"]:
+        line("Warning", "Cached mail may be stale · " + quality["state"])
     line("Connection", connection)
     line("Sync mode", mode)
     line("History", history)

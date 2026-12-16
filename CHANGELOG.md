@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.1 · 2026-12-16
+
+- Reconnect the read-only watcher after a mismatched Hx reply. Validate a
+  fresh window against the last checkpoint. Unexpected failures now let
+  macOS restart the automatic worker.
+- Resume historical downloads while recent mail is still arriving. Preserve
+  the saved date range, folder selection and attachment choices.
+- See per-profile sync health in `exchange-mail doctor` and `daemon status`.
+  MCP warns agents when cached results may be stale.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  If automatic sync is enabled, run `exchange-mail daemon restart` to load
+  the fix, then `exchange-mail daemon status`. For named mailboxes, use
+  `exchange-mail --account NAME daemon restart` for each configured job.
+
 ## 0.6.0 · 2026-12-16
 
 - **Breaking change** — MCP requires the shared local service. The standard

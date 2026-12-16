@@ -775,6 +775,41 @@ measures the entire mailbox. `Pending` means no window has been recorded.
 `Last checked` refers to the worker's last successful check. A quiet push
 connection can stay connected for a long time between checks.
 
+#### Health and recovery
+
+`exchange-mail doctor` checks the shared MCP process and reports background
+sync health separately for each profile. The sync job and the MCP service
+have independent lifetimes. For a mailbox already configured for automatic
+sync, reload the installed worker after upgrading from 0.6.0 with
+
+```sh
+exchange-mail daemon restart
+exchange-mail daemon status
+```
+
+Use `exchange-mail --account work daemon restart` for a named account.
+This reuses the approved LaunchAgent, history start date, folders and
+attachment preferences. A restart request can take a moment. Check for a
+fresh successful check, the worker version and the connection mode. Use
+`sync-settings` for initial setup or to change the selection.
+
+The read-only watcher rejects mismatched replies and reconnects with a
+delay that grows from 2 to 60 seconds. It reconciles a fresh window against
+the last confirmed one. Unexpected worker failures request a macOS restart.
+An intentional stop or a sign-in failure during sync requires user action.
+History resumes at saved checkpoints. New arrivals and history share the
+download budget. No send or other mailbox mutation is retried.
+
+The CLI and MCP `sync_status` expose a structured `health` result. A stopped
+automatic job, reconnect, folder failure or overdue check can produce a
+warning. Push checks become stale after 15 minutes. Polling gets at least
+two minutes or three intervals, whichever is longer. Additional folders
+get five minutes. An idle stream can be quiet, so this is a freshness
+warning, not proof of lost mail. On-demand profiles are normally idle.
+MCP `list_accounts` and cached reads include `sync_warning` when appropriate.
+For time-sensitive questions, check live results if allowed. Local-only
+requests stay local.
+
 After a sign-in error, sign in again and reapply sync settings. Before
 uninstalling, choose on demand for each enabled mailbox to remove its login
 job. Stopping a manual daemon alone does not change login settings.

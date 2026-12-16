@@ -99,6 +99,7 @@ def formula(archive, local=False, revision=0):
       Check for releases with exchange-mail check-update.
       Upgrading from before 0.6? Reconnect Outlook in each host once.
       The shared MCP service starts automatically. Check it with exchange-mail doctor.
+      After upgrading, reload each enabled automatic sync job with exchange-mail daemon restart.
       Run exchange-mail service stop before uninstalling.
     EOS
   end

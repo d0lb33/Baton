@@ -159,3 +159,66 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "stream_unavailable")
         with self.assertRaises(MailError):
             list(events([frame], frames.correlation(envelope(2))))
+
+    def test_mismatch_reopens_before_recording_a_new_window(self):
+        stop = Mock()
+        stop.is_set.return_value = stop.wait.return_value = False
+        self.client.notifications.side_effect = [iter(["0.44", "4.28"]), iter(["0.44"])]
+        self.client.refresh_window.side_effect = [None, MailError("bad", code="hx_reply_mismatch"), None]
+        self.client.summary_versions.side_effect = [{1: b"a"}, {1: b"a"}, {2: b"b"}, {2: b"b"}]
+        reports = []
+        with patch.object(sync, "connect", side_effect=lambda: connect(self.path)), \
+                patch.object(sync, "open_session", side_effect=lambda *a, **kw: nullcontext(self.client)) as opened:
+            sync.run_loop("test", "inbox", 30, False, reports.append, stop, iterations=4, account=self.box.account)
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual(opened.call_args.kwargs["expected_account"], self.box.account)
+        stop.wait.assert_called_once_with(2)
+        self.assertEqual(reports[2]["error"], "hx_reply_mismatch")
+        self.assertEqual(reports[-1]["connections"], 2)
+        self.assertEqual(reports[-1]["mode"], "streaming")
+        self.assertEqual([r["kind"] for r in sync.changes(self.box)["events"]], ["entered", "left_window"])
+
+    def test_repeated_mismatches_back_off_without_accepting_reply(self):
+        stop = Mock()
+        stop.is_set.return_value = stop.wait.return_value = False
+        with patch.object(sync, "connect", side_effect=lambda: connect(self.path)), \
+                patch.object(sync, "open_session", side_effect=MailError("bad", code="hx_reply_mismatch")), \
+                self.assertRaises(MailError):
+            sync.run_loop("test", "inbox", 30, False, Mock(), stop, iterations=3)
+        self.assertEqual([call.args[0] for call in stop.wait.call_args_list], [2, 4])
+        self.assertEqual(sync.checkpoints(self.box)["windows"], [])
+
+    def _worker(self, watch, helper):
+        with patch.object(sync.auth, "STATE", self.path), patch.object(sync.signal, "signal"), \
+                patch.object(sync, "run_loop", side_effect=watch), \
+                patch("exchange_mail.background.maintain", side_effect=helper):
+            sync.worker(dict(provider="live", account=self.box.account, folder="inbox", interval=30,
+                             bodies=False, push_only=False, instance="fixture", background={"folders": ["inbox"]}))
+
+    @staticmethod
+    def _idle_helper(account, config, report, stop, wake):
+        stop.wait(2)
+
+    def test_unexpected_errors_request_launchd_recovery(self):
+        for failure in (MailError("bad", code="hx_reply_mismatch"), RuntimeError("private")):
+            with self.assertRaises(MailError) as result:
+                self._worker(failure, self._idle_helper)
+            self.assertEqual(result.exception.code, "worker_error")
+            status = sync.status(self.path)
+            self.assertFalse(status["running"])
+            self.assertNotIn("private", str(status))
+        with self.assertRaises(MailError):
+            self._worker(lambda *args, **kwargs: args[5].wait(2), RuntimeError("helper failed"))
+        self.assertEqual(sync.status(self.path)["error"], "worker_error")
+
+    def test_login_required_and_stop_during_backoff_do_not_restart(self):
+        self._worker(sync.auth.LoginRequired("expired"), self._idle_helper)
+        self.assertEqual(sync.status(self.path)["error"], "login_required")
+        self._worker(MailError("denied", code="hx_access_denied"), self._idle_helper)
+        self.assertEqual(sync.status(self.path)["error"], "hx_access_denied")
+
+        def shutdown(provider, folder, interval, bodies, report, stop, **kw):
+            report({"error": "hx_network_error", "mode": "reconnecting"})
+            stop.set()
+        self._worker(shutdown, self._idle_helper)
+        self.assertFalse(sync.status(self.path)["running"])

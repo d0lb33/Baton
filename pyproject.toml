@@ -1,6 +1,6 @@
 [project]
 name = "exchange-mail"
-version = "0.6.0"
+version = "0.6.1"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = [

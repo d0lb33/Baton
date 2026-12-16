@@ -187,6 +187,9 @@ def cli(action, as_json):
         data = manage(action)
     except (OSError, ValueError):
         raise MailError("Cannot access the shared MCP service.", code="service_unavailable") from None
+    if action == "doctor":
+        from . import sync_settings
+        data["background_sync"] = sync_settings.diagnostics()
     if as_json:
         print(json.dumps(data))
         return
@@ -198,4 +201,14 @@ def cli(action, as_json):
     if data["version_match"] is False:
         print("An installed change is pending. The worker waits for active calls to finish.")
     if action == "doctor":
+        for row in data["background_sync"]:
+            label = row["account"]
+            details = [row["state"], row.get("mode"), row.get("version"), row.get("error")]
+            if row.get("age_seconds") is not None:
+                details.append(f"last check {row['age_seconds']}s ago")
+            print(f"Background sync · {label} · " + " · ".join(filter(None, details)))
+            if row.get("mode") in ("streaming", "polling", "reconnecting") and row.get("version") != __version__:
+                print(f"  Check the sync worker version. To reload a saved job run exchange-mail --account {label} daemon restart.")
+            if row["stale"]:
+                print(f"  Warning · Cached mail may be stale. Run exchange-mail --account {label} daemon status.")
         print("Reconnect pre-0.6 clients once. Check list_accounts for the version serving a chat.")

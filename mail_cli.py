@@ -70,7 +70,7 @@ Reads preserve unread status. Use --json before the command for structured outpu
     commands = parser.add_subparsers(dest="command", required=True)
     service = commands.add_parser("service", help="control the shared MCP worker for this installation")
     service.add_argument("action", choices=("start", "stop", "restart", "status"))
-    commands.add_parser("doctor", help="show MCP service status, versions and connected client count")
+    commands.add_parser("doctor", help="check MCP versions, clients and background sync health")
     commands.add_parser("check-update", help="check the local Homebrew tap or the daily GitHub release cache")
     commands.add_parser("accounts", help="list saved login labels without opening mail")
     settings = commands.add_parser("sync-settings", help="review background sync and history for one mailbox")
@@ -173,7 +173,8 @@ Reads preserve unread status. Use --json before the command for structured outpu
     watch.add_argument("--iterations", type=int, help="stop after this many polls")
     watch.add_argument("--bodies", action="store_true", help="also download missing bodies in each window")
     daemon = commands.add_parser("daemon", help="manage the background Hx sync worker")
-    daemon.add_argument("action", choices=("start", "status", "stop"))
+    daemon.add_argument("action", choices=("start", "status", "stop", "restart"),
+                        help="restart reloads the saved automatic job. Start creates a manual worker.")
     daemon.add_argument("--folder", default="inbox")
     daemon.add_argument("--interval", type=int, default=5, help="fallback polling seconds (minimum 3)")
     daemon.add_argument("--bodies", action="store_true", help="download missing bodies in the window")
@@ -923,6 +924,11 @@ def sync_command(args):
         return sync_service.run_loop(args.hx_session, args.folder, args.interval, args.bodies,
                                      emit, threading.Event(), iterations=args.iterations, push_only=args.push_only)
     if args.command == "daemon":
+        if args.action == "restart":
+            if args.bodies or args.folder != "inbox" or args.interval != 5 or args.hx_session != "live":
+                raise MailError("Restart uses saved sync settings only.", code="invalid_mode")
+            result = sync_settings.restart()
+            return emit(result) if args.json else print("Sync restart requested. Check exchange-mail daemon status.")
         if args.action == "status":
             identity = hx_account(auth.session()["account"]) if auth.SESSION.is_file() else None
             report = sync_settings.status(identity, cli=True, include_totals=args.json)

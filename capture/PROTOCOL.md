@@ -17,6 +17,13 @@ A worker-wide limiter serializes profile selection, SDK tool calls and cursor
 reads. The relay may restore MCP initialization and resource subscriptions
 after reconnecting. Never restore a tool call or a confirmation.
 
+The per-mailbox [sync worker](../exchange_mail/sync_service.py) runs separately.
+On a mismatched read-only reply it discards the session, backs off and starts
+from a newly validated window. Keep retry handling out of mutation paths.
+[History](../exchange_mail/background.py) reopens the same account, folder
+and date-range checkpoints. [Sync health](../exchange_mail/sync_report.py)
+drives the CLI and MCP cache warnings.
+
 ```text
                                    mail-mcp → stdio relay
                                                    ↓ private Unix socket

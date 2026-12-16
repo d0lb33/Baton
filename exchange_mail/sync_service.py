@@ -12,9 +12,19 @@ import time
 from contextlib import closing, contextmanager
 from uuid import uuid4
 
-from . import MailError, auth, profiles, read_cache, storage
+from . import MailError, __version__, auth, profiles, read_cache, storage
 from .cache import connect
 from .hx_session import open_session
+
+
+# These retries are confined to the read-only watcher. Reject the entire bad
+# reply, drop its session, then compare a fresh window with the durable cursor.
+_RECONNECT = {"hx_network_error", "hx_http_error", "hx_channel_error", "hx_reply_mismatch"}
+# A restart cannot fix a changed identity, revoked login or invalid configuration.
+_NEEDS_ACTION = {"login_required", "account_changed", "invalid_session", "invalid_folder",
+                 "invalid_account", "unsupported_hx_operation", "invalid_mode", "unsafe_cache",
+                 "invalid_cache", "cache_key_unavailable", "keychain_unavailable",
+                 "hx_app_required", "hx_policy_required", "hx_access_denied", "hx_session_unavailable"}
 
 
 def record(client, folder, bodies=False):
@@ -177,11 +187,12 @@ def run_loop(provider, folder, interval, bodies, report, stop, *, iterations=Non
         except auth.LoginRequired:
             raise
         except MailError as exc:
-            if exc.code not in ("hx_network_error", "hx_http_error", "hx_channel_error"):
+            if exc.code not in _RECONNECT:
                 raise
             retries += 1
             delay = min(60, 2 ** min(6, retries))
-            report(dict(mode="reconnecting", error=exc.code, retry_in=delay, iteration=count))
+            report(dict(mode="reconnecting", error=exc.code, retry_in=delay, iteration=count,
+                        last_disconnect=exc.code, disconnected_at=time.time()))
             if iterations and retries >= 3:
                 raise
             stop.wait(delay)
@@ -205,15 +216,20 @@ def _read(path):
 
 
 @contextmanager
-def _lock(root):
+def _lock(root, *, grace=0):
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
     with (root / "sync.lock").open("a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-        else:
-            yield True
+        deadline = time.monotonic() + grace
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(.05)
+        yield True
 
 
 def status(root):
@@ -265,13 +281,15 @@ def control(action, provider, folder, interval, bodies, *, push_only=False):
 
 def worker(config):
     root = auth.STATE
-    with _lock(root) as acquired:
+    # A simultaneous status check can briefly own the same file lock.
+    with _lock(root, grace=2) as acquired:
         if not acquired:
             return
         account = config.pop("account")
         background = config.pop("background", None)
         wake = threading.Event()
-        state = dict(**config, identity=account, running=True, pid=os.getpid(), started=time.time(), mode="starting")
+        state = dict(**config, identity=account, running=True, pid=os.getpid(), started=time.time(),
+                     version=__version__, mode="starting")
         stop = threading.Event()
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -289,26 +307,37 @@ def worker(config):
                 state.update(info)
                 _write(root / "sync-status.json", state)
 
-        def work():
+        failures = []
+
+        def supervise(target, *args, **kwargs):
+            # Both long-lived threads must survive. A silent return or crash of
+            # the history helper should not leave a falsely healthy push worker.
             try:
-                run_loop(config["provider"], config["folder"], config["interval"],
-                         config["bodies"], report, stop, account=account, push_only=config["push_only"])
+                target(*args, **kwargs)
+                code = "worker_error"
             except auth.LoginRequired:
-                report(dict(error="login_required"))
+                code = "login_required"
             except MailError as exc:
-                report(dict(error=exc.code))
+                code = exc.code
             except Exception:
-                report(dict(error="worker_error"))
-            finally:
-                stop.set()
+                code = "worker_error"
+            with lock:
+                if not stop.is_set():
+                    failures.append(code)
+                    state["error"] = code
+                    stop.set()
+
+        def start(target, *args, **kwargs):
+            thread = threading.Thread(target=supervise, args=(target, *args), kwargs=kwargs, daemon=True)
+            thread.start()
+            return thread
 
         report({})
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
+        thread = start(run_loop, config["provider"], config["folder"], config["interval"],
+                       config["bodies"], report, stop, account=account, push_only=config["push_only"])
         if background:
             from .background import maintain
-            helper = threading.Thread(target=maintain, args=(account, background, report, stop, wake), daemon=True)
-            helper.start()
+            helper = start(maintain, account, background, report, stop, wake)
         while not stop.wait(.2):
             if _read(root / "sync-stop.json").get("instance") == config["instance"]:
                 stop.set()
@@ -319,7 +348,9 @@ def worker(config):
         with lock:
             _write(root / "sync-status.json", dict(state, mode="stopped", running=False))
 
-        if background and state.get("error") in ("worker_error", "hx_session_error", "hx_network_error"):
+        # launchd restarts unsuccessful exits. A deliberate stop, including
+        # during backoff, must stay stopped regardless of the last error.
+        if background and any(code not in _NEEDS_ACTION for code in failures):
             raise MailError("Background worker failed.", code="worker_error")
 
 

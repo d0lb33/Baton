@@ -75,6 +75,27 @@ def _unload(path):
         path.unlink()
 
 
+def restart():
+    """Restart the saved LaunchAgent without changing the date anchor or scope."""
+    identity = hx_account(auth.session()["account"])
+    path = _plist()
+    if not settings(identity) or not path.exists():
+        raise MailError("No automatic sync job for this mailbox. Run exchange-mail sync-settings.",
+                        code="sync_not_configured")
+    if path.is_symlink() or plistlib.loads(path.read_bytes()) != _job():
+        raise MailError("The login job differs from this installation. Review sync-settings.",
+                        code="sync_conflict")
+    domain = f"gui/{os.getuid()}"
+    target = f"{domain}/{_label()}"
+    if _launchctl("print", target):
+        failed = _launchctl("bootstrap", domain, str(path))
+    else:
+        failed = _launchctl("kickstart", "-k", target)
+    if failed:
+        raise MailError("Could not restart the saved login job. Check daemon status.", code="sync_start_failed")
+    return {"restart_requested": True, "account": profiles.active}
+
+
 def apply(identity, config):
     if sys.platform != "darwin":
         raise MailError("Automatic background sync requires a Mac.", code="invalid_mode")
@@ -229,15 +250,48 @@ def run(label):
                                             instance=uuid4().hex, background=config))
 
 
-def status(identity, *, cli=False, include_totals=True):
+def _state(identity):
     state = sync_service.status(auth.STATE)
     if state.get("identity", identity) != identity:
-        state = {"running": False, "mode": "stopped", "error": "account_changed"}
+        return {"running": False, "mode": "stopped", "error": "account_changed"}
+    return state
+
+
+def health(identity):
+    """Use only the profile's small status files. No Exchange or mailbox scan."""
+    try:
+        if not _path().exists() and not (auth.STATE / "sync-status.json").exists():
+            return dict(state="on_demand", stale=False)
+        config = describe(identity)
+        state = _state(identity)
+        return sync_report.health(config, state, time.time())
+    except (MailError, OSError, ValueError, KeyError, TypeError):
+        return dict(state="unavailable", stale=True)
+
+
+def diagnostics():
+    rows = []
+    for label in profiles.inventory():
+        try:
+            with profiles.select(label):
+                if not _path().exists() and not (auth.STATE / "sync-status.json").exists():
+                    info = dict(state="on_demand", stale=False)
+                else:
+                    info = health(hx_account(auth.session()["account"]))
+        except (MailError, OSError, ValueError, KeyError):
+            info = dict(state="unavailable", stale=True)
+        rows.append(dict(account=label, **info))
+    return rows
+
+
+def status(identity, *, cli=False, include_totals=True):
+    state = _state(identity)
     now = time.time()
     config = describe(identity) if identity else {"mode": "on_demand"}
     worker = {k: state[k] for k in ("running", "mode", "checked_at", "error", "pushes", "polls",
                                     "history", "background_error", "retry_in", "interval", "folder",
-                                    "connections", "started", "push_only") if k in state}
+                                    "connections", "started", "push_only", "version", "folder_checked",
+                                    "last_disconnect", "disconnected_at") if k in state}
     if config["mode"] == "on_demand" and "bodies" in state:
         worker["bodies"] = state["bodies"]
     report = dict(settings=config, start_at_login=_plist().is_file(), worker=worker, folders=[])
@@ -259,6 +313,7 @@ def status(identity, *, cli=False, include_totals=True):
                 for window in windows["windows"]:
                     window["age_seconds"] = max(0, int(now - window["checked_at"]))
                 report.update(coverage=windows, cache=dict(box.status(), payload_bytes=size))
+    report["health"] = sync_report.health(config, worker, now)
     report["display"] = sync_report.display(report, now)
     if cli:
         # Preserve the original flat daemon status fields for JSON consumers.
