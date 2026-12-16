@@ -49,6 +49,18 @@ def saved(**updates):
     return message(b"new", **dict(options, **updates))
 
 
+def named_message():
+    extra = b""
+    for page, tag, address, name in (
+            (1, 52, ME, "Mailbox Owner"), (1, 52, SECOND, "Joëlle Chan"),
+            (1, 54, COPY, "Operations"), (1, 55, HIDDEN, "Private Copy"),
+            (2, 56, GROUP, "Support Desk")):
+        label = element(1, 35, text(name))
+        target = element(0, 58, text(address))
+        extra += element(page, tag, label + target if tag == 52 else target + label)
+    return message(to=(), cc=(), bcc=(), reply_to=(), extra=extra)
+
+
 class Replies(unittest.TestCase):
     def setUp(self):
         from test_mail import isolated_keychain
@@ -224,6 +236,70 @@ class Replies(unittest.TestCase):
         self.assertNotIn(HIDDEN, str(reply))
         self.assertNotIn("create_reply_draft", {t["name"] for t in tools.list_tools()})
         self.assertTrue(all(next(hx._fields(c.args[0]))[0] == "13.31" for c in self.peer.call_args_list))
+
+    def test_display_names_in_cli_and_cached_read_leave_address_lists_intact(self):
+        self.peer.return_value = named_message()
+        result = self.tools.call_tool("read_message", {"local_id": self.local})["result"]
+        self.assertEqual(result["recipient_names"], {
+            "to": {ME: "Mailbox Owner", SECOND: "Joëlle Chan"}, "cc": {COPY: "Operations"},
+            "bcc": {HIDDEN: "Private Copy"}, "reply_to": {GROUP: "Support Desk"}})
+        self.assertEqual([result[k] for k in ("to", "cc", "bcc", "reply_to")],
+                         [[ME, SECOND], [COPY], [HIDDEN], [GROUP]])
+        cached = HxTools(self.c.cache).call_tool("read_messages", {"local_ids": [self.local]})["result"][0]
+        self.assertEqual(cached["recipient_names"], result["recipient_names"])
+        self.peer.assert_called_once()
+        out = StringIO()
+        with redirect_stdout(out):
+            mail_cli.show("read", cached)
+        for part in (f"Joëlle Chan <{SECOND}>", f"Cc: Operations <{COPY}>",
+                     f"Bcc: Private Copy <{HIDDEN}>", f"Reply-To: Support Desk <{GROUP}>"):
+            self.assertIn(part, out.getvalue())
+
+    def test_reply_labels_follow_the_selected_addresses_only(self):
+        self.peer.side_effect = [named_message(), named_message(), named_message(), ack(), saved()]
+        one = self.tools.call_tool("preview_reply", {"local_id": self.local})["result"]
+        self.assertEqual(one["recipient_names"], {"to": {GROUP: "Support Desk"}})
+        all_args = dict(local_id=self.local, reply_all=True)
+        preview = self.tools.call_tool("preview_reply", all_args)["result"]
+        reply = self.tools.call_tool("create_reply_draft", self.args)["result"]
+        for data in (preview, reply):
+            self.assertEqual(data["recipient_names"], {
+                "to": {GROUP: "Support Desk", SECOND: "Joëlle Chan"}, "cc": {COPY: "Operations"}})
+            self.assertNotIn("Private Copy", str(data))
+            self.assertNotIn(HIDDEN, str(data))
+        wire = self.peer.call_args_list[3].args[0]
+        self.assertNotIn(b"Support Desk", wire)
+        self.assertNotIn(b"Private Copy", wire)
+        self.assertNotIn(HIDDEN.encode(), wire)
+
+    def test_unknown_and_ambiguous_labels_never_become_names(self):
+        def entry(address, *labels):
+            fields = element(0, 58, text(address))
+            return element(1, 52, fields + b"".join(element(1, 35, text(v)) for v in labels))
+
+        addresses = [f"user{n}@example.org" for n in range(7)]
+        data = (entry(addresses[0]) + entry(addresses[1], addresses[1].upper()) +
+                entry(addresses[2], " ") + entry(addresses[3], "A", "B") +
+                entry(addresses[4], "First") + entry(addresses[4].upper(), "Second") +
+                entry(addresses[5], "Fake\nCc: Name") + entry(addresses[6], "Real Name"))
+        result, = hx.messages(message(to=(), extra=data))
+        self.assertEqual(result["recipient_names"], {"to": {addresses[6]: "Real Name"}})
+        self.assertIn(addresses[0], result["to"])
+        self.assertNotIn("recipients_incomplete", result)
+        incomplete, = hx.messages(message(extra=element(1, 52, element(1, 35, text("No address")))))
+        self.assertTrue(incomplete["recipients_incomplete"])
+        self.assertNotIn("No address", str(incomplete))
+
+    def test_cc_promotion_and_sender_name_require_matching_addresses(self):
+        msg = dict(local_id=1, conversation_id="a", subject="Test", to=[ME], cc=[COPY],
+                   recipient_names={"cc": {COPY: "Copied Name"}}, from_name="Sender Name")
+        msg["from"] = ME
+        reply = drafts.plan(msg, [ME], True)
+        self.assertEqual(reply["recipient_names"], {"to": {COPY: "Copied Name"}})
+        msg["from"] = SENDER
+        self.assertEqual(drafts.plan(msg, [ME], False)["recipient_names"], {"to": {SENDER: "Sender Name"}})
+        msg["reply_to"] = [GROUP]
+        self.assertEqual(drafts.plan(msg, [ME], False)["recipient_names"], {})
 
     def test_save_reply_all_binds_both_parent_fields_and_deduplicates(self):
         self.peer.side_effect = [message(), ack(), saved(), message(), message(b"other")]

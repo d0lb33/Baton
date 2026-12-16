@@ -21,6 +21,7 @@ from exchange_mail.mcp_server import MailBridge, create_server
 from test_hx import element, text, transfer
 from test_hx_client import ack, details, draft
 from test_hx_session import Peer
+from test_replies import named_message
 import test_hx_writes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,6 +124,26 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
             await client.unsubscribe_resource(resource.uri)
             await self.call(client, "list_changes", {"after": -1}, "invalid_arguments")
         self.peer.initial_documents.assert_not_called()
+
+    async def test_recipient_names_and_no_guess_guidance(self):
+        msg = named_message()
+        self.peer.initial = [msg]
+        self.peer.replies = [msg]
+        server = create_server(MailBridge())
+        self.assertIn("Never guess a name from an email address", server.create_initialization_options().instructions)
+        async with connected(server) as client:
+            catalog = {t.name: t.description for t in (await client.list_tools()).tools}
+            for tool in ("read_message", "read_messages", "preview_reply"):
+                self.assertIn("recipient_names", catalog[tool])
+                self.assertIn("Never guess", catalog[tool])
+            row, = (await self.call(client, "list_messages", {"include_replies": False}))["result"]
+            local = row["local_id"]
+            read = await self.call(client, "read_message", {"local_id": local, "source": "live"})
+            names = read["result"]["recipient_names"]
+            self.assertEqual(set(names), {"to", "cc", "bcc", "reply_to"})
+            batch = await self.call(client, "read_messages", {"local_ids": [local], "source": "local"})
+            self.assertEqual(batch["result"][0]["recipient_names"], names)
+        self.assertEqual(self.peer.operations, ["13.31"])
 
     async def test_window_body_attachment_and_search(self):
         self.peer.page_limit = 10

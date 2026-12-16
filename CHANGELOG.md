@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 · 2026-12-16
+
+- Show Outlook display names for To, Cc, Bcc and Reply-To on full reads.
+  MCP exposes `recipient_names` by role and address alongside the existing
+  address lists. Reply previews show names only for the selected audience.
+- Tell agents never to guess a name from an email address. Use the address
+  or a neutral greeting when a name is missing or ambiguous.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Reconnect Outlook MCP or restart the app to load the updated instructions.
+
 ## 0.5.0 · 2026-12-16
 
 - Format drafts, replies and edits with CLI `--markdown` or MCP

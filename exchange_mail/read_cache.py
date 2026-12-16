@@ -119,7 +119,9 @@ def body(box, args):
         if not row or not 0 <= time.time() - row["checked"] < TTL:
             return None
         msg = box.read(local)
-        if (msg.get("categories") is None or not isinstance(msg.get("body"), str)
+        # Older cached details and summaries with reused body text can lack
+        # the recipient fields. An empty map is a valid result of a full fetch.
+        if ("recipient_names" not in msg or msg.get("categories") is None or not isinstance(msg.get("body"), str)
                 or msg.get("partial") or msg.get("truncated")
                 or msg.get("is_draft") or msg.get("folder") == "drafts"):
             return None

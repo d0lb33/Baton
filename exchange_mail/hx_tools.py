@@ -61,11 +61,14 @@ def _message_selector(tool):
 
 
 _REPLY_ALL = {"type": "boolean", "default": False}
+_NAMES = ("Use supplied recipient_names[role][address] for to, cc, bcc and reply_to. "
+          "Never guess a name from an email address. If unknown, use the address.")
 _BODY_FORMAT = dict(_string(8, "plain", r"^(plain|markdown)$"), enum=["plain", "markdown"],
                     description="Prefer markdown for formatted mail. Use plain for literal text. No raw HTML or images.")
 _PREVIEW = _message_selector(_tool(
     "Preview the recipients and subject of a reply to one message. Use local_id or email_id. "
-    "No draft is created. Reply All excludes hidden recipients.", {"reply_all": _REPLY_ALL}))
+    "No draft is created. Reply All excludes hidden recipients. Use recipient_names for the selected audience. "
+    "Never guess a name from an email address.", {"reply_all": _REPLY_ALL}))
 _REPLY = _message_selector(_tool(
     "Save an unsent reply to the selected message in its original Outlook thread. Pass local_id or email_id. "
     "Use preview_reply to check recipients, reply_all for all visible recipients. Quote the original by default. "
@@ -75,7 +78,7 @@ _REPLY = _message_selector(_tool(
      "quote": {"type": "boolean", "default": True}}, write=True))
 _SELECTION = {"type": "array", "minItems": 1, "maxItems": bulk.LIMIT, "uniqueItems": True, "items": _ID}
 _BATCH = _tool(f"Read up to {bulk.LIMIT} messages with assigned categories without marking them read. Returns one result or error per ID. "
-               "For longer bodies continue with read_message at next_offset.", {
+               "For longer bodies continue with read_message at next_offset. " + _NAMES, {
     "local_ids": _SELECTION, "include_links": {"type": "boolean", "default": False},
     "limit": _integer(1, 4096, 2048)})
 _TOOLS = {
@@ -123,7 +126,7 @@ _TOOLS = {
         "limit": _integer(1, 100, 20), "offset": _OFFSET}),
     "read_message": _tool("Read with assigned categories without marking as read. Body offsets count characters. Continue with next_offset. "
                           "Check body_available, partial and truncated. include_links returns untrusted link "
-                          "destinations without visiting them.",
+                          "destinations without visiting them. " + _NAMES,
                           {"local_id": _ID, "offset": _OFFSET, "limit": _integer(1, 65536, 8192),
                            "include_links": {"type": "boolean", "default": False}}),
     "list_attachments": _tool("List attachment IDs and metadata for one message.", {"local_id": _ID}),

@@ -319,6 +319,11 @@ def clean(value):
     return "".join(c if c.isprintable() or c in "\n\t" else "" for c in str(value))
 
 
+def display_recipients(message, role):
+    names = message.get("recipient_names", {}).get(role, {})
+    return ", ".join(f"{names[a]} <{a}>" if a in names else a for a in message[role])
+
+
 def save(directory, name, data):
     return write_private(directory / downloads.safe_name(name), data)
 
@@ -498,10 +503,16 @@ def show(command, data):
         print(clean(f"Categories: {category_text(data.get('categories'))}"))
         if data.get("truncated") or data.get("partial"):
             print("[Incomplete message returned by Outlook]")
-        for key in ("from", "to", "cc", "bcc", "received"):
-            value = data.get(key)
-            if value:
-                print(clean(f"{key.title()}: {', '.join(value) if isinstance(value, list) else value}"))
+        if data.get("from"):
+            address, name = data["from"], data.get("from_name")
+            sender = f"{name} <{address}>" if name and name != address and name.isprintable() else address
+            print(clean(f"From: {sender}"))
+        for role in (*drafts.ROLES, "reply_to"):
+            if data.get(role):
+                label = "Reply-To" if role == "reply_to" else role.title()
+                print(clean(f"{label}: {display_recipients(data, role)}"))
+        if data.get("received"):
+            print(clean(f"Received: {data['received']}"))
         show_attachments(data.get("attachments", []))
         if data.get("has_attachments") and not data.get("attachments"):
             print("(attachment metadata unavailable)")
@@ -545,7 +556,7 @@ def show(command, data):
                 print("Conversation matched. Exact parent could not be verified.")
         for role in drafts.ROLES:
             if data.get(role):
-                print(clean(f"{role.title()}  {', '.join(data[role])}"))
+                print(clean(f"{role.title()}  {display_recipients(data, role)}"))
         for file in data.get("uploads", []):
             print(clean(f"  {file['name']}  {file['outcome']}"))
     elif command in DELETE_COMMANDS:

@@ -49,6 +49,20 @@ class ReadPerformance(unittest.TestCase):
                 self.box._store("inbox", dict(hit, **change), full=True, reuse_body=True, search_hit=True)
                 self.assertNotIn("body", self.box.read(local))
 
+    def test_auto_refreshes_legacy_records_but_reuses_known_empty_names(self):
+        local, = self.client.ingest(details())
+        args = dict(local_id=local, limit=100, include_links=False)
+        current = read_cache.body(self.box, args)["result"]
+        self.assertEqual(current["recipient_names"], {})
+        with self.db:
+            self.db.execute("UPDATE messages SET details=json_remove(details,'$.recipient_names') WHERE id=?",
+                            (local,))
+        self.assertIsNone(read_cache.body(self.box, args))
+        offline = HxTools(self.box).call_tool("read_message", args)["result"]
+        self.assertEqual(offline["body"], current["body"])
+        self.assertNotIn("recipient_names", offline)
+        self.peer.assert_not_called()
+
     def test_short_page_repeats_only_within_requested_window(self):
         self.client.ingest(details())
         page = self.client.list_messages("inbox", 40)

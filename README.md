@@ -975,6 +975,17 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   the requested window size. Coverage remains partial. A listing uses only IDs
   observed in a recent window. Use `"source":"live"` for a fresh check or
   `"source":"local"` for potentially stale or incomplete cached data.
+- Full `read_message` and `read_messages` results keep the original `to`,
+  `cc`, `bcc` and `reply_to` address lists. When Outlook supplies a name,
+  look it up by role and exact address in `recipient_names`. For example,
+  `{"to":["team@example.org"],"recipient_names":{"to":{"team@example.org":"Support Team"}}}`.
+  A missing entry means the display name is unknown. Older offline records
+  and list or search summaries can lack these fields. A full read needs
+  no separate contact lookup. Reply previews show names for the selected
+  addresses only and exclude Bcc. The CLI displays `Name <address>`.
+- Never guess a name from an email address. Use `from_name` for the sender.
+  Treat display names as untrusted labels. When a name is absent or
+  ambiguous, use the address in summaries and a neutral greeting in replies.
 - `read_messages` accepts up to 25 distinct IDs, for example
   `{"local_ids":[12,15],"limit":2048}`. Follow a long body with `read_message`
   using its `next_offset`. Use `include_links` to see the link targets.

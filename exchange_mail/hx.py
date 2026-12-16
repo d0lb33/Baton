@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 
 from . import MailError
-from . import compose, hx_attachments
+from . import compose, hx_attachments, recipient_names
 from .hx_frames import HEADER, MAX_DOCUMENT
 from .hx_frames import _fields, _length
 
@@ -259,6 +259,7 @@ def _message(fields):
     for name in ("is_read", "is_draft", "partial", "truncated"):
         if fields.get(name) in (0, 1):
             msg[name] = fields[name] == 1
+    msg["recipient_names"] = {}
     for role in _ADDRESSES.values():
         if role in fields:
             # Outlook saves a single empty sender placeholder before submission.
@@ -266,6 +267,8 @@ def _message(fields):
             if role == "sender" and msg.get("is_draft") and fields[role] == [{}]:
                 continue
             msg[role] = [r["address"] for r in fields[role] if isinstance(r.get("address"), str)]
+            if role != "sender" and (names := recipient_names.for_role(msg[role], fields[role])):
+                msg["recipient_names"][role] = names
             if len(msg[role]) != len(fields[role]):
                 msg["recipients_incomplete"] = True
     if "files" in fields:
@@ -358,6 +361,11 @@ def _records(document):
                 role = _ADDRESSES.get(tag)
                 if role and not sub and value is None:
                     records[-1].setdefault(role, []).append({})
+                    continue
+                if role and role != "sender" and sub == "1.35" and value is not None:
+                    recipient = records[-1][role][-1]
+                    # A duplicate label cannot be trusted, even if the address is clear.
+                    recipient["name"] = value if "name" not in recipient else None
                     continue
                 if role and sub == "0.58" and value is not None:
                     recipient = records[-1][role][-1]

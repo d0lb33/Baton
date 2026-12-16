@@ -3,7 +3,7 @@ from hashlib import sha256
 import json
 import re
 
-from . import MailError, compose
+from . import MailError, compose, recipient_names
 
 ROLES = ("to", "cc", "bcc")
 ADDRESS = r"^[^\s@,;<>\x00-\x1f\x7f]+@[^\s@,;<>\x00-\x1f\x7f]+$"
@@ -64,7 +64,7 @@ def plan(msg, own, reply_all):
     if any(c in subject for c in "\r\n\0"):
         raise MailError("Invalid parent subject.", code="invalid_draft")
     return dict(parent_local_id=msg["local_id"], conversation_id=msg["conversation_id"],
-                subject=subject, reply_all=reply_all, **groups)
+                subject=subject, reply_all=reply_all, recipient_names=recipient_names.for_reply(msg, groups), **groups)
 
 
 def quoted_body(msg, body):
