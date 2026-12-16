@@ -61,14 +61,17 @@ def _message_selector(tool):
 
 
 _REPLY_ALL = {"type": "boolean", "default": False}
+_BODY_FORMAT = dict(_string(8, "plain", r"^(plain|markdown)$"), enum=["plain", "markdown"],
+                    description="Prefer markdown for formatted mail. Use plain for literal text. No raw HTML or images.")
 _PREVIEW = _message_selector(_tool(
     "Preview the recipients and subject of a reply to one message. Use local_id or email_id. "
     "No draft is created. Reply All excludes hidden recipients.", {"reply_all": _REPLY_ALL}))
 _REPLY = _message_selector(_tool(
     "Save an unsent reply to the selected message in its original Outlook thread. Pass local_id or email_id. "
     "Use preview_reply to check recipients, reply_all for all visible recipients. Quote the original by default. "
+    "Prefer body_format=markdown for replies. Format your new text only. The server adds the quote. "
     "Reuse request_id on retry. Use the returned draft local_id with attach_file or attach_from_message.",
-    {"body": _string(250000), "request_id": _string(256), "reply_all": _REPLY_ALL,
+    {"body": _string(250000), "body_format": _BODY_FORMAT, "request_id": _string(256), "reply_all": _REPLY_ALL,
      "quote": {"type": "boolean", "default": True}}, write=True))
 _SELECTION = {"type": "array", "minItems": 1, "maxItems": bulk.LIMIT, "uniqueItems": True, "items": _ID}
 _BATCH = _tool(f"Read up to {bulk.LIMIT} messages with assigned categories without marking them read. Returns one result or error per ID. "
@@ -128,20 +131,23 @@ _TOOLS = {
         "local_id": _ID, "attachment_id": _string(72, pattern=r"^hx-file:[0-9a-f]{64}$"),
         "offset": _OFFSET, "limit": _integer(1, 65536, 32768)}),
     "create_draft": _tool("Save an unsent new email. To, Cc and Bcc take arrays of plain email addresses. "
+                          "Prefer body_format=markdown for headings, emphasis, lists, links and tables. "
                           "Reuse the same request ID on retry. Use create_reply_draft for threads. "
                           "Only for recovery, specify a verified empty blank_local_id and a new request ID.", {
         "subject": _string(1024), "body": _string(250000), "request_id": _string(256),
-        "to": _ADDRESSES, "cc": _ADDRESSES, "bcc": _ADDRESSES}, write=True),
+        "to": _ADDRESSES, "cc": _ADDRESSES, "bcc": _ADDRESSES, "body_format": _BODY_FORMAT}, write=True),
     "create_self_draft": _tool("Create an unsent test draft addressed only to the configured self address.", {
         "subject": _string(1024), "body": _string(250000), "request_id": _string(256)}, write=True),
     "send_to_self": _tool("Submit a confirmed self-test draft once. Requires explicit approval.", {
         "local_id": _ID, "expected_subject": _string(1024), "expected_body": _string(250000),
         "attachment_ids": {"type": "array", "maxItems": 100, "uniqueItems": True,
                            "items": _string(72, pattern=r"^hx-file:[0-9a-f]{64}$")}}, write=True),
-    "update_draft": _tool("Replace a matching draft using Outlook styling. For a reply include parent_local_id "
-                          "to check the exact parent and keep its formatted quote. Preserve the full quoted text.", {
-        "local_id": _ID, "expected_subject": _string(1024), "expected_body": _string(250000),
-        "subject": _string(1024), "body": _string(250000)}, write=True),
+    "update_draft": _tool("Prefer the last draft_revision as expected_revision instead of copying expected_body. "
+                          "For quoted replies use preserve_quote=true and body_format=markdown with only the new "
+                          "reply text. Otherwise body replaces the entire draft. Supply parent_local_id if known.", {
+        "local_id": _ID, "expected_subject": _string(1024),
+        "preserve_quote": {"type": "boolean", "default": False},
+        "subject": _string(1024), "body": _string(250000), "body_format": _BODY_FORMAT}, write=True),
     "move_message": _tool("Move to a folder by path, unique name or folder ID, e.g. Archive. "
                           "The source defaults to the cached parent and is checked live before moving.", {
         "local_id": _ID, "from_folder_id": _string(1024, ""), "to_folder_id": _string(1024)}, write=True),
@@ -174,7 +180,10 @@ for _name, _selection in (
                           {**_selection, "preview": {"type": "boolean", "default": True}}, write=True)
 for _name in deletions.CONFIRMED_TOOLS:
     _TOOLS[_name]["annotations"].update(destructiveHint=True, openWorldHint=True, idempotentHint=False)
-_TOOLS["update_draft"]["inputSchema"]["properties"]["parent_local_id"] = _ID
+_EDIT = _TOOLS["update_draft"]["inputSchema"]
+_EDIT["properties"].update(parent_local_id=_ID, expected_body=_string(250000),
+                           expected_revision=_string(64, pattern=r"^[0-9a-f]{64}$"))
+_EDIT["oneOf"] = [{"required": [key]} for key in ("expected_revision", "expected_body")]
 _TOOLS["create_draft"]["inputSchema"]["properties"]["blank_local_id"] = _ID
 for _name, _single in bulk.TOOLS.items():
     _fields = dict(_TOOLS[_single]["inputSchema"]["properties"])

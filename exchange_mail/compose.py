@@ -1,8 +1,10 @@
-"""Outlook-style HTML generated from plain text and an optional sanitized original."""
+"""Outlook-style HTML for authored text and a separate sanitized original."""
 from html import escape
 from html.parser import HTMLParser
 import re
 from urllib.parse import urlsplit
+
+from . import MailError
 
 FONT = "font-family:Aptos,Arial,Helvetica,sans-serif;font-size:12pt;color:rgb(0,0,0)"
 STYLE = "direction:ltr;" + FONT
@@ -13,6 +15,39 @@ HEADER = re.compile(r"^(From|Sent|Date|To|Cc|Subject): (.*)$")
 
 def normalized(text):
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def same_edit_text(actual, expected):
+    """Some hosts copy Outlook's nonbreaking spaces as ordinary spaces in a quote."""
+    intro, marker, history = actual.partition(SEPARATOR)
+    other, divider, quoted = expected.partition(SEPARATOR)
+    return (intro == other and marker == divider
+            and history.replace("\xa0", " ") == quoted.replace("\xa0", " "))
+
+
+def edit_content(body, current, html, *, preserve_quote):
+    """Reuse the live, sanitized reference body when an edit retains its history."""
+    _, existing, history = current.partition(SEPARATOR)
+    intro, marker, _ = body.partition(SEPARATOR)
+    if preserve_quote and (not existing or marker or not body.strip()):
+        raise MailError("Use preserve_quote with only new text on an existing quoted reply.",
+                        code="invalid_draft")
+    if not existing or not (preserve_quote or marker):
+        return body, None
+    restored = intro.rstrip() + SEPARATOR + history
+    if not preserve_quote and not same_edit_text(restored, body):
+        raise MailError("Quoted history changed. Use preserve_quote with only the new reply text.",
+                        code="draft_conflict")
+    # Extract only the wrapper generated below. render() sanitizes it again
+    # and prepare_draft verifies the full visible history before any write.
+    _, _, reference = html.partition('<div id="mail-editor-reference-message-body">')
+    if reference:
+        reference = re.sub(r'^<div class="ms-outlook-mobile-reference-message skipProofing"[^>]*>',
+                           "", reference, count=1)
+    elif preserve_quote:
+        raise MailError("Could not isolate the original quote. Review the draft in Outlook.",
+                        code="quote_mismatch")
+    return restored, reference or None
 
 
 def _lines(text):
@@ -84,8 +119,35 @@ def quoted_html(original):
     return "".join(clean.parts) + "".join(f"</{tag}>" for tag in reversed(clean.stack))
 
 
-def render(body, *, original_html=None):
-    """Generated content is always escaped. Only the live parent's HTML can supply a quote."""
+class _Markup(HTMLParser):
+    """Compare saved markup without depending on Exchange's HTML serialization."""
+    def __init__(self, html):
+        super().__init__()
+        self.events = []
+        self.feed(html.replace('<head>\r\n<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head>', "", 1))
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        # Exchange reorders attributes and inserts spaces after CSS semicolons.
+        properties = [(k, re.sub(r"; *", ";", v) if k == "style" and v else v) for k, v in attrs]
+        self.events.append((tag, sorted(properties, key=lambda pair: pair[0])))
+
+    def handle_endtag(self, tag):
+        self.events.append(("/", tag))
+
+    def handle_data(self, data):
+        self.events.append(("text", data))
+
+    def handle_comment(self, data):
+        self.events.append(("comment", data))
+
+
+def same_markup(expected, actual):
+    return expected == actual or (isinstance(actual, str) and _Markup(expected).events == _Markup(actual).events)
+
+
+def render(body, *, original_html=None, body_format="plain"):
+    """Format only the authored portion. Never interpret quoted mail as Markdown."""
     intro, split, history = body.partition(SEPARATOR)
     headers, gap, source = history.partition("\n\n")
     fields = [HEADER.fullmatch(line) for line in headers.splitlines()]
@@ -102,5 +164,9 @@ def render(body, *, original_html=None):
         )
     else:
         intro, reply = body, ""
-    return (f'<html><body><div style="{STYLE}">{_lines(intro)}</div>'
-            f'{reply}</body></html>')
+    if body_format == "markdown":
+        from . import markdown_body
+        return f'<html><body style="{STYLE}">{markdown_body.render(intro)}{reply}</body></html>'
+    if body_format != "plain":
+        raise MailError("Use plain or markdown for body_format.", code="invalid_draft")
+    return f'<html><body><div style="{STYLE}">{_lines(intro)}</div>{reply}</body></html>'

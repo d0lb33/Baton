@@ -1,6 +1,8 @@
 """Decode observed Hx message documents and encode unsent content previews."""
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 from html.parser import HTMLParser
 import os
 from pathlib import Path
@@ -12,23 +14,45 @@ from .hx_frames import HEADER, MAX_DOCUMENT
 from .hx_frames import _fields, _length
 
 
-def draft_content(subject, body):
+def draft_content(subject, body, *, body_format="plain"):
     """Build only a 2.11 content block. It cannot submit or save to a server."""
-    return HEADER + b"\x00\x02\x4b\x00\x00" + draft_fields(subject, body) + b"\x01"
+    return HEADER + b"\x00\x02\x4b\x00\x00" + draft_fields(subject, body, body_format=body_format) + b"\x01"
 
 
-def draft_fields(subject, body, *, original_html=None):
+@dataclass(frozen=True, repr=False)
+class PreparedDraft:
+    fields: bytes
+    text: str
+    markdown_html: str | None
+
+    def matches(self, raw, msg):
+        return (msg.get("body") == self.text
+                and (self.markdown_html is None or compose.same_markup(self.markdown_html, raw.get("html"))))
+
+
+def prepare_draft(subject, body, *, original_html=None, body_format="plain"):
     if "\0" in subject + body:
         raise MailError("Remove NUL characters from the draft.")
-    html = compose.render(body, original_html=original_html)
-    if original_html:
+    html = compose.render(body, original_html=original_html, body_format=body_format)
+    markdown = body_format == "markdown"
+    text = body.strip()
+    if original_html or markdown:
         rendered = _Text()
         rendered.feed(html)
         rendered.close()
-        if "".join(rendered.parts).strip() != body.strip():
+        text = "".join(rendered.parts).strip()
+        intro, marker, history = text.partition(compose.SEPARATOR)
+        if markdown and (not intro.strip() or text.startswith(compose.DIVIDER + "\n")):
+            raise MailError("Include visible text in the Markdown body.", code="invalid_draft")
+        if original_html and (not marker or history != body.strip().partition(compose.SEPARATOR)[2]
+                              or (not markdown and text != body.strip())):
             raise MailError("Could not preserve the original quoted text. Review before replying without a quote.",
                             code="quote_mismatch")
-    return _content_fields(subject, html)
+    return PreparedDraft(_content_fields(subject, html), text, html if markdown else None)
+
+
+def draft_fields(subject, body, *, original_html=None, body_format="plain"):
+    return prepare_draft(subject, body, original_html=original_html, body_format=body_format).fields
 
 
 def _content_fields(subject, html):
@@ -48,12 +72,21 @@ class _Text(HTMLParser):
         self.link_chars = 0
         self.links_truncated = False
         self.anchor = None
+        self.tables = []
 
     def handle_starttag(self, tag, attrs):
         if tag in ("head", "script", "style"):
             self.hidden += 1
         elif tag == "br" and not self.hidden:
             self.parts.append("\n")
+        elif tag == "table" and not self.hidden:
+            self.tables.append(False)
+        elif tag == "thead" and self.tables and not self.hidden:
+            self.tables[-1] = True
+        # Separate data columns without adding tabs to layout tables in signatures.
+        elif (tag in ("th", "td") and self.tables and self.tables[-1] and not self.hidden
+              and self.parts and not self.parts[-1].endswith("\n")):
+            self.parts.append("\t")
         elif tag == "hr" and not self.hidden and (dict(attrs).get("id") == "hx-reply-divider"
                                                  or dict(attrs).get("class") == "hx-reply-divider"):
             self.parts.append("\n" + compose.DIVIDER + "\n")
@@ -72,7 +105,9 @@ class _Text(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ("head", "script", "style"):
             self.hidden = max(0, self.hidden - 1)
-        elif tag in ("p", "div", "li", "tr") and not self.hidden:
+        elif tag == "table" and self.tables and not self.hidden:
+            self.tables.pop()
+        elif tag in ("p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6") and not self.hidden:
             self.parts.append("\n")
         elif tag == "a":
             self.anchor = None
@@ -253,6 +288,12 @@ def _message(fields):
         text.feed(fields["html"])
         text.close()
         msg["body"] = "".join(text.parts).strip()
+        if msg.get("is_draft") and not msg.get("partial") and not msg.get("truncated"):
+            # Bind edits to the original HTML, audience and files without exposing HTML.
+            state = [msg.get(k) for k in ("id", "subject", "conversation_id", "to", "cc", "bcc", "attachments")]
+            digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode())
+            digest.update(fields["html"].encode())
+            msg["draft_revision"] = digest.hexdigest()
         if text.links:
             msg["links"] = [{"label": " ".join(label.split()), "url": url} for url, label in text.links.items()]
         if text.links_truncated:

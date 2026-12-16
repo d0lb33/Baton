@@ -97,6 +97,76 @@ class Replies(unittest.TestCase):
             self.assertNotIn("reference-message", html)
             self.assertNotIn("<pre>", html)
 
+    def test_markdown_reply_all_verifies_formatted_intro_and_preserves_literal_quote(self):
+        parent = b"p" * 22
+        source = message(body="**Original**", index=parent)
+        original = hx.messages(source)[0]
+        body = drafts.quoted_body(original, "**Thanks**")
+        html = compose.render(body, body_format="markdown", original_html="<pre>**Original**</pre>")
+        after = saved(body="stub", index=parent + b"child").replace(b"<pre>stub</pre>", html.encode())
+        self.peer.side_effect = [source, ack(), after, source]
+        args = dict(self.args, quote=True, body="**Thanks**", body_format="markdown")
+        reply = self.tools.call_tool("create_reply_draft", args)["result"]
+        self.assertTrue(reply["parent_verified"])
+        wire = dict(scalars(self.peer.call_args_list[1].args[0]))
+        self.assertEqual(wire["2.6/2.11/0.37"], html)
+        self.assertIn("<strong>Thanks</strong>", html)
+        self.assertIn("<pre>**Original**</pre>", html)
+        self.assertEqual(wire["2.6/2.12"], 1)
+        with self.assertRaises(MailError) as err:
+            self.tools.call_tool("create_reply_draft", dict(args, body_format="plain"))
+        self.assertEqual(err.exception.code, "request_conflict")
+
+    def test_format_only_edit_and_verified_noop(self):
+        original = saved()
+        local, = self.c.ingest(original)
+        html = compose.render("**Thanks**", body_format="markdown")
+        after = original.replace(b"<pre>Thanks</pre>", html.encode())
+        self.peer.side_effect = [original, ack(), after, after]
+        args = dict(local_id=local, expected_body="Thanks", expected_subject="Re: Update",
+                    subject="Re: Update", body="**Thanks**", body_format="markdown")
+        for outcome in ("updated", "unchanged"):
+            self.assertEqual(self.tools.call_tool("update_draft", args)["result"]["outcome"], outcome)
+        self.assertEqual(self.peer.call_count, 4)
+
+    def test_formatting_stripped_by_server_is_unconfirmed(self):
+        self.peer.side_effect = [message(), ack(), saved()]
+        with self.assertRaises(MailError) as err:
+            self.tools.call_tool("create_reply_draft", dict(self.args, body="**Thanks**", body_format="markdown"))
+        self.assertEqual(err.exception.code, "draft_unconfirmed")
+        self.assertEqual(self.peer.call_count, 3)
+
+    def test_quoted_edit_with_revision_or_copied_text_retains_original_signature(self):
+        quote = compose.SEPARATOR + "Subject: Example\n\nA\xa0\xa0B"
+        signature = '<table><tr><td>A</td><td><a href="https://example.org/">\xa0\xa0B</a></td></tr></table>'
+        def formatted(intro, fmt):
+            html = compose.render(intro + quote, original_html=signature, body_format=fmt)
+            return saved(body="stub").replace(b"<pre>stub</pre>", html.encode())
+        original = formatted("Old", "plain")
+        local, = self.c.ingest(original)
+        version = self.c.cache.read(local)["draft_revision"]
+        args = dict(local_id=local, expected_subject="Re: Update", subject="Re: Update")
+        revision = dict(args, expected_revision=version, body="**New**", body_format="markdown", preserve_quote=True)
+        for bad in (args, dict(revision, expected_body="Old" + quote)):
+            with self.assertRaises(MailError) as err:
+                self.tools.call_tool("update_draft", bad)
+            self.assertEqual(err.exception.code, "invalid_arguments")
+        self.peer.assert_not_called()
+        after = formatted("**New**", "markdown")
+        self.peer.side_effect = [original, ack(), after, after, after, ack(), formatted("Last", "plain")]
+        updated = self.tools.call_tool("update_draft", revision)["result"]
+        self.assertNotEqual(updated["draft_revision"], version)
+        with self.assertRaises(MailError) as err:
+            self.tools.call_tool("update_draft", dict(revision, body="**Changed**"))
+        self.assertEqual(err.exception.code, "draft_conflict")
+        copied = quote.replace("\xa0", " ")
+        result = self.tools.call_tool("update_draft", dict(args, expected_body="New" + copied, body="Last" + copied))
+        self.assertEqual(result["result"]["outcome"], "updated")
+        for pos in (1, 5):
+            html = dict(scalars(self.peer.call_args_list[pos].args[0]))["2.6/2.11/0.37"]
+            self.assertIn(signature, html)
+        self.assertEqual(self.c.cache.read(local)["body"], "Last" + quote)
+
     def test_server_index_proves_parent_and_detects_wrong_branch(self):
         root = b"\x01" + b"x" * 21
         parent = root + b"first"

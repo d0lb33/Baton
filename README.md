@@ -419,12 +419,33 @@ after the draft is saved. If an upload fails, check the reported draft ID
 and retry with the same request ID and unchanged inputs. Review and send
 in Outlook. These commands never send.
 
+### Formatting drafts and replies
+
+Add `--markdown` (or `--body-format markdown`) to `draft`, `reply` or
+`edit-draft`. MCP agents should prefer `"body_format":"markdown"` on
+`create_draft`, `create_reply_draft` and `update_draft`. Omit the option
+or use `plain` for literal text. Use Markdown only for the part you write.
+
+```sh
+./mail --allow-writes draft --subject 'Review' --request-id review-01 \
+  --markdown --body-file review.md
+./mail --allow-writes reply 12 --request-id followup-12-md \
+  --markdown --body 'Thanks! I can review this by **Friday**.'
+```
+
+Use paragraphs, line breaks, headings, **bold**, *italics*, numbered and
+bulleted lists, block quotes, code, pipe tables and named links. Use absolute
+HTTP, HTTPS or mailto targets. Raw HTML is escaped. Attach images as files.
+Reads return visible text. Keep the Markdown source for later edits.
+The client checks the saved markup and text against a fresh Outlook fetch.
+If a save is unconfirmed, check Drafts before any further action.
+
 ### MCP reply workflow
 
 1. Use `list_thread` or `search_mail` to select a non-draft message.
 2. Call `preview_reply` with `{"local_id":12,"reply_all":true}`. Check the
    results before creating the draft.
-3. Call `create_reply_draft` with `{"local_id":12,"reply_all":true,"body":"Thanks for the update.","request_id":"update-12"}`.
+3. Call `create_reply_draft` with `{"local_id":12,"reply_all":true,"body_format":"markdown","body":"Thanks for the update. I'll review it by **Friday**.","request_id":"update-12"}`.
    Both tools also accept `email_id` in place of `local_id`. To omit
    quoted text, set `"quote":false` on creation. A new reply reports
    `parent_verified: true` when the server conversation index confirms
@@ -439,13 +460,38 @@ in Outlook. These commands never send.
    and attachments. The user sends the message manually from Outlook.
 
 Enable draft editing for steps 3 and 4. New messages
-use `create_draft` with optional `to`, `cc` and `bcc` arrays. Draft edits
-replace the full body, including any quote, and verify that recipients
-and the conversation are unchanged. To preserve a formatted quote during
-an edit, pass the original message number as `parent_local_id` to
-`update_draft` or `--parent-id` to `edit-draft` and keep the quoted text
-intact. This verifies the parent before writing. The client does not add
-an Outlook signature automatically.
+use `create_draft` with optional `to`, `cc` and `bcc` arrays. The client
+does not add an Outlook signature automatically.
+
+### Editing a draft
+
+Use the `draft_revision` returned on save or by a live `read_message`.
+Pass it as `expected_revision` with the current subject. This detects
+changes to formatting, recipients and attachments without copying the
+entire old message into the request. For a quoted reply, set
+`preserve_quote=true` and supply only the replacement reply text.
+Supply `parent_local_id` when known to verify the specific parent.
+
+```json
+{
+  "account": "default", "local_id": 34,
+  "expected_revision": "<draft_revision from the latest read>",
+  "expected_subject": "Re: Review", "subject": "Re: Review",
+  "body_format": "markdown", "preserve_quote": true,
+  "body": "I can review the proposal by **Thursday**."
+}
+```
+
+```sh
+./mail --allow-writes edit-draft 34 --expected-revision "$revision" \
+  --expected-subject 'Re: Review' --subject 'Re: Review' --parent-id 12 \
+  --markdown --preserve-quote --body-file revised.md
+```
+
+Without `preserve_quote`, the replacement includes the entire body.
+The older `expected_body` option still accepts the complete previous
+visible text instead of a revision. On a conflict, read the latest version
+and review changes. Never retry an uncertain write automatically.
 
 ## Live Outlook search and sync
 
@@ -995,7 +1041,7 @@ and summarize one. Then ask it to save an unsent draft and report its ID.
   Continue with `next_offset` for long bodies (characters) or base64 file
   pages (raw bytes). Cached continuation pages avoid another sync.
 - `create_draft` needs a unique `request_id` per intended draft. Reuse it
-  on a retry. `update_draft` checks the expected subject and body first.
+  on a retry. `update_draft` checks the expected subject and revision or body.
   Inspect any unconfirmed change before trying again.
 
 Tools return structured JSON and a matching text representation. Look at
@@ -1020,7 +1066,8 @@ For a separate pinned server, generate a configuration with sending enabled.
    `read_message` and check the complete text, including any quoted history.
 2. Only when asked to send, call `send_draft` with the draft `local_id`,
    original `request_id`, `to` as a single address string, `subject` and
-   complete `body`. For replies include the original message's
+   complete `body`. For Markdown, use `body_format=markdown` with the original
+   Markdown followed by any unchanged quoted history. For replies include the original message's
    `parent_local_id`. Send edited drafts, Reply All, Cc, Bcc, attachments
    and messages containing embedded links directly in Outlook.
 3. Review the sender, recipient, subject and body in the prompt. The
@@ -1276,8 +1323,8 @@ returning exactly `True` for new message and multi-folder deletions. Supply
 it to `call_tool` separately from tool input. The equivalent CLI JSON
 invocation uses `./mail --json --allow-writes call delete_messages --confirm`
 with the selection and `"preview":false` on stdin.
-An edit requires the previous subject and full body, and replaces the
-message text using the standard draft font. Attachment uploads accept base64 data.
+An edit requires the previous subject and either the revision or full
+previous body. See [editing a draft](#editing-a-draft). Attachment uploads accept base64 data.
 The client verifies a newly uploaded attachment by downloading it and
 comparing the bytes. A draft readback is required before and after removal.
 

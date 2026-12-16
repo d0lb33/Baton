@@ -69,7 +69,7 @@ covers implemented paths, including provider-only and incoming operations.
 | `13.31` | 94 | Fetch message, `read_message`, `read_messages`, attachment metadata | Match key, header, detail and parent per item. Up to two independent read sessions preserve read state. |
 | `32.36` | 243 | Server `search_mail`, historical `mirror` | Check IDs and scope per page. Structured dates trim UTC results at local midnight. Follow `coverage.next_offset`. |
 | `2.34` | 23 | Attachment transfer, `read_attachment`, `download_attachments` | Check IDs, byte ranges and completeness before caching. |
-| `2.6` | 12 | SaveDraft, `create_draft`, `create_reply_draft`, `update_draft` | Verify returned draft with a fresh fetch, including parent on replies. |
+| `2.6` | 12 | SaveDraft, `create_draft`, `create_reply_draft`, `update_draft` | Render plain text or Markdown into `2.11/0.37`. Check draft revisions before editing. Verify saved text, Markdown markup, recipients and reply parent when available with a fresh fetch. |
 | `0.34` | 4 | `attach_file`, `attach_from_message` | Verify draft and downloaded bytes. |
 | `0.41` | 5 | `remove_attachment` | Reopen draft and verify the expected attachment set. |
 | `2.28` | 18 | `set_read_state`, `set_read_states` | Check fresh read state and unchanged parent. |

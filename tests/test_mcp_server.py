@@ -15,10 +15,10 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session as connected
 
-from exchange_mail import auth, hx, mcp_server, send_confirmation
+from exchange_mail import auth, compose, hx, mcp_server, send_confirmation
 from exchange_mail.cache import HX_SNAPSHOT, Mailbox, connect, hx_account
 from exchange_mail.mcp_server import MailBridge, create_server
-from test_hx import element, transfer
+from test_hx import element, text, transfer
 from test_hx_client import ack, details, draft
 from test_hx_session import Peer
 import test_hx_writes
@@ -168,6 +168,35 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
                              {"saved", "previously_confirmed"})
             await self.call(client, "create_draft", dict(args, body="Other"), "request_conflict")
         self.assertEqual(self.peer.operations, ["2.6", "13.31", "2.6", "13.31"])
+
+    async def test_markdown_catalog_draft_and_confirmation(self):
+        recipient = "user@example.org"
+        self.peer.own_addresses = ("sender@example.org",)
+        blank = details(b"new", b"drafts", 2, subject="", body="")
+        original = test_hx_writes.WriteTests.recipient_copy(destinations=(recipient,))
+        html = compose.render("**Body**", body_format="markdown")
+        formatted = original.replace(text("<pre>Body</pre>"), b"\x03" + html.encode() + b"\0")
+        self.peer.replies = [ack(), blank, ack(), formatted]
+        bridge = MailBridge(provider="fixture", access="drafts", allow_send=True)
+        async with connected(create_server(bridge)) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            for name in ("create_draft", "create_reply_draft", "update_draft", "send_draft"):
+                rule = tools[name].inputSchema["properties"]["body_format"]
+                self.assertEqual(rule["default"], "plain")
+                self.assertEqual(rule["enum"], ["plain", "markdown"])
+            self.assertIn("Prefer body_format=markdown", tools["create_reply_draft"].description)
+            args = dict(subject="Mail", body="**Body**", request_id="md-test", body_format="markdown")
+            await self.call(client, "create_draft", dict(args, body_format="html"), "invalid_arguments")
+            created = await self.call(client, "create_draft", dict(args, to=[recipient]))
+            self.peer.initial = [formatted]
+            args.update(local_id=created["result"]["local_id"], to=recipient)
+            with patch.object(send_confirmation, "approve", return_value=False) as review:
+                self.peer.replies = [original, formatted]
+                await self.call(client, "send_draft", args, "send_conflict")
+                review.assert_not_called()
+                await self.call(client, "send_draft", args, "send_cancelled")
+                self.assertEqual(review.call_args.kwargs["body"], "Body")
+            self.assertNotIn("1.62", self.peer.operations)
 
     async def test_send_requires_separate_access(self):
         with self.assertRaises(ValueError):

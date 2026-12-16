@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 · 2026-12-16
+
+- Format drafts, replies and edits with CLI `--markdown` or MCP
+  `body_format="markdown"`. Agents are guided to prefer formatted replies.
+  Plain text remains the default for existing calls.
+- Use `draft_revision` as `expected_revision` to check for changes without
+  copying the entire prior body. Use `preserve_quote=true` or
+  `--preserve-quote` to replace only the authored reply.
+- Preserve nonbreaking spaces in quoted signatures when a host copies them
+  as ordinary spaces. Verify saved formatting after Exchange normalizes HTML.
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Reconnect the server or reopen the app to load the new tool schemas.
+
 ## 0.4.0 · 2026-12-16
 
 - Return assigned category names on message reads and listings. Verify

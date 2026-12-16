@@ -159,7 +159,12 @@ def file_range(key, offset, length):
 
 
 def draft(subject, body, *, item=None, recipients=None, parent=None, reply_all=False,
-          original_html=None):
+          original_html=None, body_format="plain"):
+    fields = draft_fields(subject, body, original_html=original_html, body_format=body_format)
+    return save_draft(fields, item=item, recipients=recipients, parent=parent, reply_all=reply_all)
+
+
+def save_draft(fields, *, item=None, recipients=None, parent=None, reply_all=False):
     """SaveDraft only. Reply creation binds both immutable references to one message."""
     w = _Writer()
     w.tag(2, 6)
@@ -172,7 +177,7 @@ def draft(subject, body, *, item=None, recipients=None, parent=None, reply_all=F
         w.tag(21, 27, empty=True)
     else:
         w.binary(21, 27, item)
-    w.buf.extend(b"\x00\x00" + draft_fields(subject, body, original_html=original_html))
+    w.buf.extend(b"\x00\x00" + fields)
     w.page = 0
     w.number(1, 51, 1)
     if item is None or recipients is not None:

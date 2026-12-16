@@ -288,13 +288,22 @@ Reads preserve unread status. Use --json before the command for structured outpu
         elif name == "edit-draft":
             cmd.add_argument("--parent-id", type=int, help="check this reply parent and retain its formatted quote")
             cmd.add_argument("--expected-subject", required=True)
-            cmd.add_argument("--expected-body", required=True)
+            guard = cmd.add_mutually_exclusive_group(required=True)
+            guard.add_argument("--expected-body")
+            guard.add_argument("--expected-revision", help="draft_revision from a fresh read")
+            cmd.add_argument("--preserve-quote", action="store_true",
+                             help="replace only the authored reply and retain the existing quoted history")
             cmd.add_argument("--subject", required=True)
             body_options(cmd)
     return parser
 
 
 def body_options(cmd, *, required=True):
+    fmt = cmd.add_mutually_exclusive_group()
+    fmt.add_argument("--body-format", choices=("plain", "markdown"), default="plain",
+                     help="format the authored text as plain text (default) or Markdown")
+    fmt.add_argument("--markdown", dest="body_format", action="store_const", const="markdown",
+                     help="shorthand for --body-format markdown")
     body = cmd.add_mutually_exclusive_group(required=required)
     body.add_argument("--body")
     body.add_argument("--body-file", help="UTF-8 filename, or - to read stdin")
@@ -400,7 +409,7 @@ def execute(args, box):
             raise MailError("Use --preview FILE to write local draft content in snapshot mode.")
         if args.to or args.cc or args.bcc:
             raise MailError("Hx previews support only subject and body. Omit --to, --cc and --bcc.")
-        content = draft_content(args.subject, draft_body(args))
+        content = draft_content(args.subject, draft_body(args), body_format=args.body_format)
         write_private(args.preview, content)
         return {"preview": str(args.preview), "bytes": len(content), "saved_to_exchange": False}
 
@@ -480,6 +489,8 @@ def show(command, data):
         print(f"./mail --account {data['account']} --outlook read {data['email_id']}")
     elif command == "read":
         print(clean(f"#{data['local_id']}  {data.get('subject', '(no subject)')}"))
+        if data.get("draft_revision"):
+            print(clean(f"Draft revision: {data['draft_revision']}"))
         if "is_read" in data:
             print("Read" if data["is_read"] else "Unread")
         if data.get("is_replied") is True:
@@ -773,7 +784,7 @@ def execute_session(args, client):
                     raise MailError("Use nonempty files with distinct names under 32 MiB.", code="invalid_attachment")
                 files.append(path)
         source, result = call("create_draft" if cmd == "draft" else "create_reply_draft",
-                              request_id=args.request_id, body=draft_body(args), **fields)
+                              request_id=args.request_id, body=draft_body(args), body_format=args.body_format, **fields)
         for path in files:
             try:
                 media = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
@@ -786,8 +797,11 @@ def execute_session(args, client):
                                 "with the same request ID.", code="draft_attachment_incomplete") from exc
         return source, result
     if cmd == "edit-draft":
+        expected = ({"expected_revision": args.expected_revision} if args.expected_revision is not None
+                    else {"expected_body": args.expected_body})
         return call("update_draft", local_id=args.id, expected_subject=args.expected_subject,
-                    expected_body=args.expected_body, subject=args.subject, body=draft_body(args),
+                    subject=args.subject, body=draft_body(args), body_format=args.body_format,
+                    preserve_quote=args.preserve_quote, **expected,
                     **({"parent_local_id": args.parent_id} if args.parent_id is not None else {}))
     if cmd in BATCH_WRITES:
         if cmd == "flag":

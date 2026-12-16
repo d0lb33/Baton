@@ -478,7 +478,8 @@ class HxClient:
             raise MailError("Cannot verify a single self-test address.", code="send_conflict")
         return drafts.recipients(self.own_addresses)["to"][0]
 
-    def draft(self, subject, body, *, request_id, to_self=False, to=(), cc=(), bcc=(), blank_local_id=None):
+    def draft(self, subject, body, *, request_id, to_self=False, to=(), cc=(), bcc=(), blank_local_id=None,
+              body_format="plain"):
         """Save an unsent draft. Reserve the retry key before the first write."""
         self.require_tool("create_draft")
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 256:
@@ -488,7 +489,8 @@ class HxClient:
             raise MailError("Provide a draft subject and text body.", code="invalid_draft")
         # Validate the whole payload before allocating anything.
         body = compose.normalized(body)
-        if len(hx.draft_fields(subject, body)) > hx.MAX_DOCUMENT - 8192:
+        prepared = hx.prepare_draft(subject, body, body_format=body_format)
+        if len(prepared.fields) > hx.MAX_DOCUMENT - 8192:
             raise MailError("Draft exceeds the Hx document limit.", code="invalid_draft")
         groups = drafts.recipients(to, cc, bcc)
         addressed = any(groups.values())
@@ -497,9 +499,10 @@ class HxClient:
         address = self._self_address() if to_self else None
         if address:
             groups = drafts.recipients([address])
-        digest = (drafts.fingerprint(subject=subject, body=body, recipients=groups) if addressed
+        digest = (drafts.fingerprint(subject=subject, body=body, recipients=groups, body_format=body_format)
+                  if addressed or body_format == "markdown"
                   else _content_hash(subject, body, address))
-        if addressed and len(hx_wire.draft(subject, body, item=b"x", recipients=groups)) > hx.MAX_DOCUMENT - 4096:
+        if addressed and len(hx_wire.save_draft(prepared.fields, item=b"x", recipients=groups)) > hx.MAX_DOCUMENT - 4096:
             raise MailError("Draft exceeds the Hx document limit.", code="invalid_draft")
         if blank_local_id is not None:
             if to_self or not addressed:
@@ -527,8 +530,8 @@ class HxClient:
                     or blank.get("partial") or blank.get("truncated")
                     or blank.get("attachments") or blank.get("preview")):
                 raise _invalid()
-            ack = self._call(hx_wire.draft(subject, body, item=item,
-                                           recipients=groups if addressed or to_self else None), "2.6")
+            ack = self._call(hx_wire.save_draft(prepared.fields, item=item,
+                                                recipients=groups if addressed or to_self else None), "2.6")
             if _draft_key(ack) != item:
                 raise _invalid()
             raw, msg = self._fetch_key(item)
@@ -536,16 +539,17 @@ class HxClient:
                     or msg.get("is_draft") is False
                     or (not _only_recipient(raw, msg, address) if to_self else not drafts.matches(msg, groups))
                     or msg.get("partial") or msg.get("truncated")
-                    or msg["subject"] != subject or msg.get("body") != body.strip()):
+                    or msg["subject"] != subject or not prepared.matches(raw, msg)):
                 raise _invalid()
             local, = self._store([(raw, msg)])
             drafts.confirm(self.cache, key, local)
         except Exception:
             raise MailError("Draft unconfirmed. Check Drafts for a partial or completed item.",
                             code="draft_unconfirmed") from None
-        return {"local_id": local, "outcome": "saved", **(groups if addressed else {})}
+        return {"local_id": local, "outcome": "saved", "draft_revision": msg.get("draft_revision"),
+                **(groups if addressed else {})}
 
-    def reply(self, identifier, *, reply_all=False, body=None, request_id=None, quote=True):
+    def reply(self, identifier, *, reply_all=False, body=None, request_id=None, quote=True, body_format="plain"):
         """Preview an audience or save a native unsent reply bound to the exact parent."""
         preview = body is None and request_id is None
         self.require_tool("preview_reply" if preview else "create_reply_draft")
@@ -559,13 +563,13 @@ class HxClient:
             return plan
         body = compose.normalized(body)
         content = drafts.quoted_body(original, body) if quote else body
-        document = hx_wire.draft(plan["subject"], content, parent=parent,
-                                 reply_all=reply_all, recipients=plan,
-                                 original_html=raw_parent.get("html") if quote else None)
+        prepared = hx.prepare_draft(plan["subject"], content, body_format=body_format,
+                                    original_html=raw_parent.get("html") if quote else None)
+        document = hx_wire.save_draft(prepared.fields, parent=parent, reply_all=reply_all, recipients=plan)
         if len(document) > hx.MAX_DOCUMENT:
             raise MailError("Reply exceeds the Hx document limit.", code="invalid_draft")
         digest = drafts.fingerprint(parent=original["id"], reply_all=reply_all, quote=quote, content=content,
-                                    subject=plan["subject"], to=plan["to"], cc=plan["cc"])
+                                    subject=plan["subject"], to=plan["to"], cc=plan["cc"], body_format=body_format)
         key, existing = drafts.reserve(self.cache, request_id, digest)
         if existing is not None:
             return dict(plan, local_id=existing, outcome="previously_confirmed")
@@ -578,14 +582,15 @@ class HxClient:
             if (msg.get("folder") != "drafts" or msg.get("is_draft") is not True
                     or msg.get("truncated") or msg.get("partial") or not drafts.matches(msg, plan)
                     or verified is False
-                    or msg["subject"] != plan["subject"] or msg.get("body") != content.strip()):
+                    or msg["subject"] != plan["subject"] or not prepared.matches(raw, msg)):
                 raise _invalid()
             local, = self._store([(raw, msg)])
             drafts.confirm(self.cache, key, local)
         except Exception:
             raise MailError("Reply unconfirmed. Inspect Outlook Drafts before retrying.",
                             code="draft_unconfirmed") from None
-        return dict(plan, local_id=local, outcome="saved", parent_verified=verified)
+        return dict(plan, local_id=local, outcome="saved", parent_verified=verified,
+                    draft_revision=msg.get("draft_revision"))
 
     def send_to_self(self, local, *, expected_subject, expected_body, attachment_ids):
         """Submit only a self-addressed draft created here. Never retry a submission."""
@@ -605,38 +610,43 @@ class HxClient:
         return self._submit_checked(local, key, address, expected_subject, expected_body, attachment_ids)
 
     def send_draft(self, *, local_id, request_id, to, subject, body, parent_local_id=None,
-                   review_context=None, local_only=False):
+                   review_context=None, local_only=False, body_format="plain"):
         """Review one verified new message or direct reply, then recheck and submit once."""
         self.require_tool("send_draft")
         if len(self.own_addresses) != 1:
             raise MailError("Cannot verify the sending address.", code="send_conflict")
         groups = drafts.recipients([to])
         body = compose.normalized(body)
-        parent = None
+        parent = original_html = None
         if parent_local_id is None:
-            digest = drafts.fingerprint(subject=subject, body=body, recipients=groups)
+            digest = drafts.fingerprint(subject=subject, body=body, recipients=groups, body_format=body_format)
         else:
-            parent = self.read(parent_local_id)
+            raw_parent, parent = self._read_record(parent_local_id)
             quote = compose.SEPARATOR in body
             if quote and drafts.quoted_body(parent, body.partition(compose.SEPARATOR)[0]) != body:
                 raise MailError("Quoted history differs from the parent.", code="send_conflict")
+            if quote:
+                original_html = raw_parent.get("html")
             digest = drafts.fingerprint(parent=parent["id"], reply_all=False, quote=quote, content=body,
-                                        subject=subject, to=[to], cc=[])
+                                        subject=subject, to=[to], cc=[], body_format=body_format)
         if not self.cache.db.execute("""SELECT 1 FROM hx_draft_requests
                 WHERE account=? AND local_id=? AND request_hash=? AND content_hash=?""",
                 (self.cache.account, local_id, sha256(request_id.encode()).hexdigest(), digest)).fetchone():
             raise MailError("No matching confirmed draft request.", code="send_conflict")
-        return self._submit_checked(local_id, self._stored_key(local_id), to, subject, body, [],
+        prepared = hx.prepare_draft(subject, body, original_html=original_html, body_format=body_format)
+        return self._submit_checked(local_id, self._stored_key(local_id), to, subject, prepared.text, [],
+                                    expected_html=prepared.markdown_html,
                                     review=True, parent=parent, context=review_context, local_only=local_only)
 
     def _submit_checked(self, local, key, address, expected_subject, expected_body, attachment_ids,
-                        *, review=False, parent=None, context=None, local_only=False):
+                        *, review=False, parent=None, context=None, local_only=False, expected_html=None):
         account, db = self.cache.account, self.cache.db
         raw, draft = self._fetch_key(key)
         if (draft.get("is_draft") is not True or draft.get("folder") != "drafts"
                 or self.cache._row(local)["remote_id"] != draft["id"]
                 or not _only_recipient(raw, draft, address) or draft["subject"] != expected_subject
                 or draft.get("body") != expected_body.strip()
+                or (expected_html is not None and not compose.same_markup(expected_html, raw.get("html")))
                 or len(raw.get("files", [])) != len(attachment_ids)
                 or bool(draft.get("has_attachments")) != bool(attachment_ids)
                 or {a["id"] for a in draft.get("attachments", [])} != set(attachment_ids)):
@@ -793,43 +803,65 @@ class HxClient:
         result.update(self.reference(result["local_id"]))
         return result
 
-    def update_draft(self, local, *, expected_subject, expected_body, subject, body, parent_local_id=None):
-        """Replace plain text and verify the audience and thread are unchanged."""
+    def update_draft(self, local, *, expected_subject, subject, body, expected_body=None, expected_revision=None,
+                     parent_local_id=None, body_format="plain", preserve_quote=False):
+        """Replace draft content and verify the audience and thread are unchanged."""
         self.require_tool("update_draft")
-        if (not all(isinstance(t, str) for t in (subject, body, expected_subject, expected_body))
+        if ((expected_body is None) == (expected_revision is None) or type(preserve_quote) is not bool
+                or not isinstance(expected_body if expected_revision is None else expected_revision, str)):
+            raise MailError("Provide expected_revision or expected_body.", code="invalid_arguments")
+        if (not all(isinstance(t, str) for t in (subject, body, expected_subject))
                 or not subject.strip() or any(c in subject for c in "\r\n\0") or "\0" in body):
-            raise MailError("Provide a single-line subject and plain text.", code="invalid_draft")
+            raise MailError("Provide a single-line subject and text body.", code="invalid_draft")
         key = self._stored_key(local)
         body = compose.normalized(body)
         parent_key = original_html = None
         if parent_local_id is not None:
             raw_parent, original = self._read_record(parent_local_id)
             parent_key = raw_parent["key"]
-            intro, marker, _ = body.partition(compose.SEPARATOR)
-            if marker:
-                if body != drafts.quoted_body(original, intro):
-                    raise MailError("Quoted history differs from the parent.", code="draft_conflict")
-                original_html = raw_parent.get("html")
-        request = hx_wire.draft(subject, body, item=key, parent=parent_key, original_html=original_html)
-        before = self.read(local)
-        if (before.get("folder") != "drafts" or before.get("is_draft") is not True
+        raw_before, before = self._read_record(local)
+        if before.get("folder") != "drafts":
+            raise MailError("This item is outside Drafts. List Drafts and verify the current ID before editing.",
+                            code="draft_required")
+        if (before.get("is_draft") is not True
                 or before.get("recipients_incomplete") or before.get("partial") or before.get("truncated")
                 or "body" not in before):
             raise MailError("A complete draft is required.", code="draft_required")
         if parent_local_id is not None and drafts.parent_verified(original, before) is not True:
             raise MailError("Cannot verify this draft's parent.", code="draft_conflict")
-        if parent_local_id is None and before["subject"] == subject and before["body"] == body.strip():
-            return {"local_id": local, "outcome": "unchanged"}
-        if before["subject"] != expected_subject or before["body"] != expected_body:
-            raise MailError("The draft has changed. Read it again.", code="draft_conflict")
+        if expected_revision is not None and expected_revision != before.get("draft_revision"):
+            raise MailError("Draft revision changed. Read it live and review the changes.", code="draft_conflict")
+        if parent_local_id is None:
+            body, original_html = compose.edit_content(body, before["body"], raw_before.get("html", ""),
+                                                       preserve_quote=preserve_quote)
+        else:
+            intro, marker, _ = body.partition(compose.SEPARATOR)
+            if preserve_quote and (marker or not intro.strip() or compose.SEPARATOR not in before["body"]):
+                raise MailError("Use preserve_quote with only the new reply text.", code="invalid_draft")
+            if marker or preserve_quote:
+                quoted = drafts.quoted_body(original, intro)
+                if preserve_quote:
+                    body = intro.rstrip() + compose.SEPARATOR + before["body"].partition(compose.SEPARATOR)[2]
+                if not compose.same_edit_text(quoted, body):
+                    raise MailError("Quoted history differs from the parent.", code="draft_conflict")
+                body, original_html = quoted, raw_parent.get("html")
+        prepared = hx.prepare_draft(subject, body, original_html=original_html, body_format=body_format)
+        if parent_local_id is None and before["subject"] == subject and prepared.matches(raw_before, before):
+            return {"local_id": local, "outcome": "unchanged", "draft_revision": before.get("draft_revision")}
+        if (before["subject"] != expected_subject
+                or (expected_body is not None and not compose.same_edit_text(before["body"], expected_body))):
+            raise MailError("Draft differs from expected content. Read live and use draft_revision as expected_revision.",
+                            code="draft_conflict")
+        request = hx_wire.save_draft(prepared.fields, item=key, parent=parent_key)
         try:
             if _draft_key(self._call(request, "2.6")) != key:
                 raise _invalid()
-            after = self.read(local)
+            raw_after, after = self._read_record(local)
             if (after.get("folder_id") != before["folder_id"] or after.get("is_draft") is not True
-                    or after.get("subject") != subject or after.get("body") != body.strip()
+                    or after.get("subject") != subject or not prepared.matches(raw_after, after)
                     or after.get("partial") or after.get("truncated") or not drafts.matches(after, before)
                     or after.get("conversation_id") != before.get("conversation_id")
+                    or after.get("parent_index_hash") != before.get("parent_index_hash")
                     or (parent_local_id is not None and drafts.parent_verified(original, after) is not True)
                     or {a["id"] for a in before.get("attachments", [])}
                     != {a["id"] for a in after.get("attachments", [])}):
@@ -837,7 +869,7 @@ class HxClient:
         except Exception:
             raise MailError("Edit unconfirmed. Read the draft before another change.",
                             code="draft_unconfirmed") from None
-        result = {"local_id": local, "outcome": "updated"}
+        result = {"local_id": local, "outcome": "updated", "draft_revision": after.get("draft_revision")}
         if parent_local_id is not None:
             result.update(parent_local_id=parent_local_id, parent_verified=True)
         return result

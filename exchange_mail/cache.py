@@ -156,7 +156,8 @@ class Mailbox:
         return status
 
     def _store(self, folder, msg, full=False, *, reuse_body=False, search_hit=False):
-        summary = {k: v for k, v in msg.items() if k not in ("body", "attachments", "links", "links_truncated")}
+        summary = {k: v for k, v in msg.items()
+                   if k not in ("body", "attachments", "links", "links_truncated", "draft_revision")}
         date = msg.get("received") or msg.get("created", "")
         old = self.db.execute("SELECT * FROM messages WHERE account=? AND remote_id=?",
                               (self.account, msg["id"])).fetchone()

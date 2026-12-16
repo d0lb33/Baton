@@ -106,6 +106,7 @@ def formula(archive, local=False, revision=0):
     assert_match "mailbox", shell_output("#{bin}/exchange-mail permissions --help")
     assert_match "mailbox", shell_output("#{bin}/exchange-mail sync-settings --help")
     system libexec/"bin/python", "-I", "-c", "import hx_live, sqlcipher3, exchange_mail.background"
+    system libexec/"bin/python", "-I", "-c", "from exchange_mail import markdown_body; assert '<strong>Test</strong>' in markdown_body.render('**Test**')"
   end
 end
 ''')
