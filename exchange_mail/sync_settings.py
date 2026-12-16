@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from . import MailError, agents, auth, managed, profiles, storage, sync_report, sync_service
 from .cache import Mailbox, connect, hx_account
+from .installation import LauncherWatch
 
 
 def _path():
@@ -73,6 +74,57 @@ def _unload(path):
         if _launchctl("bootout", target) and not _launchctl("print", target):
             raise MailError("Could not stop the LaunchAgent. Check sync status.", code="sync_stop_failed")
         path.unlink()
+
+
+def installed_jobs():
+    """Snapshot eligible job paths before the MCP worker begins serving clients."""
+    jobs = []
+    if sys.platform != "darwin" or not (Path(sys.prefix) / "homebrew-install").is_file():
+        return jobs
+    try:
+        labels = profiles.inventory()
+    except OSError:
+        return jobs
+    for profile in labels:
+        try:
+            with profiles.select(profile):
+                if _path().is_file() and _plist().is_file():
+                    jobs.append((auth.STATE, _plist(), _job()))
+        except (OSError, MailError, ValueError):
+            continue
+    return jobs
+
+
+def reload_legacy(jobs):
+    """Hand off active pre-watcher Homebrew jobs once. Never bootstrap a stopped job."""
+    for root, path, job in jobs:
+        try:
+            if path.is_symlink() or plistlib.loads(path.read_bytes()) != job:
+                continue
+            label = job["Label"]
+            target = f"gui/{os.getuid()}/{label}"
+            result = subprocess.run(["/bin/launchctl", "print", target], capture_output=True,
+                                    timeout=5, text=True)
+            if result.returncode:
+                continue
+            lines = [line.strip() for line in result.stdout.splitlines()]
+            command = job["ProgramArguments"][0]
+            if "state = running" not in lines or f"program = {command}" not in lines:
+                continue
+            start = lines.index("arguments = {") + 1
+            if lines[start:start+4] != [command, "sync-worker", label, "}"]:
+                continue
+            # 0.6.0 did not store a version. Require the same running PID
+            # in launchd and encrypted local status, including for older jobs.
+            state = sync_service._read(root / "sync-status.json")
+            if (not state.get("running") or state.get("version") not in (None, "0.6.0", "0.6.1")
+                    or f"pid = {state.get('pid')}" not in lines or not state.get("instance")
+                    or sync_service._read(root / "sync-stop.json").get("instance") == state["instance"]):
+                continue
+            _launchctl("kickstart", "-k", target)
+        except (OSError, MailError, ValueError, subprocess.TimeoutExpired, plistlib.InvalidFileException):
+            # An unavailable mailbox must never block MCP or the other jobs.
+            continue
 
 
 def restart():
@@ -245,9 +297,19 @@ def run(label):
             config = settings(identity)
             if not config:
                 return
-            return sync_service.worker(dict(provider="live", account=identity, folder="inbox",
-                                            interval=30, bodies=False, push_only=False,
-                                            instance=uuid4().hex, background=config))
+            # Save the opt path before Homebrew can remove the original keg.
+            # Manual daemons and development checkouts have no Homebrew watcher.
+            prefix = Path(sys.prefix)
+            watch = None
+            if (prefix / "homebrew-install").is_file():
+                command = _job()["ProgramArguments"]
+                watch = LauncherWatch(command[0], original=prefix / "bin/exchange-mail")
+            worker = dict(provider="live", account=identity, folder="inbox", interval=30,
+                          bodies=False, push_only=False, instance=uuid4().hex, background=config)
+            if sync_service.worker(worker, watch=watch) == "reload" and watch:
+                # Reopen the original job by label under the new interpreter.
+                # Configuration, identity and history are reread from disk.
+                os.execv(command[0], command)
 
 
 def _state(identity):

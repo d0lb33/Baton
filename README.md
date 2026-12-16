@@ -778,20 +778,31 @@ connection can stay connected for a long time between checks.
 #### Health and recovery
 
 `exchange-mail doctor` checks the shared MCP process and reports background
-sync health separately for each profile. The sync job and the MCP service
-have independent lifetimes. For a mailbox already configured for automatic
-sync, reload the installed worker after upgrading from 0.6.0 with
+sync health separately for each profile. To update Homebrew, run
 
 ```sh
-exchange-mail daemon restart
-exchange-mail daemon status
+brew update && brew upgrade d0lb33/mail/exchange-mail
 ```
 
-Use `exchange-mail --account work daemon restart` for a named account.
-This reuses the approved LaunchAgent, history start date, folders and
-attachment preferences. A restart request can take a moment. Check for a
-fresh successful check, the worker version and the connection mode. Use
-`sync-settings` for initial setup or to change the selection.
+Starting with 0.6.2, each running automatic sync job watches its own
+Homebrew launcher. When the new executable is stable, the job closes its
+old session and reopens the same mailbox using the saved settings and
+committed history checkpoints. The worker checks local files even while
+Exchange Push is quiet. It runs independently of the shared MCP service.
+An upgrade leaves stopped jobs and on-demand profiles alone. Manually
+started test daemons and source checkouts are outside this mechanism.
+
+**First upgrade from 0.6.0 or 0.6.1.** The upgraded MCP service checks for
+older running sync jobs from this installation when it starts. With MCP
+running, this happens automatically during the upgrade. If MCP was stopped,
+the handoff waits until it starts. Allow time for pending MCP calls and
+macOS startup. Run `exchange-mail doctor` to compare versions.
+
+If a saved job still shows an old or unknown version, or you use an older
+worker without MCP, run `exchange-mail daemon restart` once. For a named
+mailbox use `exchange-mail --account work daemon restart`. Check the
+connection and last successful check with `exchange-mail daemon status`.
+Use `exchange-mail sync-settings` to change which folders or history to sync.
 
 The read-only watcher rejects mismatched replies and reconnects with a
 delay that grows from 2 to 60 seconds. It reconciles a fresh window against

@@ -279,7 +279,7 @@ def control(action, provider, folder, interval, bodies, *, push_only=False):
     raise MailError("Could not start the sync daemon. Check daemon status.", code="daemon_start_failed")
 
 
-def worker(config):
+def worker(config, *, watch=None):
     root = auth.STATE
     # A simultaneous status check can briefly own the same file lock.
     with _lock(root, grace=2) as acquired:
@@ -291,8 +291,14 @@ def worker(config):
         state = dict(**config, identity=account, running=True, pid=os.getpid(), started=time.time(),
                      version=__version__, mode="starting")
         stop = threading.Event()
-        signal.signal(signal.SIGTERM, lambda *_: stop.set())
-        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        interrupted = threading.Event()
+
+        def request_stop(*_):
+            interrupted.set()
+            stop.set()
+
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
         lock = threading.Lock()
 
         def report(info):
@@ -338,15 +344,34 @@ def worker(config):
         if background:
             from .background import maintain
             helper = start(maintain, account, background, report, stop, wake)
+
+        def stop_requested():
+            return interrupted.is_set() or _read(root / "sync-stop.json").get("instance") == config["instance"]
+
+        # The listener may be blocked in a long HTTP read. Monitor the local
+        # launcher independently so an upgrade never needs new mail to arrive.
+        reload_job = False
+        next_check = time.monotonic()
         while not stop.wait(.2):
-            if _read(root / "sync-stop.json").get("instance") == config["instance"]:
+            if stop_requested():
                 stop.set()
+            elif background and watch and time.monotonic() >= next_check:
+                next_check = time.monotonic() + 1
+                if watch.changed():
+                    with lock:
+                        if not stop.is_set():
+                            reload_job = True
+                            stop.set()
         wake.set()
         thread.join(2)
         if background:
-            helper.join(2)
+            helper.join(10 if reload_job else 2)
         with lock:
-            _write(root / "sync-status.json", dict(state, mode="stopped", running=False))
+            reload_job = reload_job and not stop_requested()
+            mode = "reloading" if reload_job else "stopped"
+            _write(root / "sync-status.json", dict(state, mode=mode, running=False))
+        if reload_job:
+            return "reload"
 
         # launchd restarts unsuccessful exits. A deliberate stop, including
         # during backoff, must stay stopped regardless of the last error.

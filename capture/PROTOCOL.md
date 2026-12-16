@@ -24,6 +24,12 @@ from a newly validated window. Keep retry handling out of mutation paths.
 and date-range checkpoints. [Sync health](../exchange_mail/sync_report.py)
 drives the CLI and MCP cache warnings.
 
+Homebrew MCP and automatic sync workers share the
+[launcher watcher](../exchange_mail/installation.py). The sync control loop
+checks local executable changes independently of Hx events. On reload,
+reopen the same saved job by its label and resume durable checkpoints.
+Test with `tests/test_sync_upgrade.py`. No new wire command is involved.
+
 ```text
                                    mail-mcp → stdio relay
                                                    ↓ private Unix socket

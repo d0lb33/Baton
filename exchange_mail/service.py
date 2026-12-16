@@ -208,7 +208,7 @@ def cli(action, as_json):
                 details.append(f"last check {row['age_seconds']}s ago")
             print(f"Background sync · {label} · " + " · ".join(filter(None, details)))
             if row.get("mode") in ("streaming", "polling", "reconnecting") and row.get("version") != __version__:
-                print(f"  Check the sync worker version. To reload a saved job run exchange-mail --account {label} daemon restart.")
+                print(f"  Sync version differs or is unknown. If it stays that way, run exchange-mail --account {label} daemon restart.")
             if row["stale"]:
                 print(f"  Warning · Cached mail may be stale. Run exchange-mail --account {label} daemon status.")
         print("Reconnect pre-0.6 clients once. Check list_accounts for the version serving a chat.")

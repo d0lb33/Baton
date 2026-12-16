@@ -31,6 +31,9 @@ Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or n
    Two SDK clients should survive a launcher change and restart, receive
    catalog notifications and keep separate synthetic prompts. The test
    cleans up its job. It uses a disposable state directory.
+   Also run `EXCHANGE_MAIL_TEST_LAUNCHD=1 .venv/bin/python -m unittest discover -s tests -p test_sync_upgrade.py -q`
+   to check the legacy handoff and an independent worker upgrade with a
+   quiet synthetic push stream and a saved history checkpoint.
 
 4. Commit the reviewed release and build from that exact commit with
    `uv run --python 3.13 scripts/homebrew.py`. The build writes two project

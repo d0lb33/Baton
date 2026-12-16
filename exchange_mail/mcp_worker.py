@@ -3,7 +3,6 @@ import asyncio
 import json
 import logging
 import os
-from pathlib import Path
 import stat
 from types import SimpleNamespace
 import uuid
@@ -12,18 +11,8 @@ import anyio
 from mcp.server.stdio import stdio_server
 
 from . import __version__, mcp_server, read_pool, service, updates
+from .installation import LauncherWatch
 from .mcp_relay import LIMIT
-
-
-def installed_target():
-    """Only follow our installed launcher. Update notices never supply executable paths."""
-    try:
-        path = Path(service.COMMAND[0]).resolve(strict=True)
-        info = path.stat()
-        if path.is_file() and os.access(path, os.X_OK):
-            return path, info.st_ino, info.st_mtime_ns
-    except OSError:
-        pass  # Homebrew may briefly unlink opt while replacing a keg.
 
 
 class Connection:
@@ -127,11 +116,17 @@ class Worker:
             writer.close()
 
     async def serve(self):
-        target = installed_target()
-        candidate = None
+        watch = LauncherWatch(service.COMMAND[0])
         listener = await asyncio.start_unix_server(self.handle, path=str(service.SOCKET),
                                                    limit=LIMIT, start_serving=False)
         service.SOCKET.chmod(0o600)
+        # Collect profile paths before the first client can bind a named mailbox.
+        # The migration does not share any mutable profile state with MCP requests.
+        if service.BREW:
+            from . import sync_settings
+            jobs = sync_settings.installed_jobs()
+            if jobs:
+                self.migration = asyncio.create_task(asyncio.to_thread(sync_settings.reload_legacy, jobs))
         await listener.start_serving()
         idle = 0
         while not self.action:
@@ -139,10 +134,8 @@ class Worker:
             idle = 0 if self.clients else idle + 1
             if self.on_demand and idle >= 20:
                 self.action = "stop"
-            current = installed_target()
-            if current and current != target and current == candidate:
+            if watch.changed() and not self.action:
                 self.action = "restart"
-            candidate = current
         # Give the SDK a chance to complete result validation after its
         # final response. Keep the listener available for status throughout.
         while True:

@@ -17,7 +17,7 @@ from mcp.client.stdio import stdio_client
 from exchange_mail import MailError, __version__, profiles, read_pool, service
 from exchange_mail.mcp_relay import Relay
 from exchange_mail.mcp_server import _scoped, bridge_for
-from exchange_mail.mcp_worker import installed_target
+from exchange_mail.installation import LauncherWatch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -82,14 +82,18 @@ class PrivateRelay(unittest.TestCase):
     def test_upgrade_target_follows_stable_link(self):
         with TemporaryDirectory() as folder:
             link = Path(folder) / "opt"
-            with patch.object(service, "COMMAND", [str(link)]):
-                link.symlink_to(ROOT / "mail-mcp")
-                initial = installed_target()
-                self.assertIsNotNone(initial)
-                link.unlink()
-                self.assertIsNone(installed_target())
-                link.symlink_to(ROOT / "mail")
-                self.assertNotEqual(initial, installed_target())
+            link.symlink_to(ROOT / "mail-mcp")
+            watch = LauncherWatch(link)
+            self.assertFalse(watch.changed())
+            link.unlink()
+            self.assertFalse(watch.changed())
+            link.symlink_to(ROOT / "mail")
+            self.assertFalse(watch.changed())
+            link.unlink()
+            self.assertFalse(watch.changed())
+            link.symlink_to(ROOT / "mail")
+            self.assertFalse(watch.changed())
+            self.assertTrue(watch.changed())
 
     def test_permissions_and_profiles_separate(self):
         one = bridge_for(["--account", "one", "--allow-drafts"])

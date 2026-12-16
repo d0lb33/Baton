@@ -68,7 +68,7 @@ _CHANGES = {
 }
 _INSTRUCTIONS = (
     "If a tool returns update_notice, tell the user the installed and new Exchange Mail versions, "
-    "include the provided upgrade command or release link and remind them to restart the app after upgrading. "
+    "include the provided upgrade command or release link. Compatible Homebrew upgrades reload automatically. "
     "Do not install or run updates. "
     "When sync_warning is present, flag potentially stale cache results. Respect local-only requests. "
     "Verify time-sensitive results live when allowed. "

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2 · 2026-12-16
+
+- Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+  Running automatic sync jobs now follow Homebrew upgrades independently
+  of MCP, even when no push notifications arrive.
+- Keep the same mailbox, sync settings and saved history progress. Stopped
+  jobs and on-demand profiles stay idle.
+- For the first upgrade from 0.6.0 or 0.6.1, the updated MCP service
+  reloads matching older jobs at startup. If MCP was off, start it or run
+  `exchange-mail daemon restart` once for the saved job. Use
+  `exchange-mail doctor` to check versions.
+
 ## 0.6.1 · 2026-12-16
 
 - Reconnect the read-only watcher after a mismatched Hx reply. Validate a
