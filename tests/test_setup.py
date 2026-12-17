@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from exchange_mail import MailError, agents, auth, managed, profiles
+from exchange_mail import MailError, agents, auth, desktop, managed, profiles
 import mail_cli
 
 
@@ -44,6 +44,34 @@ class SetupTests(unittest.TestCase):
         with patch.object(sys, "argv", ["./mail", *args]), patch.object(sys, "stdin", stdin), \
                 redirect_stdout(self.output), redirect_stderr(self.errors):
             mail_cli.main()
+
+    def test_mac_and_interactive_setup_share_the_outlook_default(self):
+        for fields in ({}, {"client_id": "", "tenant": "", "device": True}, {"client_id": "  "}):
+            with self.subTest(fields=fields):
+                desktop.dispatch(dict(op="login", account="work", **fields))
+                self.token.assert_called_once_with(
+                    dict(client_id=mail_cli.OUTLOOK_CLIENT_ID, tenant="organizations", scopes=auth.HX_SCOPE),
+                    interactive=True, device=True)
+                self.token.reset_mock()
+
+    def test_mac_custom_client_and_invalid_override(self):
+        desktop.dispatch(dict(op="login", account="work", client_id=f" {self.app} ", tenant=self.tenant, device=False))
+        self.token.assert_called_once_with(dict(client_id=self.app, tenant=self.tenant, scopes=auth.HX_SCOPE),
+                                           interactive=True, device=False)
+        self.token.reset_mock()
+        with self.assertRaises(MailError):
+            desktop.dispatch(dict(op="login", account="work", client_id="invalid"))
+        self.token.assert_not_called()
+
+    def test_mac_reconnect_preserves_custom_registration(self):
+        with profiles.select("work"):
+            auth._save(dict(client_id=self.app, tenant=self.tenant, scopes=auth.HX_SCOPE))
+        for fields in ({}, {"client_id": mail_cli.OUTLOOK_CLIENT_ID, "tenant": "organizations"}):
+            with self.subTest(fields=fields):
+                desktop.dispatch(dict(op="login", account="work", reconnect=True, **fields))
+                self.token.assert_called_once_with(dict(client_id=self.app, tenant=self.tenant, scopes=auth.HX_SCOPE),
+                                                   interactive=True, device=True)
+                self.token.reset_mock()
 
     def test_prompt_for_first_profile_and_forward_device_flag(self):
         self.invoke("setup", "--tenant", self.tenant, text=f" {self.app} \n")

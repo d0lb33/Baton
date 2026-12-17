@@ -13,7 +13,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
-from exchange_mail import result_view, search_engine, writing_style
+from exchange_mail import OUTLOOK_CLIENT_ID, result_view, search_engine, writing_style
 from exchange_mail import __version__, agents, hx_categories, managed, signatures, sync_settings, updates
 from exchange_mail import MailError, auth, bulk, deletions, downloads, drafts, message_refs, profiles, sync_service
 from exchange_mail.cache import HX_SNAPSHOT, Mailbox, connect, hx_account
@@ -23,7 +23,6 @@ from exchange_mail.hx_tools import HxTools, preview_deletion
 from exchange_mail.history import History
 
 
-OUTLOOK_CLIENT_ID = "d3590ed6-52b3-4102-aeff-aad2292ab01c"
 DELETE_COMMANDS = {"delete": "delete_messages", "delete-folders": "delete_folders"}
 SESSION_WRITES = {**DELETE_COMMANDS, "flag": "set_flag", "category": "set_category",
                   "create-category": "create_category", "delete-category": "delete_category",

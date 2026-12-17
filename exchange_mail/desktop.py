@@ -6,7 +6,7 @@ import io
 import json
 import sys
 
-from . import MailError, agents, auth, managed, profiles, service, signatures, storage
+from . import OUTLOOK_CLIENT_ID, MailError, agents, auth, managed, profiles, service, signatures, storage
 from . import background, compose, desktop_migration, desktop_review, hx_categories, sync_settings
 from . import imap_account, imap_delivery, mail_provider, writing_style
 from .imap_client import ImapMailbox
@@ -383,7 +383,13 @@ def dispatch(data):
                 # Pin an implicit default before reconnect, as the local CLI does.
                 managed.share(label, managed.current()[0], [], "read", False, False)
                 records = managed.settings()
-            auth.login(data.get("client_id"), data.get("tenant"), device=data.get("device") is True)
+            # Reconnect with the saved registration even if another form has unsaved overrides.
+            if data.get("reconnect"):
+                client_id = tenant = None
+            else:
+                client_id = data.get("client_id", "").strip() or OUTLOOK_CLIENT_ID
+                tenant = data.get("tenant")
+            auth.login(client_id, tenant, device=data.get("device", True) is True)
             if records.get(label) and managed.current()[0] != records[label]["identity"]:
                 raise MailError("Signed in with a different mailbox. Reconnect the original account or "
                                 "stop sharing and review the new account.", code="account_changed")

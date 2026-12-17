@@ -13,6 +13,15 @@ unzip it and move **Exchange Mail.app** to Applications. It opens as Baton.
 Select **Beta** in **General & updates** to keep receiving previews.
 [Exchange Mail 1.0](#exchange-mail-10-for-mac) remains the stable Outlook release.
 
+## Outlook setup in 1.1 Beta 2
+
+Select **Microsoft 365**, choose a profile name and click **Sign in with
+Microsoft**. Baton uses the [Microsoft Outlook client ID](#outlook-application-compatibility-note)
+and device-code sign-in by default. To use your own authorized registration,
+open **Advanced settings** and enter its **Application (client) ID**.
+Clear the field to restore the default. Reconnecting an existing profile
+keeps its saved client and directory IDs.
+
 ## Writing Style in 1.1 Beta 2
 
 Choose a mailbox in **Settings → Writing Style**. Type a guide or import a
@@ -464,8 +473,10 @@ authorization, support or continued availability for another application or
 tenant. Use a registration you are authorized to use. A successful Microsoft
 sign-in alone does not establish Hx access.
 
-The default applies only when you press Enter at the first setup prompt.
+In the interactive CLI, press Enter at the first setup prompt to use Outlook.
 An explicit `--client-id` takes precedence over the prompt or saved profile.
+In the Mac app starting with 1.1 Beta 2, leave the client ID blank in
+**Advanced settings** to use Outlook for a new profile.
 
 ### Using the signed-in profile
 

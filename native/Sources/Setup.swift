@@ -164,25 +164,43 @@ struct Login: View {
             else { microsoft }
         }
     }
+    private var validClient: Bool { client.clean.isEmpty || UUID(uuidString:client.clean) != nil }
     private var microsoft: some View {
         Card {
             Text("Microsoft 365").font(.headline)
             LabeledContent("Profile name") { TextField("work",text:$label).frame(maxWidth:260) }
-            LabeledContent("Application (client) ID") { TextField("UUID from your administrator",text:$client).frame(maxWidth:300) }
-            DisclosureGroup("Sign-in options") {
-                TextField("Directory ID (optional)", text:$tenant)
-                Toggle("Sign in with a device code",isOn:$device)
+            if !validClient {
+                Text("Enter a valid application UUID in Advanced settings or clear it to use Microsoft Outlook.")
+                    .foregroundStyle(.orange)
+            } else {
+                Hint(client.clean.isEmpty
+                     ? "Baton uses the Microsoft Outlook client ID. You can use your own in Advanced settings."
+                     : "Baton will use your custom Microsoft application ID.")
             }
-            Hint("Use a permitted public client ID for Outlook. Never enter a password, secret or token here. A new named profile stays private until you share it.")
+            DisclosureGroup("Advanced settings") {
+                VStack(alignment:.leading,spacing:10) {
+                    LabeledContent("Application (client) ID") {
+                        TextField("Microsoft Outlook (default)",text:$client).frame(maxWidth:320)
+                    }
+                    Hint("Use an authorized public client ID. Leave it blank for Outlook. Never enter a secret or password.")
+                    TextField("Directory ID (optional)", text:$tenant)
+                    Toggle("Sign in with a device code",isOn:$device)
+                }.padding(.top,8)
+            }
             Primary("Sign in with Microsoft") { signIn(label.clean.lowercased(), false) }
-                .disabled(client.clean.isEmpty || label.clean.isEmpty || label.clean.lowercased() == "default")
+                .disabled(!validClient || label.clean.isEmpty || label.clean.lowercased() == "default")
             if label.clean.lowercased() == "default" { Hint("The default profile is reserved for the CLI. Choose another name.") }
         }.textFieldStyle(.roundedBorder)
     }
     func signIn(_ name: String, _ reconnect: Bool) {
         m.perform("Waiting for Microsoft…") {
-            _ = try await Bridge.request("login", ["account":name,"client_id":reconnect ? "" : client.clean,
-                "tenant":tenant.clean,"device":device,"reconnect":reconnect]) { m.code = $0 }
+            var request: Row = ["account":name,"reconnect":reconnect]
+            if !reconnect {
+                request["client_id"] = client.clean
+                request["tenant"] = tenant.clean
+                request["device"] = device
+            }
+            _ = try await Bridge.request("login",request) { m.code = $0 }
             try await m.reload(name)
             m.next()
         }

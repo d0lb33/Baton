@@ -2,6 +2,9 @@
 
 ## 1.1.0b2 · Unreleased
 
+New Microsoft 365 profiles on Mac default to the Outlook client ID and device-code sign-in.
+Use **Advanced settings** to enter your own client ID. Existing profiles keep their saved settings.
+
 **Writing Style** gives each Outlook, Gmail and Yahoo mailbox its own encrypted writing guide.
 
 - Import, preview, edit, pause or clear a guide in the Mac app or manage it from the CLI.

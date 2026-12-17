@@ -1,5 +1,14 @@
 # Baton for Mac
 
+## Microsoft 365 in 1.1 Beta 2
+
+Choose **Microsoft 365**, name the profile and click **Sign in with Microsoft**.
+The app defaults to device-code sign-in with the
+[Microsoft Outlook client ID](../README.md#outlook-application-compatibility-note).
+Use **Advanced settings** to enter an authorized **Application (client) ID**,
+specify a directory or change the sign-in method. Clear the client ID to return
+to the Outlook default. Reconnecting keeps the saved client and directory IDs.
+
 ## Writing Style
 
 Choose a mailbox, then **Writing Style** from the settings menu.
