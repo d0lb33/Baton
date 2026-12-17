@@ -25,7 +25,7 @@ concurrency:
 jobs:
   verify:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: ${{ contains(inputs.tag, 'b') && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 20
     outputs:
       channel: ${{ steps.version.outputs.channel }}
@@ -83,7 +83,7 @@ jobs:
   release:
     needs: verify
     if: inputs.job != 'check'
-    runs-on: macos-15
+    runs-on: ${{ contains(inputs.tag, 'b') && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 38
     environment: ${{ needs.verify.outputs.channel }}
     permissions:

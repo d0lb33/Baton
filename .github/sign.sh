@@ -36,5 +36,6 @@ team=$(security find-identity -v -p codesigning "$chain" | sed -En 's/.*"Develop
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]]
 xcrun notarytool store-credentials exchange-mail-beta --apple-id "$APPLE_ID" --team-id "$team" --password "$NOTARY_PASSWORD"
 unset NOTARY_PASSWORD APPLE_ID
+umask 022
 .venv/bin/python -m scripts.notarize_beta --identity "$identity" --notes "Exchange Mail Beta. See the release notes on GitHub."
 .venv/bin/python -m scripts.test_beta
