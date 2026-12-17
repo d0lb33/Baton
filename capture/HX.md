@@ -7,6 +7,20 @@ the [mitmproxy runbook](README.md). This record uses synthetic test labels, rela
 event order and aggregate results. Raw traffic, mailbox identifiers,
 session values, filenames from local runs and message contents are omitted.
 
+## 2026-12-17 · Desktop mail and follow-up flags
+
+Existing structural reports show `46.49/78.35` under the search message
+header. The Outlook schema includes Flag and FlagStatus. The decoder uses
+the existing flag writer's 2 (flagged) and 0 (clear) mapping. Other values
+and absent fields stay unknown. Synthetic tests cover decoding, filtering,
+and refusing to confirm a write without matching independent readback.
+A controlled live comparison against Outlook for both transitions is still
+needed. Existing MCP flag writes continue to report acknowledgement only.
+
+Desktop sends reuse saved-revision review and the local Mac confirmation.
+The synthetic peer covered cancellation, changed recipients, sent-copy
+verification and duplicate prevention. No live sends were made.
+
 ## 2026-12-16 · Rich HTML draft readback
 
 Saved a single unaddressed, unsent draft through the workspace MCP bridge

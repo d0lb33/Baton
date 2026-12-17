@@ -43,7 +43,7 @@ struct Updates: View {
         }
         Card {
             Text("Privacy & access").font(.headline)
-            Hint("Exchange Mail uses the same Keychain, encrypted mail cache and account preferences as the CLI. Opening a cached message does not mark it read. Remote images are blocked.")
+            Hint("Exchange Mail shares the CLI’s Keychain, encrypted cache and preferences. Opening mail fetches a formatted copy without marking it read. Remote images are blocked unless you load them for that message.")
             Button("Run setup again…") { m.perform("Checking Homebrew…") { try await m.reviewUpgrade(); m.step = 0; m.setup = true } }
         }
     }

@@ -100,7 +100,7 @@ covers implemented paths, including provider-only and incoming operations.
 | `0.41` | 5 | `remove_attachment` | Reopen draft and verify the expected attachment set. |
 | `2.28` | 18 | `set_read_state`, `set_read_states` | Check fresh read state and unchanged parent. |
 | `4.45` | 37 | `move_message`, `move_messages`, `delete_message`, `delete_messages` | Match original message key and requested destination. Deletes select the class 4 folder from GetFolder. |
-| `2.32` | 21 | `set_flag`, `set_flags` | Acknowledgement only. Independent property readback remains open. |
+| `2.32` | 21 | `set_flag`, `set_flags` | The write returns an acknowledgement. The desktop reader separately checks the header at `46.49/78.35` after a fresh fetch. |
 | `26.16` | 188 | `set_category`, `set_categories` | Read the target before and after one edit. Verify the full set of names in repeated `13.31/18.56/13.34/5.12`, parent and read state. Skip writes when already satisfied. |
 | `6.55` | 56 | `list_categories` | Contentless fetch root. Parse complete `6.56` records with distinct IDs. |
 | `26.22` | 190 | `create_category` | Preflight name and color, write once, match the new `5.12` record by ID in a fresh list. |
@@ -323,7 +323,7 @@ command out of the provider registry pending an independent test.
 | Area | What would establish the next step |
 | --- | --- |
 | Folder move and restore | Compare two controlled parent changes. Verify the same folder ID and intact child paths in a fresh tree. |
-| Flag readback | Identify independent flag state. Category verification is covered by the [message label experiment](HX.md#2026-12-16--assigned-category-readback). |
+| Flag readback | Confirm header values against a controlled live flag cycle, including completed tasks. Category verification is covered by the [message label experiment](HX.md#2026-12-16--assigned-category-readback). |
 | Assigned category deletion | The [assigned name persisted](HX.md#2026-12-16--deleting-an-assigned-category) after master deletion. Long-term behavior, client rendering and recovery remain unknown. |
 | Native multi-message operations | Observe a controlled selection and distinguish repeated single commands from one request with multiple records and per-item outcomes. |
 | Historical sync and push | Compare bounded search counts with folder totals, test reconnect and reconcile moves beyond a recent window. |

@@ -223,32 +223,12 @@ struct Root: View {
     var body: some View {
         HStack(spacing:0) {
             if m.setup, let plan = m.upgradePlan { HomebrewUpgrade(plan:plan) } else if m.setup { Wizard() } else {
-                VStack(alignment:.leading,spacing:5) {
-                    HStack { Mark(); Text("Exchange Mail").font(.headline) }.padding(.bottom,16)
-                    ForEach(Page.allCases, id:\.self) { item in
-                        if item == .accounts { Text("SETTINGS").font(.caption2.bold()).foregroundStyle(.secondary).padding(.top,20).padding(.bottom,4) }
-                        Button {
-                            if item == .mail { m.openMail(.all) } else { m.show(item) }
-                        } label: {
-                            HStack(spacing:9) {
-                                Image(systemName:item.icon).frame(width:20)
-                                Text(item.rawValue)
-                                Spacer()
-                                if item == .reviews && !m.reviews.isEmpty { Text("\(m.reviews.count)").bold() }
-                                if item == .updates && m.update.flag("available") { Circle().fill(.orange).frame(width:7,height:7) }
-                            }.padding(.horizontal,9).padding(.vertical,9).contentShape(Rectangle())
-                                .background(item == m.page ? Color.tide.opacity(0.16) : .clear,in:RoundedRectangle(cornerRadius:9))
-                        }.buttonStyle(.plain)
-                    }
-                    Spacer()
-                    Divider().padding(.bottom,8)
-                    Identity()
-                }.padding(16).padding(.top,24).frame(width:220).background(.thinMaterial)
+                MailSidebar().frame(width:218).background(.thinMaterial)
                 Divider()
                 VStack(spacing:0) {
                     Banner().padding(.horizontal,18)
                     if m.page == .reviews { Approvals() }
-                    else if m.page == .mail && !m.identity.isEmpty { MailView(shortcut:m.mailShortcut).id(m.label + m.mailNavigation.uuidString) }
+                    else if m.page == .mail && !m.identity.isEmpty { MailView(folder:m.mailFolder).id(m.label + m.mailNavigation.uuidString) }
                     else {
                         ScrollView {
                             VStack(alignment:.leading,spacing:20) {
@@ -265,6 +245,7 @@ struct Root: View {
                 }.padding(.top,30).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }.background(Color.canvas).ignoresSafeArea()
+            .sheet(item:$m.composer) { draft in Composer(draft:draft).environmentObject(m) }
             .sheet(item:$m.edit) { edit in DraftEditor(item:edit.row).environmentObject(m) }
     }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 · 2026-12-17
+
+- Browse Inbox, Drafts, Sent Items and Flagged from a new sidebar. Find folders by name or path. The message list and reader fill the window.
+- Compose, reply, reply all and edit drafts. Review recipients, links, attachments and text before confirming a single send.
+- Open a message to load its formatted copy automatically. Remote images stay blocked until you opt in for that message.
+- See categories and flags, change labels, flag messages and mark them read or unread. Older cached messages may need a refresh to show flags.
+
 ## 1.0.2 · 2026-12-17
 
 Fixes a recurring setup warning when the Mac app loads sync status or saved

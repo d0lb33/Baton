@@ -20,7 +20,7 @@ struct Tray: View {
             HStack(spacing:10) {
                 Mark(size:32)
                 Text("Exchange Mail").font(.headline)
-                Text("BETA").font(.caption2.bold()).foregroundStyle(.secondary)
+                if m.version.contains("b") { Text("BETA").font(.caption2.bold()).foregroundStyle(.secondary) }
                 Spacer()
                 if !systemReduced {
                     Button { m.motionPaused.toggle() } label: {

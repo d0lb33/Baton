@@ -7,7 +7,7 @@ import json
 import sys
 
 from . import MailError, agents, auth, managed, profiles, service, signatures, storage
-from . import background, desktop_migration, desktop_review, sync_settings
+from . import background, compose, desktop_migration, desktop_review, hx_categories, sync_settings
 from .cache import Mailbox, connect
 from .hx_session import open_session
 
@@ -106,12 +106,70 @@ def mailbox(identity, op, data):
     with closing(connect()) as db:
         box = Mailbox(db, identity)
         if op == "folders":
+            if data.get("live") is True:
+                with open_session(db, "live", expected_account=identity, required_tool="list_folders",
+                                  folder="all") as client:
+                    return {"folders": client.folders()}
             return {"folders": box.folders()}
+        if op == "refresh-folder":
+            folder = data["folder"]
+            if folder in ("all", "unknown"):
+                raise MailError("Select one folder to sync.")
+            with open_session(db, "live", expected_account=identity, required_tool="list_messages",
+                              folder=folder, window=100) as client:
+                page = client.list_messages(folder, limit=100)
+                return {"ids": [r["local_id"] for r in page]}
+        if op == "category-colors":
+            with open_session(db, "live", expected_account=identity, required_tool="list_categories") as client:
+                return {"colors": {c.name: c.public()["color"] for c in hx_categories.fetch(client)}}
         if op == "search":
             rows = box.search(data["query"], folder=data["folder"], limit=51, offset=data["offset"],
-                              unread_only=data.get("unread", False), outlook=True)
+                              unread_only=data.get("unread", False), flagged_only=data.get("flagged") is True,
+                              local_ids=data.get("window"), outlook=True)
             return {"messages": rows[:50], "more": len(rows) > 50}
+        if op == "compose":
+            with open_session(db, "live", expected_account=identity, required_tool="create_draft",
+                              initialize=False) as client:
+                return client.draft(data["subject"], data["body"], request_id=data["request_id"],
+                                    to=data["to"], cc=data["cc"], bcc=data["bcc"], body_format="markdown")
         local = data["local_id"]
+        if type(local) is not int or local < 1:
+            raise MailError("Select a message.")
+        if op in ("reply-plan", "reply"):
+            tool = "preview_reply" if op == "reply-plan" else "create_reply_draft"
+            with open_session(db, "live", expected_account=identity, required_tool=tool) as client:
+                if op == "reply-plan":
+                    return client.reply(local, reply_all=data["reply_all"])
+                if not isinstance(data.get("plan"), dict):
+                    raise MailError("Preview the reply first.")
+                return client.reply(local, reply_all=data["reply_all"], body=data["body"],
+                                    request_id=data["request_id"], body_format="markdown", expected_plan=data["plan"])
+        if op == "send":
+            revision = data.get("revision")
+            if not isinstance(revision, str) or not revision:
+                raise MailError("Refresh the draft before sending.", code="send_conflict")
+            # The JSON caller cannot supply approval. The shared send path opens
+            # a separate local confirmation and revalidates after the decision.
+            with open_session(db, "live", expected_account=identity, required_tool="send_draft",
+                              allow_submit=True) as client:
+                return client.send_draft(local_id=local, expected_revision=revision, local_only=True)
+        if op == "mark":
+            with open_session(db, "live", expected_account=identity, required_tool="set_read_state") as client:
+                return client.mark_read(local, is_read=data["is_read"])
+        if op == "flag":
+            with open_session(db, "live", expected_account=identity, required_tool="set_flag") as client:
+                client.change_property(local, flagged=data["flagged"])
+                try:
+                    verified = client.read(local).get("is_flagged") is data["flagged"]
+                except MailError:
+                    verified = False
+                if not verified:
+                    raise MailError("Flag change not confirmed. Check Outlook before trying again.",
+                                    code="property_unconfirmed")
+                return {"is_flagged": data["flagged"]}
+        if op == "category":
+            with open_session(db, "live", expected_account=identity, required_tool="set_category") as client:
+                return client.change_property(local, category=data["category"], add=data["add"])
         if op == "read":
             return box.read(local)
         if op == "file":
@@ -132,8 +190,12 @@ def mailbox(identity, op, data):
         if op == "fetch":
             with open_session(db, "live", expected_account=identity, required_tool="read_message") as client:
                 raw, msg = client._read_record(local)
-                return {**msg, **desktop_review.preview(raw.get("html") or "",
-                                                       desktop_review.inline_images(raw, client._download))}
+                markup = raw.get("html") or ""
+                images = desktop_review.inline_images(raw, client._download) if "cid:" in markup.lower() else {}
+                if msg.get("draft_revision"):
+                    msg = dict(msg, intro=msg["body"].partition(compose.SEPARATOR)[0],
+                               quote=compose.SEPARATOR in msg["body"])
+                return {**msg, **desktop_review.preview(markup, images, offer_images=True)}
         if op == "edit":
             with open_session(db, "live", expected_account=identity, required_tool="update_draft") as client:
                 client.update_draft(local, expected_subject=data["expected_subject"],

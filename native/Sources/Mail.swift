@@ -5,6 +5,7 @@ import PDFKit
 /// Render only the passive fragment rebuilt by desktop_review.Preview.
 struct Rich: NSViewRepresentable {
     let html: String
+    var allowImages = false
     class Guard: NSObject, WKNavigationDelegate {
         var last = ""
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -26,8 +27,8 @@ struct Rich: NSViewRepresentable {
         guard context.coordinator.last != html else { return }
         context.coordinator.last = html
         web.loadHTMLString("""
-        <!doctype html><html><head>
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+        <!doctype html><html><head><meta name="referrer" content="no-referrer">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: \(allowImages ? "https:" : ""); style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
         <style>body{font:15px -apple-system,Arial;color:#18202a;background:white;overflow-wrap:anywhere;margin:16px}
         pre{white-space:pre-wrap}img{max-width:100%}table{max-width:100%}a{color:#075dac}</style>
         </head><body>\(html)</body></html>
@@ -35,180 +36,407 @@ struct Rich: NSViewRepresentable {
     }
 }
 func mailDate(_ row:Row) -> String {
-    let value = row.text("received",row.text("sent",row.text("created")))
+    let fallback = row.text("received",row.text("sent",row.text("created")))
+    let value = row.draftMail ? row.text("modified",fallback) : fallback
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
     guard let date = formatter.date(from:value) ?? ISO8601DateFormatter().date(from:value) else { return String(value.prefix(10)) }
     return date.formatted(date:.abbreviated,time:.shortened)
 }
+extension Dictionary where Key == String, Value == Any {
+    var draftMail:Bool { flag("is_draft") || text("folder") == "drafts" }
+    var correspondent:String {
+        if draftMail || text("folder") == "sentitems" {
+            if let address = strings("to").first {
+                return "To: " + row("recipient_names").row("to").text(address,address)
+            }
+            return draftMail ? "Draft" : "Sent message"
+        }
+        return text("from_name",text("from","No sender"))
+    }
+}
+
+struct Categories: View {
+    @EnvironmentObject var m:Model
+    let labels:[String]
+    var compact = false
+    func color(_ name:String) -> Color {
+        let value = m.colors.text(name)
+        let base:Color
+        switch value.replacingOccurrences(of:"dark-",with:"") {
+        case "red": base = .red
+        case "green","olive": base = .green
+        case "orange": base = .orange
+        case "yellow": base = .yellow
+        case "blue": base = .blue
+        case "purple": base = .purple
+        case "brown": base = .brown
+        case "teal": base = .teal
+        case "cranberry": base = .pink
+        case "steel": base = .indigo
+        default: base = .gray
+        }
+        return value.hasPrefix("dark-") ? Color(nsColor:NSColor(base).blended(withFraction:0.25,of:.black) ?? NSColor(base)) : base
+    }
+    var body:some View {
+        HStack(spacing:5) {
+            ForEach(labels.indices.prefix(compact ? 2 : labels.count),id:\.self) { i in
+                let c = color(labels[i])
+                HStack(spacing:4) {
+                    Circle().fill(c).frame(width:7,height:7)
+                    Text(labels[i]).lineLimit(1)
+                }.font(.caption.weight(.medium)).padding(.vertical,3).padding(.horizontal,7)
+                    .background(c.opacity(0.13),in:RoundedRectangle(cornerRadius:5))
+            }
+            if compact && labels.count > 2 { Text("+\(labels.count - 2)").font(.caption) }
+        }.help(labels.joined(separator:", "))
+    }
+}
+struct MessageCell:View {
+    let row:Row
+    var unread:Bool { !row.draftMail && row["is_read"] as? Bool == false }
+    var body:some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack(spacing:6) {
+                if unread { Circle().fill(Color.tide).frame(width:7,height:7).accessibilityLabel("Unread") }
+                if row.draftMail { Image(systemName:"doc.text.fill").foregroundStyle(Color.tide) }
+                Text(row.correspondent).fontWeight(unread ? .bold : .medium).lineLimit(1)
+                Spacer(minLength:1)
+                if row.flag("is_replied") { Image(systemName:"arrowshape.turn.up.left").font(.caption) }
+                if row.flag("has_attachments") { Image(systemName:"paperclip").foregroundStyle(.secondary) }
+                if row.flag("is_flagged") { Image(systemName:"flag.fill").foregroundStyle(.orange).accessibilityLabel("Flagged") }
+            }
+            Text(row.text("subject","(No subject)")).fontWeight(unread ? .semibold : .regular).lineLimit(2)
+            if !row.text("preview").isEmpty {
+                Text(row.text("preview")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if !row.strings("categories").isEmpty { Categories(labels:row.strings("categories"),compact:true) }
+            if !mailDate(row).isEmpty { Text(mailDate(row)).font(.caption).foregroundStyle(.secondary) }
+        }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
+            .contentShape(Rectangle())
+    }
+}
 struct MailView: View {
     @EnvironmentObject var m: Model
-    @State var folders = [Row]()
-    @State var messages = [Row]()
-    @State var folder = "all"
-    @State var query = ""
-    @State var unread = false
-    @State var offset = 0
-    @State var more = false
-    @State var selection: Int?
-    @State var loading = false
-    @State var error = ""
+    let folder:String
+    @State private var messages = [Row]()
+    @State private var query = ""
+    @State private var unread:Bool
+    @State private var offset = 0
+    @State private var more = false
+    @State private var selection: Int?
+    @State private var loading = true
+    @State private var refreshing = false
+    @State private var problem = ""
+    @State private var syncProblem = ""
+    @State private var window:[Int]?
+    @State private var cachedDrafts = false
+    @State private var revision = UUID()
     @FocusState var searching:Bool
-    init(shortcut:Model.MailShortcut) {
-        _folder = State(initialValue:shortcut == .unread ? "inbox" : shortcut == .drafts ? "drafts" : "all")
-        _unread = State(initialValue:shortcut == .unread)
+    init(folder:String) {
+        self.folder = folder
+        _unread = State(initialValue:folder == "unread")
     }
-    var queryKey: String { "\(folder)|\(query)|\(unread)|\(offset)|\(m.refreshID)" }
+    var scope:String {
+        switch folder {
+        case "flagged": return "all"
+        case "unread": return "inbox"
+        default: return folder
+        }
+    }
+    var canSync:Bool { scope != "all" && scope != "unknown" }
+    var queryKey: String { "\(query)|\(unread)|\(offset)|\(m.refreshID)|\(revision)" }
     var body: some View {
         VStack(spacing:0) {
-            HStack(spacing:14) {
-                Text("Cached mail").font(.title2.bold())
+            HStack(spacing:12) {
+                Text(folder == "unread" && !unread ? "Inbox" : m.folderTitle).font(.title2.bold()).lineLimit(1)
+                if refreshing { ProgressView().controlSize(.small) }
                 Spacer()
                 HStack {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search cached mail",text:$query).textFieldStyle(.plain).focused($searching)
                     if !query.isEmpty { Button { query = "" } label: {Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain) }
-                }.padding(9).frame(maxWidth:340).background(.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
-                Button { m.sync("sync-now") } label: { Image(systemName:"arrow.clockwise") }.disabled(!m.busy.isEmpty).help("Sync Inbox now")
-            }.padding(.horizontal,20).padding(.bottom,14)
+                }.padding(8).frame(minWidth:146,maxWidth:310).background(.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:9))
+                Button { Task { await refreshFolder() } } label: { Image(systemName:"arrow.clockwise") }
+                    .disabled(refreshing || !m.busy.isEmpty).help(canSync ? "Sync recent mail in this folder" : "Refresh cached results")
+                Button { m.composer = Composition(target:m.target) } label: { Label("Compose",systemImage:"square.and.pencil") }
+                    .buttonStyle(.borderedProminent).keyboardShortcut("n").controlSize(.large)
+            }.padding(.horizontal,18).padding(.vertical,12)
             Divider()
-            HStack(spacing:0) {
-                VStack(spacing:0) {
-                    HStack {
-                        Picker("Folder",selection:$folder) {
-                            Text("All folders").tag("all")
-                            if ["inbox","drafts"].contains(folder) &&
-                               !folders.contains(where: { $0.text("folder_id",$0.text("folder")) == folder }) {
-                                Text(folder.capitalized).tag(folder)
-                            }
-                            ForEach(folders.indices,id:\.self) { i in
-                                let f = folders[i]
-                                let name = f.text("path",f.text("display_name",f.text("folder").capitalized))
-                                Text("\(name) (\(f.int("messages")))").tag(f.text("folder_id",f.text("folder")))
-                            }
-                        }.labelsHidden()
-                        Toggle("Unread",isOn:$unread).toggleStyle(.button)
-                    }.padding(12)
+            GeometryReader { proxy in
+                HStack(spacing:0) {
+                    messageList.frame(width:min(435,max(286,proxy.size.width * 0.36)),height:proxy.size.height)
                     Divider()
-                    if !error.isEmpty { Hint(error).padding(); Spacer() }
-                    else if messages.isEmpty {
-                        ContentUnavailableView(loading ? "Searching…" : "No cached mail",systemImage:"tray",
-                            description:Text(query.isEmpty ? "Sync Inbox or adjust the history window in Sync & storage." : "Try another term or folder."))
-                    } else {
-                        List(selection:$selection) {
-                            ForEach(messages.indices,id:\.self) { i in
-                                let row = messages[i]
-                                VStack(alignment:.leading,spacing:5) {
-                                    HStack {
-                                        if row["is_read"] as? Bool == false { Circle().fill(Color.tide).frame(width:7,height:7) }
-                                        Text(row.text("from_name",row.text("from",row.flag("is_draft") ? "Draft" : "No sender"))).font(.headline).lineLimit(1)
-                                        Spacer()
-                                        if row.flag("has_attachments") { Image(systemName:"paperclip") }
-                                    }
-                                    Text(row.text("subject","(No subject)")).lineLimit(2)
-                                    Text(row.text("preview")).lineLimit(2).foregroundStyle(.secondary).font(.callout)
-                                    Text(mailDate(row)).font(.caption).foregroundStyle(.secondary)
-                                }.padding(.vertical,7).tag(row.int("local_id"))
-                            }
-                        }.listStyle(.inset)
-                    }
-                    Divider()
-                    HStack {
-                        Button { offset = max(0,offset-50) } label: {Image(systemName:"chevron.left")}.disabled(offset == 0 || loading)
-                        Spacer()
-                        if loading { ProgressView().controlSize(.small) }
-                        else { Text(messages.isEmpty ? "0 messages" : "\(offset+1)–\(offset+messages.count)").font(.caption) }
-                        Spacer()
-                        Button { offset += 50 } label: {Image(systemName:"chevron.right")}.disabled(!more || loading)
-                    }.padding(10)
-                }.frame(width:305)
-                Divider()
-                if let selection { Reader(local:selection).id(selection) }
-                else {
-                    ContentUnavailableView("Select a message",systemImage:"envelope.open",
-                       description:Text("Browsing here leaves read status unchanged."))
-                }
+                    Group {
+                        if let selection {
+                            Reader(local:selection, onChange:update).id(selection)
+                        } else {
+                            ContentUnavailableView(folder == "drafts" ? "Select a draft" : "Select a message",
+                               systemImage:folder == "drafts" ? "doc.text" : "envelope.open",
+                               description:Text(folder == "drafts" ? "Review, edit or send a draft from here." : "Opening mail leaves its read status unchanged."))
+                        }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                }.frame(width:proxy.size.width,height:proxy.size.height,alignment:.leading)
             }.background(Color.paper)
         }
-        .onChange(of:folder) { reset() }.onChange(of:query) { reset() }.onChange(of:unread) { reset() }
+        .onChange(of:query) { reset() }.onChange(of:unread) { reset() }
+        .onChange(of:cachedDrafts) { reset() }
         .onChange(of:m.focusSearch,initial:true) { if m.focusSearch { searching = true; m.focusSearch = false } }
-        .task(id:m.refreshID) {
-            do {
-                let result = try await Bridge.request("folders",m.target)
-                if !Task.isCancelled { folders = result.rows("folders") }
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-        }
-        .task(id:queryKey) {
-            loading = true; error = ""
-            do {
-                try await Task.sleep(for:.milliseconds(220))
-                let result = try await Bridge.request("search",m.target.adding(["folder":folder,"query":query,"unread":unread,"offset":offset]))
-                guard !Task.isCancelled else { return }
-                messages = result.rows("messages"); more = result.flag("more")
-                if !messages.contains(where:{$0.int("local_id") == selection}) { selection = nil }
-                #if DEBUG
-                if CommandLine.arguments.contains("--snapshot") { selection = 4 }
-                #endif
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-            if !Task.isCancelled { loading = false }
-        }
-    }
-    func reset() { offset = 0; selection = nil; more = false; messages = [] }
-}
-struct Reader: View {
-    @EnvironmentObject var m: Model
-    let local:Int
-    @State var row = Row()
-    @State var loading = false
-    @State var notice = ""
-    @State var file: Attachment?
-    @State var plain = false
-    var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text(row.text("subject","(No subject)")).font(.title2.bold()).textSelection(.enabled).lineLimit(3)
-            if !row.text("from_name").isEmpty { Text(row.text("from_name")).bold() }
-            Text(row.text("from")).textSelection(.enabled).lineLimit(1)
-            if ["to","cc","bcc","reply_to"].contains(where:{ !row.strings($0).isEmpty }) {
-                DisclosureGroup("Recipients") {
-                    ForEach(["to","cc","bcc","reply_to"],id:\.self) { key in
-                        if !row.strings(key).isEmpty {
-                            Text(key.uppercased() + "  " + row.strings(key).joined(separator:", ")).textSelection(.enabled).lineLimit(3)
-                        }
-                    }
-                }.fixedSize(horizontal:false,vertical:true)
+        .task {
+            if canSync && (scope != "inbox" || m.report.row("worker").flag("running") == false) {
+                await refreshFolder()
             }
+        }
+        .task(id:queryKey) { await search() }
+    }
+    var messageList:some View {
+        VStack(spacing:0) {
             HStack {
-                Text(mailDate(row)).font(.caption).foregroundStyle(.secondary)
+                if folder == "drafts" && window != nil {
+                    Picker("Drafts",selection:$cachedDrafts) {
+                        Text("Recent").tag(false); Text("Cached").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).help("Recent shows the latest Outlook window. Cached includes older local copies.")
+                } else if folder == "drafts" {
+                    Text(refreshing ? "Checking Outlook…" : "Cached drafts").foregroundStyle(.secondary)
+                    Spacer()
+                } else {
+                    Text("Cached mail").foregroundStyle(.secondary).font(.callout)
+                    Spacer()
+                    Toggle(isOn:$unread) { Label("Unread",systemImage:"line.3.horizontal.decrease.circle") }.toggleStyle(.button)
+                }
+            }.padding(12)
+            Divider()
+            if !syncProblem.isEmpty { Text(syncProblem).font(.caption).foregroundStyle(.orange).padding(10) }
+            if !problem.isEmpty { Hint(problem).padding(); Spacer() }
+            else if messages.isEmpty {
+                ContentUnavailableView(loading || refreshing ? "Loading…" : folder == "drafts" ? "No drafts" : "No messages",
+                    systemImage:"tray", description:Text(emptyText))
+            } else {
+                List(selection:$selection) {
+                    ForEach(messages.indices,id:\.self) { i in
+                        let row = messages[i]
+                        MessageCell(row:row)
+                            .tag(row.int("local_id")).listRowInsets(EdgeInsets(top:0,leading:4,bottom:0,trailing:4))
+                    }
+                }.listStyle(.inset).scrollContentBackground(.hidden).id(offset)
+            }
+            Divider()
+            HStack {
+                Button { offset -= 50 } label: { Image(systemName:"chevron.left") }.disabled(offset == 0 || loading).help("Previous page")
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
-                Button(row["body"] == nil ? "Fetch message" : row.text("html").isEmpty ? "Load formatted copy" : "Refresh") { Task { await read(true) } }.disabled(loading)
+                else { Text(messages.isEmpty ? "0 messages" : "\(offset+1)–\(offset+messages.count)").font(.caption) }
+                Spacer()
+                Button { offset += 50 } label: { Image(systemName:"chevron.right") }.disabled(!more || loading).help("Next page")
+            }.padding(10)
+        }
+    }
+    var emptyText:String {
+        if loading || refreshing { return "" }
+        if !query.isEmpty || unread { return "Try another search or filter." }
+        if folder == "drafts" { return "Compose a message to save a new draft." }
+        if folder == "flagged" { return "Flags appear as messages are refreshed." }
+        return "Refresh this folder or adjust Sync & storage."
+    }
+    func reset() { offset = 0; selection = nil; more = false; messages = []; revision = UUID() }
+    func refreshFolder() async {
+        guard !refreshing else { return }
+        refreshing = true; syncProblem = ""
+        defer { refreshing = false }
+        let target = m.target, navigation = m.mailNavigation
+        if canSync {
+            do {
+                let page = try await Bridge.request("refresh-folder",target.adding(["folder":scope]))
+                guard !Task.isCancelled, navigation == m.mailNavigation else { return }
+                if folder == "drafts" {
+                    window = page["ids"] as? [Int]
+                    if let reveal = m.revealDraft, window?.contains(reveal) == false { cachedDrafts = true }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                window = nil
+                syncProblem = "Showing cached mail. " + error.localizedDescription
             }
-            if !row.rows("attachments").isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(row.rows("attachments").indices,id:\.self) { i in
-                            let f = row.rows("attachments")[i]
-                            Button {
-                                Task { await open(f) }
-                            } label: { Label(f.text("name","File"),systemImage:f.flag("cached") ? "paperclip":"icloud.and.arrow.down") }
-                                .disabled(loading).help(f.flag("cached") ? "Preview or save" : "Download and preview")
-                        }
+        }
+        revision = UUID()
+        await m.refresh()
+    }
+    func search() async {
+        loading = true; problem = ""
+        defer { if !Task.isCancelled { loading = false } }
+        do {
+            try await Task.sleep(for:.milliseconds(180))
+            var args = m.target.adding(["folder":scope,"query":query,"unread":unread,"offset":offset,"flagged":folder == "flagged"])
+            if let window, !cachedDrafts { args["window"] = window }
+            let result = try await Bridge.request("search",args)
+            guard !Task.isCancelled else { return }
+            messages = result.rows("messages"); more = result.flag("more")
+            if messages.isEmpty && offset > 0 { offset -= 50; return }
+            if !messages.contains(where:{$0.int("local_id") == selection}) { selection = nil }
+            if let reveal = m.revealDraft, messages.contains(where:{$0.int("local_id") == reveal}) {
+                selection = reveal; m.revealDraft = nil
+            }
+            #if DEBUG
+            if CommandLine.arguments.contains("--snapshot") { selection = 4 }
+            #endif
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+    }
+    func update(_ row:Row, _ changed:Bool) {
+        if let i = messages.firstIndex(where:{ $0.int("local_id") == row.int("local_id") }) {
+            for key in ["is_read","is_flagged","categories","to","recipient_names","is_draft","subject","has_attachments"] {
+                if let v = row[key] { messages[i][key] = v }
+            }
+        }
+        if changed || (folder == "drafts" && !row.draftMail) || (folder == "flagged" && row["is_flagged"] as? Bool == false) {
+            revision = UUID()
+        }
+    }
+}
+struct Reader: View {
+    @EnvironmentObject var m:Model
+    let local:Int
+    let onChange:(Row,Bool) -> Void
+    @State private var row = Row()
+    @State private var loading = true
+    @State private var live = false
+    @State private var notice = ""
+    @State private var file:Attachment?
+    @State private var plain = false
+    @State private var recipients = false
+    @State private var allowImages = false
+    @State private var askImages = false
+    var draft:Bool { row.draftMail }
+    var editable:Bool { live && draft && !row.text("draft_revision").isEmpty }
+    var audience:Bool { ["to","cc","bcc"].contains { !row.strings($0).isEmpty } }
+    var body:some View {
+        VStack(alignment:.leading,spacing:11) {
+            HStack {
+                if draft {
+                    Label("Draft",systemImage:"doc.text").foregroundStyle(Color.tide).bold()
+                    Spacer()
+                    Button("Edit…") {
+                        m.edit = Edit(row:row.adding(m.target).adding(["revision":row.text("draft_revision"),"manual":true]))
+                    }.disabled(!editable)
+                    Button { action("send",["revision":row.text("draft_revision")]) } label: {
+                        Label("Review & send…",systemImage:"paperplane.fill")
+                    }.buttonStyle(.borderedProminent).disabled(!editable || !audience)
+                } else if !row.isEmpty {
+                    Button { reply(false) } label: { Label("Reply",systemImage:"arrowshape.turn.up.left") }
+                    Button { reply(true) } label: { Image(systemName:"arrowshape.turn.up.left.2") }.help("Reply all")
+                    Spacer()
+                    if live && row["categories"] is [String] && (!m.colors.isEmpty || !row.strings("categories").isEmpty) {
+                        Menu {
+                            let assigned = row.strings("categories")
+                            ForEach(Set(m.colors.keys).union(assigned).sorted(),id:\.self) { name in
+                                Button { action("category",["category":name,"add":!assigned.contains(name)]) } label: {
+                                    Label(name,systemImage:assigned.contains(name) ? "checkmark" : "tag")
+                                }
+                            }
+                        } label: { Image(systemName:"tag") }.menuIndicator(.hidden).fixedSize().help("Change categories")
                     }
-                }.fixedSize(horizontal:false, vertical:true)
+                    if let read = row["is_read"] as? Bool {
+                        Button { action("mark",["is_read":!read]) } label: { Image(systemName:read ? "envelope" : "envelope.open") }
+                            .help(read ? "Mark unread" : "Mark read")
+                    }
+                    if let flag = row["is_flagged"] as? Bool {
+                        Button { action("flag",["flagged":!flag]) } label: {
+                            Image(systemName:flag ? "flag.fill":"flag").foregroundStyle(flag ? Color.orange : .tide)
+                        }.help(flag ? "Clear flag" : "Flag message")
+                    } else {
+                        Button { action("flag",["flagged":true]) } label: { Image(systemName:"flag.badge.ellipsis") }
+                            .help("Flag message (current flag unknown)")
+                    }
+                } else { Spacer() }
+                if loading { ProgressView().controlSize(.small) }
+                Button { Task { await read(false) } } label: { Image(systemName:"arrow.clockwise") }.help("Reload message from Outlook")
+            }.disabled(loading || !m.busy.isEmpty)
+            if !row.isEmpty {
+                Text(row.text("subject","(No subject)")).font(.title2.bold()).textSelection(.enabled).lineLimit(3)
+                HStack {
+                    Text(draft ? (audience ? row.correspondent : "No recipients") : row.text("from_name",row.text("from","No sender")))
+                        .fontWeight(.semibold).textSelection(.enabled).lineLimit(1)
+                    Spacer()
+                    Text(mailDate(row)).font(.caption).foregroundStyle(.secondary)
+                }
+                if audience || !row.text("from").isEmpty || !row.strings("reply_to").isEmpty {
+                    DisclosureGroup("Addresses",isExpanded:$recipients) {
+                        ScrollView {
+                            VStack(alignment:.leading,spacing:4) {
+                                if !row.text("from").isEmpty { Text("From: " + row.text("from")) }
+                                ForEach(["to","cc","bcc","reply_to"],id:\.self) { key in
+                                    if !row.strings(key).isEmpty {
+                                        Text(key.uppercased() + "  " + row.strings(key).joined(separator:", "))
+                                    }
+                                }
+                            }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                        }.frame(height:84)
+                    }.fixedSize(horizontal:false,vertical:true)
+                }
+                if !row.strings("categories").isEmpty {
+                    ScrollView(.horizontal) { Categories(labels:row.strings("categories")) }.fixedSize(horizontal:false,vertical:true)
+                }
+                if !row.rows("attachments").isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack {
+                            ForEach(row.rows("attachments").indices,id:\.self) { i in
+                                let f = row.rows("attachments")[i]
+                                Button { Task { await open(f) } } label: {
+                                    Label(f.text("name","File"),systemImage:f.flag("cached") ? "paperclip":"icloud.and.arrow.down")
+                                }.disabled(loading).help(f.flag("cached") ? "Preview or save" : "Download and preview")
+                            }
+                        }
+                    }.fixedSize(horizontal:false,vertical:true)
+                }
             }
-            if !notice.isEmpty { Hint(notice) }
+            if draft && live && !audience { Hint("Add a recipient in Outlook before sending this draft.") }
+            if !notice.isEmpty { Text(notice).foregroundStyle(.secondary).font(.callout).textSelection(.enabled) }
             Divider()
             if row.flag("truncated") || row.flag("partial") { Hint("This copy may be incomplete.") }
-            if row["body"] == nil { Hint("Only a summary is cached. Fetch the message to read the full text.") }
-            BodyPane(row:row,plain:$plain)
-        }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .task { await read(false) }.sheet(item:$file) { item in FileView(file:item) }
+            if !plain && row.int("remote_count") > 0 && !allowImages {
+                Button("Load remote images…") { askImages = true }
+                    .confirmationDialog("Load remote images for this message?",isPresented:$askImages) {
+                        Button("Load images") { allowImages = true }
+                        Button("Cancel",role:.cancel) {}
+                    } message: { Text("Image hosts may learn your IP address and that you opened this email.") }
+            }
+            BodyPane(row:row,plain:$plain,allowImages:allowImages)
+        }.padding(18).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            .task { await read(true) }.sheet(item:$file) { item in FileView(file:item) }
     }
-    func read(_ live:Bool) async {
-        loading = true; notice = ""
+    func reply(_ all:Bool) { m.composer = Composition(target:m.target,parent:local,replyAll:all) }
+    func read(_ cached:Bool) async {
+        loading = true; notice = ""; live = false; allowImages = false
+        let args = m.target.adding(["local_id":local])
         defer { loading = false }
-        do { row = try await Bridge.request(live ? "fetch":"read",m.target.adding(["local_id":local])) }
-        catch { notice = error.localizedDescription }
+        if cached {
+            if let cachedRow = try? await Bridge.request("read",args), !Task.isCancelled { row = cachedRow }
+            try? await Task.sleep(for:.milliseconds(180))
+        }
+        guard !Task.isCancelled else { return }
+        do {
+            let fresh = try await Bridge.request("fetch",args)
+            guard !Task.isCancelled else { return }
+            row = fresh; live = true
+            onChange(fresh,false)
+        } catch {
+            notice = (row.isEmpty ? "" : "Showing cached copy. ") + error.localizedDescription
+        }
+    }
+    func action(_ op:String, _ values:Row) {
+        let args = m.target.adding(["local_id":local]).adding(values)
+        m.perform(op == "send" ? "Reviewing draft…" : "Updating message…") {
+            let result = try await Bridge.request(op,args)
+            guard args.text("identity") == m.identity else { return }
+            if op == "send" {
+                guard result.text("outcome") == "sent_copy_confirmed" else { throw Problem("Check Sent Items before trying again.") }
+                m.notice = "Sent. Verified in Sent Items."
+                m.refreshID = UUID()
+            } else {
+                row = row.adding(result)
+                onChange(row,true)
+            }
+            await m.refresh()
+        }
     }
     func open(_ f:Row) async {
         loading = true; notice = ""
@@ -223,12 +451,14 @@ struct Reader: View {
 struct BodyPane: View {
     let row: Row
     @Binding var plain: Bool
+    var allowImages = false
+    var blocked:Int { row.int("blocked") - (allowImages ? row.int("remote_count") : 0) }
     var body: some View {
         if !row.text("html").isEmpty {
             HStack {
                 Picker("View",selection:$plain) { Text("Formatted").tag(false); Text("Text").tag(true) }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
-                if row.int("blocked") > 0 { Hint("\(row.int("blocked")) images blocked") }
+                if blocked > 0 { Text("\(blocked) blocked").foregroundStyle(.secondary).font(.caption) }
             }
         }
         if plain || row.text("html").isEmpty {
@@ -236,7 +466,7 @@ struct BodyPane: View {
                 Text(row.text("body",row.text("preview"))).font(.system(size:15)).lineSpacing(4).textSelection(.enabled)
                     .frame(maxWidth:.infinity,alignment:.leading)
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-        } else { Rich(html:row.text("html")).frame(maxWidth:.infinity,maxHeight:.infinity) }
+        } else { Rich(html:allowImages ? row.text("image_html",row.text("html")) : row.text("html"),allowImages:allowImages).id(allowImages).frame(maxWidth:.infinity,maxHeight:.infinity) }
     }
 }
 struct Attachment: Identifiable {

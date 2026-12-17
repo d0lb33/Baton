@@ -3,7 +3,7 @@ import UserNotifications
 import ServiceManagement
 
 enum Page: String, CaseIterable {
-    case mail = "Cached mail", reviews = "Approvals", accounts = "Accounts", access = "Agent access"
+    case mail = "Mail", reviews = "Approvals", accounts = "Accounts", access = "Agent access"
     case signatures = "Signatures", sync = "Sync & storage", agents = "Connected apps", updates = "General & updates"
     var icon: String {
         switch self {
@@ -32,7 +32,11 @@ enum Page: String, CaseIterable {
     @Published var trayOpen = false
     @Published var syncingInbox = false
     enum MailShortcut { case all, unread, drafts }
-    private(set) var mailShortcut = MailShortcut.all
+    @Published var mailFolder = "inbox"
+    @Published var mailFolders = [Row]()
+    @Published var colors = Row()
+    @Published var composer: Composition?
+    var revealDraft: Int?
     @Published var mailNavigation = UUID()
     @Published var motionPaused = false
     private(set) var lastStep = 0
@@ -99,7 +103,11 @@ enum Page: String, CaseIterable {
         openWindow()
     }
     func openMail(_ shortcut:MailShortcut, search:Bool = false) {
-        mailShortcut = shortcut
+        openFolder(shortcut == .unread ? "unread" : (shortcut == .drafts ? "drafts" : "all"), search:search)
+    }
+    func openFolder(_ folder:String, search:Bool = false, reveal:Int? = nil) {
+        mailFolder = folder
+        revealDraft = reveal
         mailNavigation = UUID()
         show(.mail,search:search)
     }
@@ -120,7 +128,8 @@ enum Page: String, CaseIterable {
         select(accounts.contains { $0.text("account") == choice } ? choice : accounts.first?.text("account") ?? "")
     }
     func select(_ value: String) {
-        mailShortcut = .all
+        mailFolder = "inbox"; revealDraft = nil
+        mailFolders = []; mailNavigation = UUID()
         label = value
         UserDefaults.standard.set(value, forKey:"selected")
         report = [:]; notice = ""; error = ""; refreshID = UUID()
@@ -240,7 +249,7 @@ enum Page: String, CaseIterable {
         } catch { self.error = error.localizedDescription }
     }
     func check(_ install: Bool = false, automatic: Bool = false) {
-        if updating || !busy.isEmpty || !reviews.isEmpty || !settingsRequest.isEmpty || edit != nil { return }
+        if updating || !busy.isEmpty || !reviews.isEmpty || !settingsRequest.isEmpty || edit != nil || composer != nil { return }
         let selectedChannel = updateChannel
         if automatic && (!auto || setup || NSApp.isActive || (!install && Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey:"checked") < 86400)) { return }
         updating = true
@@ -254,7 +263,7 @@ enum Page: String, CaseIterable {
                                                       ["channel":selectedChannel, "expected":update.text("version")])
                 if result.flag("staged") {
                     guard selectedChannel == updateChannel, reviews.isEmpty, settingsRequest.isEmpty,
-                          busy.isEmpty, edit == nil, !automatic || (auto && !setup && !NSApp.isActive) else {
+                          busy.isEmpty, edit == nil, composer == nil, !automatic || (auto && !setup && !NSApp.isActive) else {
                         discardUpdate(result)
                         throw Problem("Update postponed until the app is idle.")
                     }
