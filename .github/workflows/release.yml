@@ -1,5 +1,5 @@
 name: Release
-run-name: Release ${{ inputs.tag }} / ${{ inputs.job }}
+run-name: Release ${{ inputs.tag }} / ${{ inputs.mode }}
 on:
   workflow_dispatch:
     inputs:
@@ -11,9 +11,12 @@ on:
         description: Exact public commit SHA
         required: true
         type: string
-      job:
-        description: Leave as check for a build without publication
-        type: string
+      mode:
+        description: Select publish only to distribute this exact revision
+        type: choice
+        options:
+          - check
+          - publish
         default: check
         required: true
 permissions:
@@ -38,10 +41,10 @@ jobs:
         env:
           TAG: ${{ inputs.tag }}
           REVISION: ${{ inputs.revision }}
-          JOB: ${{ inputs.job }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          [[ "$JOB" == check || "$JOB" =~ ^[1-9][0-9]+$ ]]
+          [[ "$MODE" == check || "$MODE" == publish ]]
           [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
           if [[ "$TAG" =~ ^v1\.0\.0b[1-9][0-9]{0,5}$ ]]; then
             branch=desktop-beta-1.0
@@ -53,7 +56,7 @@ jobs:
           fi
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$REVISION"
           git merge-base --is-ancestor "$REVISION" "origin/$branch"
-          if [[ "$JOB" != check ]]; then
+          if [[ "$MODE" == publish ]]; then
             test "$(git rev-parse "origin/$branch")" = "$REVISION"
           fi
           git checkout --detach "$REVISION"
@@ -83,7 +86,7 @@ jobs:
 
   release:
     needs: verify
-    if: inputs.job != 'check'
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'publish'
     runs-on: ${{ contains(inputs.tag, 'b') && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 38
     environment: ${{ needs.verify.outputs.channel }}
@@ -103,6 +106,10 @@ jobs:
         with:
           version: '0.13.5'
           enable-cache: false
+      - name: Check deployment configuration before signing
+        env:
+          TAP_CONFIGURED: ${{ secrets.TAP_TOKEN != '' }}
+        run: test "$TAP_CONFIGURED" = true
       - working-directory: source
         run: |
           export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
@@ -122,6 +129,7 @@ jobs:
         working-directory: source
         env:
           TAG: ${{ inputs.tag }}
+          REVISION: ${{ inputs.revision }}
           GH_TOKEN: ${{ github.token }}
           TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
         run: .venv/bin/python ../control/.github/publish.py

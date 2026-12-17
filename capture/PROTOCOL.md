@@ -3,7 +3,8 @@
 This is a working map of the Outlook service channel implemented here.
 The evidence comes from one primary Microsoft 365 mailbox, local Outlook
 diagnostics and synthetic tests. Treat behavior on other tenants, versions
-and mailbox types as unverified. See the [development notes](README.md) for offline checks.
+and mailbox types as unverified. Use the [runbook](README.md) for experiments
+and [HX.md](HX.md) for the observations behind this map.
 
 Encrypted local storage, agent registration and update checks are outside
 the Hx operation map. See the [release guide](../RELEASING.md) and
@@ -105,6 +106,12 @@ covers implemented paths, including provider-only and incoming operations.
 | `2.26` | 17 | `delete_folder`, `delete_folders` | Move to Deleted Items only. Check same ID under the expected parent and verify descendant links. |
 | `1.62` | 10 | `send_draft` via separate opt-in and user confirmation | Check the saved draft revision, review recipients, links and files, fetch again after confirmation, reserve once and check the sent copy. Reconcile uncertainty before any further action. |
 
+The [reply indicator test](HX.md#2026-12-15--outlook-for-mac-reply-indicator-and-thread-expansion)
+observed `1.19` on the original header after replying, including the
+Inbox, push, search and detail paths. A search summary can carry this
+flag without a conversation index. No lookup by conversation ID has been
+verified.
+
 MessageHeader `1.19` maps to `is_replied` for values 0 and 1. A `32.36`
 search can omit `64.15`. For flagged originals, targeted `13.31` reads
 can recover the original and child indices and the actual reply text.
@@ -135,7 +142,8 @@ is a controlled observation tied to a specific Outlook action.
 
 Check the channel allowlist and tool capabilities before claiming support. For example,
 `40.53` in Outlook traffic carried a list of known subscriptions. The actual
-folder directory came from `4.30`. A local `list_thread` uses cached conversation
+folder directory came from `4.30`. The [folder evidence](HX.md#folder-mapping)
+explains the distinction. A local `list_thread` uses cached conversation
 data. MCP Inbox lists and searches with `include_replies=true` can refresh a single Sent Items window
 and match conversation IDs locally. A direct parent match also requires
 the conversation index relationship. See [reply context](../exchange_mail/reply_context.py)
@@ -177,7 +185,7 @@ alone cannot validate a live reply.
    opening and subscription frames before accepting notifications.
    [sync_service.py](../exchange_mail/sync_service.py) reconciles the
    window, tracks changes and handles reconnects. A window exit can be a
-   move, deletion or aging out.
+   move, deletion or aging out. See the Direct Hx push section of [HX.md](HX.md).
 
 ### Offline exercise
 
@@ -208,7 +216,7 @@ folder restore investigation by comparing a normal folder move with
 a move out of Deleted Items. The existing delete command only supports
 moving **into** Deleted Items. A message move cannot be assumed to move a folder.
 
-For a protocol gap, use the [development notes](README.md) to isolate one
+For a protocol gap, use the [mitmproxy runbook](README.md) to isolate one
 authorized action and a control. Compare the root, command, family,
 field order, repeated elements, types and reply. Distinguish UI hints,
 background fetches, request acknowledgements and independent server state.
@@ -285,13 +293,34 @@ deployed tool, verify the installed MCP catalog in a fresh connection.
 Record which checks ran and which remain synthetic. Update this map,
 the evidence log, the user guide and help output together.
 
+## Calendar discovery
+
+Experimental observations only. The implementation table above covers
+mail. Calendar reads and writes are absent from the client, CLI and MCP.
+See the [dated evidence](HX.md#2026-12-15--calendar-startup-and-week-navigation)
+and the [read-only diagnostic](README.md#calendar-discovery).
+
+| Hx frame | Candidate meaning from structure |
+| --- | --- |
+| BeginSync 6, `0.44/19.59/19.60` | Calendar subscription, with numeric push options `19.61` and sync options `52.49` |
+| Request `0.44/19.59/21.56` | Separate calendar watermark with session and counter fields |
+| Reply `0.44/21.62/1.25` | Calendar notification batch, previous and current watermarks `19.8` and `19.9` |
+| Fetch 20338, `91.17`, alternate Hx channel | Address-scoped range with bounds `5.35` and `5.46` and target `102.12` |
+| Reply `91.17/91.26` | Target `5.50`, repeated `112.23` records with the same bound tags |
+
+The subscription names come from matching ordered tag trees to saved Osa
+shapes. The range sample targeted a different address from the default
+mailbox. It could represent availability or a linked calendar. Neither
+observation establishes how to enumerate primary events. Keep the range
+command out of the provider registry pending an independent test.
+
 ## Open questions
 
 | Area | What would establish the next step |
 | --- | --- |
 | Folder move and restore | Compare two controlled parent changes. Verify the same folder ID and intact child paths in a fresh tree. |
-| Flag readback | Identify independent flag state. |
-| Assigned category deletion | A message can retain the assigned name after master deletion. Long-term behavior, client rendering and recovery remain unknown. |
+| Flag readback | Identify independent flag state. Category verification is covered by the [message label experiment](HX.md#2026-12-16--assigned-category-readback). |
+| Assigned category deletion | The [assigned name persisted](HX.md#2026-12-16--deleting-an-assigned-category) after master deletion. Long-term behavior, client rendering and recovery remain unknown. |
 | Native multi-message operations | Observe a controlled selection and distinguish repeated single commands from one request with multiple records and per-item outcomes. |
 | Historical sync and push | Compare bounded search counts with folder totals, test reconnect and reconcile moves beyond a recent window. |
 | Other mailbox types | Verify directory scope and account isolation separately for shared and Online Archive mailboxes. |
@@ -299,7 +328,7 @@ the evidence log, the user guide and help output together.
 
 ## Experiment record
 
-Record a dated note privately after a useful experiment. Keep the
+Append a dated section to [HX.md](HX.md) after a useful experiment. Keep the
 fields below even when the result is negative. Use synthetic examples.
 
 ```text

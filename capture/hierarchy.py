@@ -126,17 +126,23 @@ class Stream:
                     break
                 if wrapped and self.buffer[end:total] != frames._END:
                     raise ValueError
-                _, doc = frames.split(bytes(self.buffer[pos:end]), allow_empty=True)
+                envelope, doc = frames.split(bytes(self.buffer[pos:end]), allow_empty=True)
                 del self.buffer[:total]
-                if doc:
-                    result = shape(doc)
-                    if result:
-                        emit("reply", n=self.n, **result)
+                self.on_frame(envelope, doc)
         except (ValueError, IndexError, StopIteration, zlib.error):
             self.disabled = True
             self.buffer.clear()
-            emit("unparsed_response", n=self.n)
+            self.on_error()
         return chunk
+
+    def on_frame(self, envelope, doc):
+        if doc:
+            result = shape(doc)
+            if result:
+                emit("reply", n=self.n, **result)
+
+    def on_error(self):
+        emit("unparsed_response", n=self.n)
 
 
 def responseheaders(flow):

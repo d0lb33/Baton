@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Start a manual GitHub release or an unsigned check of an existing tag."""
+import argparse
+import re
+import subprocess
+
+REPO = "d0lb33/exchange-mail-mcp"
+TAG = re.compile(r"v(?:(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}|1\.0\.0b[1-9][0-9]{0,5})")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=["check", "publish"])
+    parser.add_argument("tag", help="vX.Y.Z or v1.0.0bN")
+    args = parser.parse_args()
+    tag = args.tag
+    if not TAG.fullmatch(tag):
+        parser.error("Expected vX.Y.Z or v1.0.0bN")
+    ref = "refs/tags/" + tag
+    branch = "refs/heads/" + ("desktop-beta-1.0" if "b" in tag else "main")
+    lines = subprocess.check_output(["git", "ls-remote", "--exit-code", f"https://github.com/{REPO}.git",
+                                     ref, ref + "^{}", branch], text=True)
+    refs = {name: sha for sha, name in (line.split() for line in lines.splitlines())}
+    sha = refs.get(ref + "^{}", refs.get(ref))
+    if not sha:
+        parser.error("Push the reviewed tag to GitHub first")
+    if args.mode == "publish":
+        if sha != refs.get(branch):
+            parser.error(f"Publish only the tip of {branch}")
+        local = subprocess.check_output(["git", "rev-parse", "--verify", ref + "^{commit}"], text=True).strip()
+        if local != sha:
+            parser.error("Local and GitHub tag revisions differ")
+    print(f"{args.mode} {tag} at {sha}", flush=True)
+    subprocess.run(["gh", "workflow", "run", "release.yml", "--repo", REPO, "--ref", "main",
+                    "-f", "tag=" + tag, "-f", "revision=" + sha, "-f", "mode=" + args.mode], check=True)
+    print(f"https://github.com/{REPO}/actions/workflows/release.yml")
+
+
+if __name__ == "__main__":
+    main()

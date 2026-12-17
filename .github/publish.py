@@ -37,6 +37,16 @@ def main():
     token = os.environ.pop("TAP_TOKEN", "")
     if not token:
         raise SystemExit("Missing TAP_TOKEN")
+    branch = "desktop-beta-1.0" if beta else "main"
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != os.environ["REVISION"]:
+        raise SystemExit("Checkout differs from reviewed revision")
+
+    def check_refs():
+        for ref in (tag, branch):
+            if api("commits/" + ref)["sha"] != os.environ["REVISION"]:
+                raise SystemExit("Tag or release branch moved. Review again.")
+
+    check_refs()
     old_feed = None
     with tempfile.TemporaryDirectory() as tmp:
         tap = Path(tmp) / "tap"
@@ -85,6 +95,7 @@ def main():
         notes = Path("CHANGELOG.md").read_text().split("\n## ", 2)[1].partition("\n")[2].strip()
         notes += "\n\n### SHA-256\n\n" + "\n".join(f"- `{digest(f)}` {f.name}" for f in files)
         options = ["--prerelease", "--latest=false"] if beta else ["--latest"]
+        check_refs()
         run("gh", "release", "create", tag, "--repo", REPO, "--verify-tag", "--title", "Exchange Mail " + version,
             "--notes", notes, *options, *files)
         for file in files:
