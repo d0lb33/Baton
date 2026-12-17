@@ -5,7 +5,7 @@ app brings together your cached mail, background sync, account permissions
 and send approvals. Search a mailbox, draft a formatted reply or save an
 attachment from your AI app. You review each outgoing message before it sends.
 
-**[Download Exchange Mail for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.0.1/ExchangeMail-1.0.1-arm64.zip)** · [Latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
+**[Download Exchange Mail for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.0.2/ExchangeMail-1.0.2-arm64.zip)** · [Latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
 
 ## Install on a Mac
 

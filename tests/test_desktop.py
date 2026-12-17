@@ -2,6 +2,7 @@
 import asyncio
 import base64
 from hashlib import sha256
+import io
 import json
 import sys
 from pathlib import Path
@@ -16,6 +17,32 @@ from exchange_mail import MailError, desktop, desktop_review as reviews, desktop
 from exchange_mail import agents, auth, managed, sync_settings
 from exchange_mail.cache import connect
 from test_history import Fixture
+
+
+class BridgeEncoding(unittest.TestCase):
+    def call(self, data, **mock):
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        stdin = io.TextIOWrapper(io.BytesIO(raw), encoding="ascii")
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="ascii", write_through=True)
+        with stdin, stdout, patch.object(sys, "stdin", stdin), patch.object(sys, "stdout", stdout), \
+                patch.object(desktop, "dispatch", **mock) as dispatch:
+            desktop.main()
+            dispatch.assert_called_once_with(data)
+            return json.loads(stdout.buffer.getvalue())
+
+    def test_utf8_across_ascii_streams(self):
+        for op in ("status", "storage", "signatures", "read"):
+            with self.subTest(op=op):
+                result = {"display": "Exchange Mail · Background Sync 🟢", "name": "Zoë 東京"}
+                self.assertEqual(self.call({"op": op, "folder": "École"}, return_value=result), result)
+
+    def test_unexpected_failure_never_echoes_private_text(self):
+        for op, hint in (("status", "sync status"), ("signatures", "saved signatures"),
+                         ("permissions", "Check the result")):
+            result = self.call({"op": op}, side_effect=RuntimeError("private"))
+            self.assertEqual(result["error"], "desktop_error")
+            self.assertIn(hint, result["message"])
+            self.assertNotIn("private", result["message"])
 
 
 class LocalMail(Fixture):

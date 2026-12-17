@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2 · 2026-12-17
+
+Fixes a recurring setup warning when the Mac app loads sync status or saved
+signatures. Accents, emoji and other Unicode text now work in the bundled
+helper, including when it checks existing Claude Code settings.
+
+If you saw the warning after upgrading from the Homebrew CLI, update and
+reopen Exchange Mail. Keep your current account and review your existing
+settings before making changes. No new sign-in is needed for this fix.
+
 ## 1.0.1 · 2026-12-17
 
 Exchange Mail can now find its GitHub releases after a repository rename.

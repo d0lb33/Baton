@@ -219,16 +219,29 @@ def dispatch(data):
         return mailbox(identity, op, data)
 
 
+_READ_FAILURES = {
+    "status": "Could not load local sync status. Refresh Sync & storage.",
+    "storage": "Could not calculate local storage usage. Refresh Sync & storage.",
+    "signatures": "Could not load saved signatures. Reopen Signatures before making changes.",
+    "preview": "Could not display the signature preview. Check the text and logo.",
+}
+
+
 def main():
+    request = None
     try:
-        request = json.load(sys.stdin)
+        # Keep the Swift JSON bridge independent of the text stream locale.
+        request = json.load(sys.stdin.buffer)
         with redirect_stdout(io.StringIO()):
             response = dispatch(request)
-        print(json.dumps(response, ensure_ascii=False))
+        print(json.dumps(response))
     except MailError as exc:
         print(json.dumps(exc.as_dict()))
     except Exception:
-        print(json.dumps(dict(error="desktop_error", message="Could not complete this action. Check the account and try again.")))
+        op = request.get("op") if isinstance(request, dict) else None
+        message = _READ_FAILURES.get(op) if isinstance(op, str) else None
+        print(json.dumps(dict(error="desktop_error", message=message or
+                              "Could not confirm this action. Check the result before trying again.")))
 
 
 if __name__ == "__main__":
