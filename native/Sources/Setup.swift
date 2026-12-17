@@ -28,7 +28,7 @@ struct Wizard: View {
     private var reduced: Bool { systemReduced || m.motionPaused }
     @State private var newYahoo = false
     private var yahoo: Bool { m.step == 0 ? newYahoo : m.isYahoo }
-    private var steps: [Int] { yahoo ? [0,1,4,5] : Array(0...5) }
+    private var steps: [Int] { Array(0...5) }
     private var position: Int { steps.firstIndex(of:m.step) ?? 0 }
     private let names = ["Mailbox","Agent access","Signature","Background sync","Connected apps","Finish"]
     let titles = ["Connect your mailbox","Choose what agents can do","Make drafts yours","Choose what stays on this Mac","Connect your AI apps","Your mailbox is ready"]
@@ -75,13 +75,13 @@ struct Wizard: View {
                 .modifier(SetupEntrance(reduced:reduced,index:0,backwards:backwards))
             Text(titles[step]).font(.system(size:30,weight:.bold,design:.rounded))
                 .modifier(SetupEntrance(reduced:reduced,index:1,backwards:backwards))
-            Hint(yahoo && step == 5 ? "Use the menu bar envelope to browse cached mail and refresh your Yahoo Inbox." : hints[step]).modifier(SetupEntrance(reduced:reduced,index:2,backwards:backwards))
+            Hint(yahoo && step == 5 ? "Use the envelope in the menu bar to search mail, check Yahoo sync and review outgoing messages." : hints[step]).modifier(SetupEntrance(reduced:reduced,index:2,backwards:backwards))
             Banner()
             if !m.code.isEmpty { Card { SignInCode() } }
             VStack(alignment:.leading,spacing:20) {
                 switch step {
                 case 0: Login(yahoo:$newYahoo)
-                case 1: Access()
+                case 1: Access().id(m.label)
                 case 2: Signatures()
                 case 3: Sync()
                 case 4: Hosts()
@@ -93,7 +93,7 @@ struct Wizard: View {
     }
 }
 extension Model {
-    func next() { step = isYahoo && step == 1 ? 4 : step + 1; error = ""; notice = "" }
+    func next() { step += 1; error = ""; notice = "" }
     func finish() {
         UserDefaults.standard.set(true, forKey:"setupComplete")
         setup = false; step = 0; show(.mail)
@@ -194,12 +194,8 @@ struct Finish: View {
         Card {
             Label(m.address, systemImage:"checkmark.circle.fill").font(.headline).foregroundStyle(Color.teal)
             LabeledContent("Agent access",value:m.selected.text("access","none").capitalized)
-            if m.isYahoo {
-                Hint("Refresh Inbox to cache the latest 20 summaries. Background sync, drafts and sending are unavailable for Yahoo in this beta.")
-            } else {
-                LabeledContent("Send requests",value:m.selected.flag("send") ? "Approval required" : "Off")
-                LabeledContent("Background sync",value:m.health)
-            }
+            LabeledContent("Send requests",value:m.selected.flag("send") ? "Approval required" : "Off")
+            LabeledContent("Background sync",value:m.health)
             Divider()
             Preferences()
         }
@@ -248,7 +244,7 @@ struct Accounts: View {
             }
             if !m.code.isEmpty { SignInCode() }
             if m.isYahoo {
-                Hint("Yahoo Mail is read only. Refresh the Inbox manually from Cached mail. Stopping sharing keeps this mailbox and encrypted cache on your Mac.")
+                Hint("You can change Yahoo agent permissions, signatures and background sync separately. Stopping sharing keeps the encrypted cache and local sync settings.")
             } else {
                 Hint("Stop sharing revokes access through managed MCP connections. It keeps your local sign-in, cache, background sync and any separately pinned CLI connections.")
             }
@@ -275,10 +271,6 @@ struct Access: View {
     @State var downloads = false
     @State var aliases = ""
     var body: some View {
-        if m.isYahoo { YahooAccess() }
-        else { microsoftAccess }
-    }
-    @ViewBuilder private var microsoftAccess: some View {
         Card {
             Text(m.address).font(.headline)
             if m.selected.text("status") == "account_changed" {
@@ -290,7 +282,7 @@ struct Access: View {
             Picker("Access",selection:$level) {
                 Text("Read mail").tag("read"); Text("Read and draft").tag("drafts"); Text("Manage mail").tag("writes")
             }.pickerStyle(.segmented).labelsHidden()
-            Hint(level == "writes" ? "Includes drafts, moves, deletions, categories, flags and folders." :
+            Hint(level == "writes" ? (m.isYahoo ? "Includes drafts, moves, moving mail to Trash, supported keywords, flags and folders." : "Includes drafts, moves, deletions, categories, flags and folders.") :
                  level == "drafts" ? "Agents can read, prepare replies, edit drafts and attach files." : "Agents can read mail, search and inspect attachments.")
             Divider()
             Toggle("Allow agents to save attachments to disk",isOn:$downloads)
@@ -332,9 +324,9 @@ struct SettingsPage: View {
         Group {
             switch page {
             case .accounts: Accounts()
-            case .access: Access()
-            case .signatures: Signatures()
-            case .sync: Sync()
+            case .access: Access().id(m.label)
+            case .signatures: Signatures().id(m.label)
+            case .sync: Sync().id(m.label)
             case .agents: Hosts()
             case .updates: Updates()
             default: EmptyView()

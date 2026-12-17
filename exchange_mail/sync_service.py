@@ -1,4 +1,4 @@
-"""User-started, read-only Hx sync worker. No credentials or message text in control files."""
+"""User-started, read-only sync worker. No credentials or message text in control files."""
 import fcntl
 import json
 import os
@@ -32,6 +32,12 @@ def record(client, folder, bodies=False):
     box = client.cache
     scope = box.resolve_folder(folder)
     versions = client.summary_versions(scope)
+    return record_window(client, scope, versions, bodies, client.confirmed_moves, client.page_limit or 0)
+
+
+def record_window(client, scope, versions, bodies, confirmed_moves, requested):
+    """Both providers use the same durable cursor and read-state event log."""
+    box = client.cache
     current = {str(k): [v.hex(), None] for k, v in versions.items()}
     now = time.time()
     with box.db as db:
@@ -65,12 +71,12 @@ def record(client, folder, bodies=False):
                                  (box.account, scope, now, kind, local)).lastrowid
                 before = old.get(str(local), (None, None))[1]
                 after = current.get(str(local), (None, None))[1]
-                destination = client.confirmed_moves.get(local) if kind == "left_window" else None
+                destination = confirmed_moves.get(local) if kind == "left_window" else None
                 if destination or (after is not None and before != after):
                     db.execute("INSERT INTO sync_change_details VALUES(?,?,?,?)",
                                (seq, before, after, destination))
         sequence = db.execute("SELECT max(seq) FROM sync_changes WHERE account=?", (box.account,)).fetchone()[0]
-    read_cache.remember_window(box, scope, versions, requested=client.page_limit or 0)
+    read_cache.remember_window(box, scope, versions, requested=requested)
     reads = 0
     if bodies:
         for local in versions:
@@ -114,8 +120,18 @@ def changes(box, after=0, limit=100):
 
 
 def run_loop(provider, folder, interval, bodies, report, stop, *, iterations=None, account=None,
-             push_only=False):
+             push_only=False, poll_only=False):
     """Reconnect with backoff and always reconcile after reconnecting."""
+    if account is None and provider in ("live", "yahoo"):
+        from . import imap_account
+        if imap_account.configured():
+            account = imap_account.load()["identity"]
+    if provider == "yahoo" and not (account or "").startswith("imap-account:"):
+        raise MailError("Choose a named Yahoo profile.", code="invalid_account")
+    if account and account.startswith("imap-account:"):
+        from .imap_sync import run_loop as imap_loop
+        return imap_loop(account, folder, interval, bodies, report, stop,
+                         iterations=iterations, push_only=push_only, poll_only=poll_only)
     count = retries = pushes = polls = connections = 0
     next_stream = 0
     if push_only and folder.strip().casefold() in ("all", "unknown"):
@@ -257,8 +273,17 @@ def control(action, provider, folder, interval, bodies, *, push_only=False):
         raise MailError("The sync worker has not stopped yet. Check daemon status.", code="stop_pending")
     if state.get("running"):
         raise MailError("Sync is already running. Stop it before changing settings.", code="already_running")
-    with closing(connect()) as db, open_session(db, provider, initialize=False) as client:
-        account = client.cache.account
+    from . import imap_account
+    if imap_account.configured():
+        account = imap_account.load()["identity"]
+        if folder.strip().casefold() in ("all", "unknown"):
+            raise MailError("Choose one IMAP folder to watch.", code="invalid_folder")
+        provider = "yahoo"
+    elif provider == "yahoo":
+        raise MailError("Choose a named Yahoo profile.", code="invalid_account")
+    else:
+        with closing(connect()) as db, open_session(db, provider, initialize=False) as client:
+            account = client.cache.account
     instance = uuid4().hex
     config = dict(instance=instance, provider=provider, profile=profiles.active, folder=folder, interval=interval,
                   bodies=bodies, account=account, push_only=push_only)
@@ -286,6 +311,8 @@ def worker(config, *, watch=None):
         if not acquired:
             return
         account = config.pop("account")
+        if account.startswith("imap-account:"):
+            config["provider"] = "yahoo"
         background = config.pop("background", None)
         wake = threading.Event()
         state = dict(**config, identity=account, running=True, pid=os.getpid(), started=time.time(),
@@ -375,7 +402,11 @@ def worker(config, *, watch=None):
 
         # launchd restarts unsuccessful exits. A deliberate stop, including
         # during backoff, must stay stopped regardless of the last error.
-        if background and any(code not in _NEEDS_ACTION for code in failures):
+        needs_action = _NEEDS_ACTION
+        if account.startswith("imap-account:"):
+            needs_action = needs_action | {"tls_failed", "account_conflict", "ambiguous_folder",
+                                           "folder_not_discovered", "stream_unavailable"}
+        if background and any(code not in needs_action for code in failures):
             raise MailError("Background worker failed.", code="worker_error")
 
 

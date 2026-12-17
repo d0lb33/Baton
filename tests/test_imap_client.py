@@ -171,6 +171,27 @@ class ImapTests(unittest.TestCase):
         with self.assertRaises(MailError):
             self.client.list_messages()
 
+    def test_account_wide_server_search_paging(self):
+        from exchange_mail import imap_tools
+        hits = []
+        page = dict(query="receipt", limit=3, detail="full")
+        while True:
+            data = imap_tools.call(self.client, "search_mail", page)
+            self.assertLessEqual(len(data["result"]), 3)
+            hits.extend(data["result"])
+            cursor = data["coverage"]["next_offset"]
+            if cursor is None:
+                break
+            self.assertEqual(cursor, len(hits))
+            self.assertLess(cursor, 16)
+            page["offset"] = cursor
+        self.assertEqual(len(hits), 15)
+        self.assertEqual(len({m["local_id"] for m in hits}), 15)
+        self.assertEqual([m["folder"] for m in hits[:6]], ["inbox"]*3 + ["archive"]*3)
+        self.assertEqual(data["coverage"]["total_count"], 15)
+        self.assertEqual(data["coverage"]["folders_checked"], 5)
+        self.assertFalse(data["coverage"]["partial"])
+
     def test_literal_search(self):
         hits = self.client.search("你好",subject='a"b',unread_only=True,limit=2)
         self.assertEqual(self.peer.calls[-2],("SEARCH","CHARSET","UTF-8","TEXT",'"你好"'.encode(),"SUBJECT",b'"a\\"b"',"UNSEEN"))
@@ -242,3 +263,98 @@ class ImapTests(unittest.TestCase):
         record = client.read(row["local_id"])
         self.assertIn("plain text", record["body"])
         self.assertEqual(connection.sent.count(b'EXAMINE "INBOX"'), 2)
+
+    def test_reference_links_and_attachment_search(self):
+        mail = EmailMessage(policy=policy.SMTP)
+        mail["Subject"] = "Test"
+        mail.set_content("Readable text")
+        mail.add_alternative('<a href="https://example.test/a">Open <b>here</b></a>'
+                             '<a href="javascript:bad()">Unsafe</a><img src="https://example.test/pixel">'
+                             '<script><a href="https://example.test/script">hidden</a></script>',
+                             subtype="html")
+        mail.add_attachment(b"test", maintype="application", subtype="pdf", filename="test.pdf")
+        self.peer.raw = mail.as_bytes()
+        one, = imap_tools.call(self.client, "search_mail", {"folder": "Inbox", "limit": 1,
+                                                             "fields": ["email_id"]})["result"]
+        ref = one["email_id"]
+        self.assertRegex(ref, r"^imap1\.[a-f0-9]{64}\.123\.40$")
+        local = dict(source="local", has_attachments=True)
+        self.assertEqual(imap_tools.call(self.client, "search_mail", local)["result"], [])
+        live = imap_tools.call(self.client, "read_message", {"email_id": ref})["result"]
+        self.assertEqual(live["email_id"], ref)
+        self.assertEqual(live["body"].strip(), "Readable text")
+        self.assertNotIn("links", live)
+        calls = len(self.peer.calls)
+        saved = imap_tools.call(self.client.cache, "read_message",
+                                dict(email_id=ref, source="local", include_links=True))["result"]
+        self.assertEqual(saved["links"], [{"label": "Open here", "url": "https://example.test/a"}])
+        cached, = imap_tools.call(self.client.cache, "search_mail", local)["result"]
+        self.assertEqual(cached["local_id"], one["local_id"])
+        self.assertEqual(calls, len(self.peer.calls))
+
+    def test_html_link_budget(self):
+        html = "".join(f'<a href="mailto:{i}@example.test">mail</a>' for i in range(51))
+        raw = b"Content-Type: text/html\r\n\r\n" + html.encode()
+        data, _ = imap_mime.decode(raw, "key", full=True)
+        self.assertEqual(len(data["links"]), 50)
+        self.assertTrue(data["links_truncated"])
+        self.assertNotIn("mailto:", data["body"])
+
+    def test_received_date_edges_paging_and_cache_parity(self):
+        class Dates(Peer):
+            dates = {10: b"08-Mar-2025 23:59:59 -0600", 20: b"09-Mar-2025 00:00:00 -0600",
+                     30: b"10-Mar-2025 13:59:59 +0900", 40: b"10-Mar-2025 05:00:00 +0000"}
+
+            def uid(self, command, *args):
+                if command == "SEARCH":
+                    self.calls.append((command, *args))
+                    return "OK", [b"10 20 30 40"]
+                if args[1] == "(UID INTERNALDATE)":
+                    self.calls.append((command, *args))
+                    return "OK", [b'%d (INTERNALDATE "%s" UID %d)' % (uid//10, self.dates[uid], uid)
+                                  for uid in map(int, args[0].split(","))]
+                return super().uid(command, *args)
+
+            def _fetch(self, numbers, fields):
+                status, rows = super()._fetch(numbers, fields)
+                for index, row in enumerate(rows):
+                    if isinstance(row, tuple):
+                        prefix, body = row
+                        stamp = self.dates[int(prefix.split()[0])*10]
+                        rows[index] = prefix.replace(b"17-Dec-2025 05:44:00 -0500", stamp), body
+                return status, rows
+
+        peer = Dates()
+        client = ImapClient(self.db, IDENTITY, peer)
+        options = dict(folder="Inbox", received_after="2025-03-09", received_before="2025-03-10",
+                       time_zone="America/Chicago", limit=1, fields=["email_id", "received"])
+        page = imap_tools.call(client, "search_mail", options)
+        self.assertEqual(page["coverage"]["total_count"], 2)
+        self.assertEqual(page["coverage"]["next_offset"], 1)
+        self.assertEqual(page["result"][0]["received"], "2025-03-10T04:59:59Z")
+        self.assertIn(("SEARCH", "SINCE", "08-Mar-2025", "BEFORE", "12-Mar-2025"), peer.calls)
+        tail = imap_tools.call(client, "search_mail", dict(options, offset=1))
+        self.assertEqual(tail["result"][0]["received"], "2025-03-09T06:00:00Z")
+        self.assertIsNone(tail["coverage"]["next_offset"])
+        self.assertEqual(len(client.cache.search()), 2)
+        client.list_messages()
+        cached = imap_tools.call(client.cache, "search_mail", dict(options, source="local", limit=10))
+        self.assertEqual(cached["result"], page["result"] + tail["result"])
+        peer.dates[20] = b"broken date"
+        with self.assertRaises(MailError):
+            imap_tools.call(client, "search_mail", options)
+
+    def test_large_date_filter_only_fetches_edge_timestamps(self):
+        responses = [
+            ("OK", [b" ".join(str(uid).encode() for uid in range(1, 205))]),
+            ("OK", [b" ".join(str(uid).encode() for uid in range(3, 205))]),
+            ("OK", [b'1 (UID 1 INTERNALDATE "31-Dec-2024 23:59:00 +0000")',
+                    b'2 (UID 2 INTERNALDATE " 1-Jan-2025 00:00:00 +0000")']),
+        ]
+        with patch.object(self.peer, "uid", side_effect=responses) as request:
+            rows = self.client.search("invoice", received_after="2025-01-01", time_zone="UTC", offset=203)
+        self.assertEqual(rows, [])
+        self.assertEqual(self.client.total_count, 203)
+        self.assertEqual(request.call_args_list[0].args, ("SEARCH", "TEXT", b'"invoice"', "SINCE", "31-Dec-2024"))
+        self.assertEqual(request.call_args_list[1].args, ("SEARCH", "TEXT", b'"invoice"', "SINCE", "03-Jan-2025"))
+        self.assertEqual(request.call_args_list[2].args, ("FETCH", "1,2", "(UID INTERNALDATE)"))

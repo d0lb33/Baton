@@ -69,13 +69,12 @@ enum Page: String, CaseIterable {
     var identity: String { selected.text("identity") }
     var isYahoo: Bool { selected.text("provider") == "yahoo" }
     func supports(_ destination: Page) -> Bool {
-        !isYahoo || (destination != .sync && destination != .signatures)
+        !identity.isEmpty || (destination != .sync && destination != .signatures)
     }
     var target: Row { ["account":label, "identity":identity] }
     var address: String { selected.text("address", label.isEmpty ? "No account" : label) }
     var health: String {
         if identity.isEmpty { return "Sign in required" }
-        if isYahoo { return "Yahoo · Read only" }
         if report.flag("paused") { return "Paused" }
         let state = report.row("health").text("state")
         if state == "healthy" { return report.row("worker").text("mode") == "streaming" ? "Live sync" : "Connected" }
@@ -134,7 +133,6 @@ enum Page: String, CaseIterable {
         mailShortcut = .all
         label = value
         if !supports(page) { page = .mail }
-        if setup && isYahoo && (step == 2 || step == 3) { step = 1 }
         UserDefaults.standard.set(value, forKey:"selected")
         report = [:]; notice = ""; error = ""; refreshID = UUID()
         Task { await refresh() }
@@ -177,7 +175,6 @@ enum Page: String, CaseIterable {
         }
     }
     func sync(_ op: String) {
-        guard !isYahoo || op == "sync-now" else { return }
         let args = target
         perform(op == "sync-now" ? "Refreshing Inbox…" : "Changing sync…") {
             self.syncingInbox = op == "sync-now"

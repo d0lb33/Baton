@@ -1,5 +1,5 @@
 """Read-only, bounded background work. The push listener owns its own session and DB."""
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 import json
 import time
@@ -11,12 +11,16 @@ from .hx_session import open_session
 
 
 def refresh(db, identity, folder="inbox"):
+    if identity.startswith("imap-account:"):
+        from . import imap_sync, mail_provider
+        with mail_provider.open_imap(db, identity) as client:
+            return imap_sync.refresh(client, folder)
     with open_session(db, "live", expected_account=identity, folder=folder) as client:
         return sync_service.record(client, folder)
 
 
-def sync_now(identity):
-    with closing(connect()) as db:
+def sync_now(identity, *, db=None):
+    with (closing(connect()) if db is None else nullcontext(db)) as db:
         return refresh(db, identity)
 
 
@@ -107,6 +111,9 @@ def maintain(identity, config, report, stop, wake):
     """Keep history resumable without holding up the Inbox notification stream."""
     while not stop.is_set() and not wake.wait(1):
         pass
+    if identity.startswith("imap-account:"):
+        from . import imap_sync
+        return imap_sync.maintain(identity, config, report, stop, wake)
     next_refresh, due, progress, errors, checked = {}, {}, {}, {}, {}
     while not stop.is_set():
         if wake.is_set():

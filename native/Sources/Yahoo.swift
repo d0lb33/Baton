@@ -36,7 +36,7 @@ struct YahooLogin: View {
             Link("How to create an app password",destination:URL(string:"https://help.yahoo.com/kb/account/SLN15241.html")!)
             Divider()
             Hint(reconnect == nil
-                ? "Baton connects read only. This profile stays private until you choose to share it. Mail is cached locally with encryption."
+                ? "Your profile starts private. Choose agent permissions and sync after connecting. Baton encrypts cached mail on this Mac."
                 : "Use the same Yahoo address. Signing in again keeps this profile’s existing sharing settings.")
             Primary(reconnect == nil ? "Connect Yahoo Mail" : "Reconnect Yahoo Mail") { connect() }
                 .disabled(profile.isEmpty || reserved || address.isEmpty || password.clean.isEmpty)
@@ -65,41 +65,6 @@ struct YahooLogin: View {
             }
             onSuccess()
             if m.setup { m.next() } else { m.notice = "Yahoo sign-in complete." }
-        }
-    }
-}
-
-struct YahooAccess: View {
-    @EnvironmentObject var m: Model
-    private var shared: Bool { m.selected.text("access") == "read" }
-    var body: some View {
-        Card {
-            Text(m.address).font(.headline)
-            Label(shared ? "Read-only access" : "Private",systemImage:shared ? "eye" : "lock")
-            Hint("Sharing lets connected AI apps search and read Yahoo mail and inspect attachments. Those apps may send mail content to their AI providers.")
-            Hint("Baton disables file export, message changes, drafts and sending for Yahoo agents. Connected apps can retain any contents they read.")
-            if shared {
-                Hint("Use Accounts → Stop sharing to revoke managed agent access.")
-                if m.setup { Primary("Continue") { m.next() } }
-            } else if m.selected.text("status") == "private" {
-                Primary(m.setup ? "Share read-only access and continue" : "Share read-only access") { grant() }
-            } else {
-                Hint("Review this mailbox in Accounts before changing access.")
-            }
-        }
-    }
-
-    private func grant() {
-        let label = m.label
-        let args = m.target.adding(["previous":m.selected,"aliases":[String](),
-                                    "access":"read","send":false,"downloads":false])
-        m.perform("Saving read-only access…") {
-            _ = try await Bridge.request("permissions",args)
-            try await m.reload(label)
-            guard m.label == label, m.isYahoo, shared else {
-                throw Problem("Couldn’t verify the new permissions. Review Agent access.")
-            }
-            if m.setup { m.next() } else { m.notice = "Read-only access saved." }
         }
     }
 }

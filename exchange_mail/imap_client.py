@@ -1,42 +1,20 @@
-"""Read-only IMAP session. EXAMINE and BODY.PEEK never change message flags."""
+"""Direct IMAP session. EXAMINE and BODY.PEEK never change message flags."""
 import base64
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import re
 
-from . import MailError, imap_mime
+from . import MailError, compose, hx_search, imap_mime
 from .cache import Mailbox
+from .imap_actions import ImapActions, keywords, parse_reference, reference
+from .imap_wire import _data, _invalid, _number, _quote
 
 MAX_MESSAGE = 24 * 1024 * 1024
-_HEADERS = "(DATE FROM TO CC BCC REPLY-TO SUBJECT MESSAGE-ID)"
+_HEADERS = "(DATE FROM TO CC BCC REPLY-TO SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO)"
 _ROLES = {b"\\sent": "sentitems", b"\\drafts": "drafts", b"\\archive": "archive",
-          b"\\junk": "junk", b"\\trash": "deleteditems", b"\\all": "allmail"}
-
-
-def _invalid():
-    return MailError("Unexpected IMAP response. Refresh the folder.", code="imap_invalid_response")
-
-
-def _data(response):
-    status, rows = response
-    if status != "OK":
-        raise MailError("The IMAP server could not complete the request.", code="imap_request_failed")
-    if not isinstance(rows, list):
-        raise _invalid()
-    return rows
-
-
-def _number(raw, minimum=1):
-    if not isinstance(raw, bytes) or not re.fullmatch(rb"[0-9]{1,10}", raw) or not minimum <= int(raw) < 2**32:
-        raise _invalid()
-    return int(raw)
-
-
-def _quote(raw):
-    if not raw or re.search(rb"[\x00-\x1f\x7f]", raw):
-        raise MailError("Invalid IMAP name or search term.", code="invalid_argument")
-    return b'"' + raw.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
+          b"\\junk": "junk", b"\\trash": "deleteditems", b"\\all": "allmail",
+          b"\\flagged": "flagged", b"\\important": "important"}
 
 
 def _display(raw):
@@ -74,8 +52,14 @@ def _folder(row, identity):
     role = "inbox" if raw.lower() == b"inbox" else next((_ROLES[f] for f in flags if f in _ROLES), None)
     digest = sha256(identity.encode() + b"\0" + raw).hexdigest()
     meta = dict(folder_id="imap-folder:" + digest, folder=role or path, display_name=parts[-1], path=path,
-                delimiter=delim, selectable=b"\\noselect" not in flags and b"\\nonexistent" not in flags)
+                delimiter=delim, special_use=role, selectable=b"\\noselect" not in flags and b"\\nonexistent" not in flags)
     return raw, meta
+
+
+def _with_reference(msg):
+    # Derive the reference on output, including after moves or folder renames.
+    msg.update(reference(dict(id=msg["local_id"], folder=msg["folder_id"], remote_id=msg["id"])))
+    return msg
 
 
 class ImapMailbox(Mailbox):
@@ -100,8 +84,9 @@ class ImapMailbox(Mailbox):
 
     def resolve_folder(self, folder):
         name = folder.casefold()
-        matches = [r for r in self._directory()
-                   if name in {r[k].casefold() for k in ("folder", "folder_id", "path")}]
+        # An ID must never resolve against a sender-controlled display path.
+        fields = ("folder_id",) if re.fullmatch(r"imap-folder:[0-9a-f]{64}", name) else ("folder", "path")
+        matches = [r for r in self._directory() if name in {r[k].casefold() for k in fields}]
         if len(matches) > 1:
             raise MailError("Several folders match. Use a folder ID.", code="ambiguous_folder")
         if not matches or not matches[0]["selectable"]:
@@ -117,16 +102,26 @@ class ImapMailbox(Mailbox):
             if options.get("local_ids") is not None:
                 ids.intersection_update(options["local_ids"])
             options["local_ids"] = ids
-        return super().search(query=query, folder=scope, **options)
+        return [_with_reference(m) for m in super().search(query=query, folder=scope, **options)]
+
+    def reference(self, local):
+        return reference(self._row(local))
 
     def read(self, local):
+        if isinstance(local, str):
+            fid, epoch, uid = parse_reference(local)
+            row = self.db.execute("SELECT id FROM messages WHERE account=? AND remote_id=?",
+                                  (self.account, f"{fid}:{epoch}:{uid}")).fetchone()
+            if not row:
+                raise MailError("Message unavailable locally. Try a live read.", code="message_not_found")
+            local = row[0]
         msg = super().read(local)
         if msg.get("attachments"):
             cached = {row[0] for row in self.db.execute(
                 "SELECT attachment FROM files WHERE message=?", (local,))}
             for attachment in msg["attachments"]:
                 attachment["cached"] = attachment["id"] in cached
-        return msg
+        return _with_reference(msg)
 
     def read_attachment(self, local, attachment_id, *, offset=0, limit=32768):
         if type(offset) is not int or type(limit) is not int or not 1 <= limit <= 65536 or not 0 <= offset < 2**63-1:
@@ -144,6 +139,36 @@ class ImapMailbox(Mailbox):
                     data_base64=base64.b64encode(part or b"").decode("ascii"))
 
 
+_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def _internal_date(metadata):
+    # IMAP always uses English month names, even with a non-English system locale.
+    match = re.search(rb'INTERNALDATE " *(\d{1,2})-([A-Za-z]{3})-(\d{4} [\d:]{8} [+-]\d{4})"', metadata, re.I)
+    if match:
+        try:
+            month = _MONTHS.index(match[2].decode().title()) + 1
+            instant = datetime.strptime(f"{int(match[1])}-{month}-{match[3].decode()}", "%d-%m-%Y %H:%M:%S %z")
+            return instant.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        except (ValueError, OverflowError):
+            pass
+    return ""
+
+
+def _day_criteria(begin, end):
+    criteria = []
+    for field, day in (("SINCE", begin), ("BEFORE", end)):
+        if day:
+            criteria.extend((field, f"{day.day:02}-{_MONTHS[day.month-1]}-{day.year:04}"))
+    return criteria
+
+
+def _within(value, low, high):
+    if not value:
+        raise MailError("An IMAP receipt date could not be verified.", code="imap_invalid_response")
+    return (not low or value[:19] >= low) and (not high or value[:19] < high)
+
+
 def _records(rows):
     """imaplib returns a (prefix, literal) pair followed by the closing line."""
     for index, row in enumerate(rows):
@@ -159,18 +184,11 @@ def _records(rows):
         size = re.search(rb"\bRFC822\.SIZE (\d+)\b", metadata, re.I)
         if not seq or len(uids) != 1 or not flags or not size or not isinstance(body, bytes):
             raise _invalid()
-        date = re.search(rb'INTERNALDATE "([^"]+)"', metadata, re.I)
-        received = ""
-        if date:
-            try:
-                instant = datetime.strptime(date[1].decode("ascii").strip(), "%d-%b-%Y %H:%M:%S %z")
-                received = instant.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-            except (ValueError, OverflowError):
-                pass
+        received = _internal_date(metadata)
         yield _number(seq[1]), _number(uids[0]), flags[1].lower().split(), _number(size[1], 0), received, body
 
 
-class ImapClient:
+class ImapClient(ImapActions):
     """Caller owns the authenticated connection and database lifetime."""
     def __init__(self, db, identity, connection):
         self.cache = ImapMailbox(db, identity)
@@ -178,6 +196,16 @@ class ImapClient:
         self._folders = {}
         self.total_count = self.next_offset = None
         self._parts = {}
+        self._capabilities = None
+
+    def capabilities(self):
+        """Pre-login capabilities cached by imaplib can differ from authenticated ones."""
+        if self._capabilities is None:
+            rows = _data(self.connection.capability())
+            if not rows or not all(isinstance(row, bytes) for row in rows):
+                raise _invalid()
+            self._capabilities = frozenset(token.upper() for row in rows for token in row.split())
+        return self._capabilities
 
     def folders(self):
         rows = _data(self.connection.list())
@@ -196,16 +224,16 @@ class ImapClient:
         self._folders = found
         return self.cache.folders()
 
-    def _select(self, folder):
+    def _select(self, folder, *, readonly=True):
         if not self._folders:
             self.folders()
         fid = self.cache.resolve_folder(folder)
         if fid not in self._folders:
             raise _invalid()
         name, meta = self._folders[fid]
-        counts = _data(self.connection.select(_quote(name), readonly=True))
+        counts = _data(self.connection.select(_quote(name), readonly=readonly))
         _, epoch = self.connection.response("UIDVALIDITY")
-        if not counts or not epoch:
+        if len(counts) != 1 or not epoch or len(epoch) != 1:
             raise _invalid()
         return meta, _number(epoch[0]), _number(counts[0], 0)
 
@@ -228,14 +256,62 @@ class ImapClient:
             if full:
                 self._parts = parts
         msg.update(id=key, change_key=key, folder=meta["folder"], folder_id=fid, folder_path=meta["path"],
-                   received=received or msg.get("sent", ""), size=size, is_read=b"\\seen" in flags,
-                   is_draft=b"\\draft" in flags, is_replied=b"\\answered" in flags, flagged=b"\\flagged" in flags)
+                   received=received or msg.get("received", ""), size=size, is_read=b"\\seen" in flags,
+                   is_draft=b"\\draft" in flags or meta.get("special_use") == "drafts",
+                   is_replied=b"\\answered" in flags, flagged=b"\\flagged" in flags)
+        msg["categories"] = keywords(flags)
+        if full and msg["is_draft"]:
+            msg["body"] = compose.normalized(msg["body"]).strip()
+            msg["draft_revision"] = imap_mime.revision(key, body)
+        if not msg["is_draft"]:
+            msg.pop("draft_revision", None)
         return self.cache._store(fid, msg, full=full or "body" in msg)
 
     def list_messages(self, folder="inbox", limit=20, offset=0):
         return self.search(folder=folder, limit=limit, offset=offset)
 
-    def search(self, query="", *, folder="inbox", sender="", subject="", unread_only=False, limit=20, offset=0):
+    def _search_uids(self, criteria):
+        matches = _data(self.connection.uid("SEARCH", *criteria))
+        if len(matches) != 1 or not isinstance(matches[0], bytes):
+            raise _invalid()
+        return {_number(s) for s in matches[0].split()}
+
+    def _dated_uids(self, criteria, low, high):
+        """IMAP SEARCH uses calendar days without offsets. Verify edge instants before paging."""
+        try:
+            start = date.fromisoformat(low[:10]) if low else None
+            end = date.fromisoformat(high[:10]) if high else None
+            # Include every possible source UTC offset. Only interior days are
+            # guaranteed to lie inside the requested UTC half-open interval.
+            outer = _day_criteria(start and start - timedelta(days=1), end and end + timedelta(days=2))
+            first = start and start + timedelta(days=2)
+            last = end and end - timedelta(days=1)
+        except OverflowError:
+            raise MailError("Dates exceed the IMAP range.", code="invalid_arguments") from None
+        candidates = self._search_uids(criteria + outer)
+        verified = set()
+        if len(candidates) > 200 and (not first or not last or first < last):
+            verified = candidates & self._search_uids(criteria + _day_criteria(first, last))
+        edges = sorted(candidates - verified)
+        for i in range(0, len(edges), 200):
+            group = edges[i:i+200]
+            rows = _data(self.connection.uid("FETCH", ",".join(map(str, group)), "(UID INTERNALDATE)"))
+            missing = set(group)
+            for row in rows:
+                if not isinstance(row, bytes) or b"INTERNALDATE" not in row.upper():
+                    continue
+                ids = re.findall(rb"\bUID ([0-9]+)\b", row, re.I)
+                if len(ids) != 1 or (uid := _number(ids[0])) not in missing:
+                    raise _invalid()
+                missing.remove(uid)
+                if _within(_internal_date(row), low, high):
+                    verified.add(uid)
+            if missing:
+                raise MailError("The mailbox changed during search. Refresh the folder.", code="imap_page_changed")
+        return verified
+
+    def search(self, query="", *, folder="inbox", sender="", subject="", unread_only=False, limit=20,
+               offset=0, received_after="", received_before="", time_zone="local"):
         """Use a bounded FETCH window; literal single-folder SEARCH returns UIDs."""
         if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise MailError("Choose 1–100 messages and a nonnegative offset.", code="invalid_page")
@@ -245,23 +321,23 @@ class ImapClient:
                 criteria.extend((field, _quote(text.encode("utf-8"))))
         if unread_only:
             criteria.append("UNSEEN")
+        low, high = hx_search.bounds(received_after, received_before, time_zone)
+        by_uid = bool(criteria or low or high)
         meta, epoch, count = self._select(folder)
         self.next_offset = None
-        if criteria:
+        if by_uid:
             # uid() passes tokens through verbatim, unlike imaplib.search().
             if not all(term.isascii() for term in criteria):
                 criteria = ["CHARSET", "UTF-8", *criteria]
-            matches = _data(self.connection.uid("SEARCH", *criteria))
-            if not matches or len(matches) != 1 or not isinstance(matches[0], bytes):
-                raise _invalid()
-            uids = sorted({_number(s) for s in matches[0].split()}, reverse=True)
+            candidates = self._dated_uids(criteria, low, high) if low or high else self._search_uids(criteria)
+            uids = sorted(candidates, reverse=True)
             count = len(uids)
         self.total_count = count
         if offset >= count:
             return []
         fields = f"(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS {_HEADERS}]<0.32768>)"
         end = min(offset + limit, count)
-        if criteria:
+        if by_uid:
             wanted = uids[offset:end]
             rows = _data(self.connection.uid("FETCH", ",".join(map(str, wanted)), fields))
         else:
@@ -269,7 +345,9 @@ class ImapClient:
             rows = _data(self.connection.fetch(f"{wanted[-1]}:{wanted[0]}", fields))
         records = {}
         for item in _records(rows):
-            index = item[1] if criteria else item[0]
+            if (low or high) and not _within(item[4], low, high):
+                raise _invalid()
+            index = item[1] if by_uid else item[0]
             if index not in wanted or index in records:
                 raise _invalid()
             records[index] = item
@@ -282,25 +360,34 @@ class ImapClient:
         self.next_offset = end if end < count else None
         return [by_id[n] for n in ids]
 
-    def read(self, local):
-        row = self.cache._row(local)
-        fid, epoch, uid = row["remote_id"].rsplit(":", 2)
-        if fid != row["folder"] or not re.fullmatch(r"imap-folder:[0-9a-f]{64}", fid):
-            raise _invalid()
-        uid = _number(uid.encode())
-        meta, actual, _ = self._select(fid)
-        if str(actual) != epoch:
+    def _live_record(self, local, *, full=False, readonly=True):
+        if isinstance(local, str):
+            fid, epoch, uid = parse_reference(local)
+        else:
+            row = self.cache._row(local)
+            fid, epoch, uid = parse_reference(reference(row)["email_id"])
+        meta, actual, _ = self._select(fid, readonly=readonly)
+        if actual != epoch:
             raise MailError("Folder identity changed. List messages again.", code="imap_stale_reference")
-        fields = f"(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[]<0.{MAX_MESSAGE + 1}>)"
+        record = self._fetch_one(uid, full=full)
+        with self.cache.db:
+            saved = self._store(meta, actual, record, full=full)
+            if not isinstance(local, str) and saved != local:
+                raise _invalid()
+            return self.cache.read(saved), record
+
+    def _fetch_one(self, uid, *, full=False):
+        body = f"[]<0.{MAX_MESSAGE + 1}>" if full else f"[HEADER.FIELDS {_HEADERS}]<0.32768>"
+        fields = f"(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK{body})"
         records = list(_records(_data(self.connection.uid("FETCH", str(uid), fields))))
         if not records:
             raise MailError("This message is no longer in the folder.", code="message_not_found")
         if len(records) != 1 or records[0][1] != uid:
             raise _invalid()
-        with self.cache.db:
-            if self._store(meta, actual, records[0], full=True) != local:
-                raise _invalid()
-        return self.cache.read(local)
+        return records[0]
+
+    def read(self, local):
+        return self._live_record(local, full=True)[0]
 
     def attachments(self, local):
         if "attachments" not in self.cache.read(local):

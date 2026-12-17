@@ -86,22 +86,36 @@ def sync_action(identity, op, data):
         sync_settings.apply(identity, config)
         paused.unlink(missing_ok=True)
     elif op == "sync-now":
-        background.sync_now(identity)
+        if identity.startswith("imap-account:"):
+            with closing(connect()) as db:
+                background.sync_now(identity, db=db)
+        else:
+            background.sync_now(identity)
     else:
-        result = sync_settings.status(identity, include_totals=op == "storage")
-        if not current and paused.is_file():
-            saved = storage.read_json(paused)
-            if saved.get("identity") == identity:
-                result.update(paused=True, settings=saved)
         with closing(connect()) as db:
-            counts = db.execute("""
-                SELECT folder, count(*), sum(json_type(summary, '$.is_read')='false')
-                FROM messages WHERE account=? AND folder IN ('inbox','drafts') GROUP BY folder
-            """, (identity,))
+            result = sync_settings.status(identity, include_totals=op == "storage", db=db)
+            result.update(inbox=0, unread=0)
+            if identity.startswith("imap-account:"):
+                counts = db.execute("""
+                    SELECT json_extract(f.metadata, '$.special_use') AS role, count(*),
+                           sum(json_type(m.summary, '$.is_read')='false')
+                    FROM hx_folders f JOIN messages m ON m.account=f.account AND m.folder=f.folder_id
+                    WHERE f.account=? AND json_extract(f.metadata, '$.special_use') IN ('inbox','drafts')
+                    GROUP BY role
+                """, (identity,))
+            else:
+                counts = db.execute("""
+                    SELECT folder, count(*), sum(json_type(summary, '$.is_read')='false')
+                    FROM messages WHERE account=? AND folder IN ('inbox','drafts') GROUP BY folder
+                """, (identity,))
             for folder, total, unread in counts:
                 result[folder] = total
                 if folder == "inbox":
                     result["unread"] = unread or 0
+        if not current and paused.is_file():
+            saved = storage.read_json(paused)
+            if saved.get("identity") == identity:
+                result.update(paused=True, settings=saved)
         return result
     return {}
 
@@ -151,12 +165,6 @@ def yahoo_mailbox(identity, op, data):
     """Polling the tray and browsing cached messages must never open a network connection."""
     with closing(connect()) as db:
         box = ImapMailbox(db, identity)
-        if op in ("status", "storage"):
-            total, unread = db.execute("""
-                SELECT count(*), sum(json_type(summary, '$.is_read')='false')
-                FROM messages WHERE account=? AND json_extract(summary, '$.folder')='inbox'
-            """, (identity,)).fetchone()
-            return dict(inbox=total, unread=unread or 0, settings={"mode": "on_demand"}, cache=box.status())
         if op == "folders":
             return {"folders": box.folders()}
         if op == "search":
@@ -175,13 +183,19 @@ def yahoo_mailbox(identity, op, data):
             else:
                 content = box.download(local, key)
             return dict(bytes=base64.b64encode(content).decode())
-        if op in ("sync-now", "fetch"):
+        if op == "fetch":
+            from .imap_drafts import ImapDrafts
             with mail_provider.open_imap(db, identity) as client:
-                if op == "fetch":
-                    return client.read(data["local_id"])
-                client.list_messages("inbox", limit=20)
-                return {}
-    raise MailError("Yahoo supports on-demand reads only.", code="tool_unavailable")
+                preview = ImapDrafts(client, managed.current()[1])
+                raw = preview.formatted(data["local_id"])
+                return {**box.read(data["local_id"]), **desktop_review.preview(
+                    raw["html"], desktop_review.inline_images(raw, preview._download))}
+        if op == "edit":
+            return mail_provider.imap_call(identity, "update_draft", dict(
+                local_id=data["local_id"], expected_subject=data["expected_subject"],
+                expected_revision=data["revision"], subject=data["subject"], body=data["body"],
+                preserve_quote=data["quote"] is True), access="drafts")["result"]
+    raise MailError("Unsupported Yahoo mailbox action.", code="tool_unavailable")
 
 
 def dispatch(data):
@@ -252,8 +266,6 @@ def dispatch(data):
                           data["downloads"] is True, reviewed=record)
             return {}
 
-        if identity.startswith("imap-account:"):
-            return yahoo_mailbox(identity, op, data)
         if op in ("sync-settings", "pause", "resume", "sync-now", "status", "storage"):
             return sync_action(identity, op, data)
         if op == "signatures":
@@ -263,6 +275,8 @@ def dispatch(data):
                 raise MailError("Select a signature.")
             signatures.change(identity, data["slot"], data.get("entry"))
             return signatures.load(identity)
+        if identity.startswith("imap-account:"):
+            return yahoo_mailbox(identity, op, data)
         return mailbox(identity, op, data)
 
 

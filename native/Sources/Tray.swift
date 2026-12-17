@@ -54,7 +54,7 @@ struct Tray: View {
                             }
                         Text(syncing ? "Syncing Inbox…" : m.health).fontWeight(.medium)
                         Spacer()
-                        Text(m.isYahoo ? "On demand" : m.checked).foregroundStyle(.secondary)
+                        Text(m.checked).foregroundStyle(.secondary)
                     }.font(.caption).padding(.horizontal,8).padding(.vertical,3)
                 }
             }
@@ -77,9 +77,7 @@ struct Tray: View {
                         Divider().padding(.vertical,5)
                         Group {
                             link(m.isYahoo ? "Refresh Inbox" : "Sync Inbox now","arrow.clockwise") { m.sync("sync-now") }
-                            if m.isYahoo {
-                                Text("Refresh loads the latest 20 summaries.").font(.caption).foregroundStyle(.secondary)
-                            } else if m.report.flag("paused") { link("Resume sync","play") { m.sync("resume") } }
+                            if m.report.flag("paused") { link("Resume sync","play") { m.sync("resume") } }
                             else if m.report.row("settings").text("mode","on_demand") != "on_demand" {
                                 link("Pause sync","pause") { m.sync("pause") }
                             } else {
@@ -113,8 +111,7 @@ struct Tray: View {
         HStack(spacing:0) {
             counter(m.isYahoo ? "Cached unread" : "Unread in Inbox","unread",.unread)
             Rectangle().fill(.white.opacity(0.24)).frame(width:1,height:38)
-            if m.isYahoo { counter("Cached Inbox","inbox",.inbox) }
-            else { counter("Drafts","drafts",.drafts) }
+            counter("Drafts","drafts",.drafts)
             Spacer(minLength:60)
         }.padding(.horizontal,3).frame(height:91)
             .background { Flight(pointer:m.trayPointer, active:active, syncing:syncing) }

@@ -16,9 +16,15 @@ It does not add an Hx command. Keep device policy and sign-in in the provider.
 
 Baton routes Yahoo accounts separately through [mail_provider.py](../exchange_mail/mail_provider.py),
 [imap_tools.py](../exchange_mail/imap_tools.py) and [imap_client.py](../exchange_mail/imap_client.py).
-Yahoo operations do not use Hx or add Hx command numbers. For offline
-tests see `tests/test_imap_client.py`, `tests/test_imap_tools.py` and
-`tests/test_yahoo.py`.
+Yahoo operations have no Hx command numbers. Start with
+[capabilities and routing](../exchange_mail/imap_operations.py). Check
+[mailbox mutations](../exchange_mail/imap_actions.py), [draft replacements](../exchange_mail/imap_drafts.py),
+[approval and submission reservations](../exchange_mail/imap_delivery.py),
+[SMTP](../exchange_mail/imap_smtp.py) and [sync](../exchange_mail/imap_sync.py).
+Use `tests/test_imap*.py` and `tests/test_yahoo*.py` for offline peers and
+cross-interface tests. Keep the account, folder, UIDVALIDITY and UID bound
+together. Test SMTP with a fake server first. Never use a capture or
+unattended approval to submit a message.
 
 ## Request path
 

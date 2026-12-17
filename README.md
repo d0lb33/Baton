@@ -1,7 +1,7 @@
 # Baton for Mac · 1.1 beta
 
 Baton is the new name for Exchange Mail. This development branch adds
-**read-only Yahoo Mail and Ymail** alongside Outlook. The stable 1.0
+**Yahoo Mail and Ymail** alongside Outlook. The stable 1.0
 download below still uses the Exchange Mail name and supports Outlook only.
 
 ## Try Yahoo in the beta
@@ -31,20 +31,96 @@ on this Mac, connect the profile, then use the same account for every call.
 ./mail --account personal --offline search 'receipt'
 ```
 
-Use the returned message numbers with `read`, `attachments` and `download`.
-The CLI and app can save selected files. The multi-account MCP server can
-read attachment contents in pages. It cannot export Yahoo files to disk.
-Live searches use literal text in one folder. Use `--from`, `--subject`
-and `--unread` for filters. Offline results cover only cached content.
-A full read is limited to 24 MiB including the encoded attachments.
+### Read and search Yahoo
 
-**Sharing is optional.** A connected Yahoo profile is private until you
-choose **Share read-only access** in Baton or confirm
-`./mail --account personal yahoo share` locally. All managed AI apps then
-have read access, including attachment contents. Ask an agent to call
-`list_accounts` and use the tools advertised for that profile. Pair each
-`local_id` with its account. Yahoo currently has on-demand reads only.
-Drafts, sending, message changes and background sync remain Outlook features.
+Use the returned message numbers with `read`, `read-many`, `attachments`,
+`download` and `thread`. Reads preserve the unread flag. Keep each
+`local_id` with its account. The optional `email_id` is bound to the
+profile, folder and UID. Refresh it after a move or folder rename.
+Thread lookup uses cached Message-ID and References headers.
+
+Live search uses literal text. Combine `--from`, `--subject`, `--unread`,
+`--after`, `--before` and `--time-zone` as needed. All-folder search starts
+with Inbox, Archive and Sent, then visits the other selectable folders
+in path order, including Trash and Spam. Results use descending UID within
+each folder. Use `--folder` when you know it. Follow `coverage.next_offset`
+in JSON. Offline searches cover cached content only. The
+`--has-attachments` filter requires local search and known MIME details.
+A full message including encoded attachments is limited to 24 MiB.
+
+### Compose and send
+
+These examples use a placeholder address and message number. Substitute
+your own values. Use a new request ID for each distinct draft.
+
+```sh
+./mail --account personal --allow-writes draft --request-id note-1 --to person@example.org --subject Note --markdown --body 'A **short** note.'
+./mail --account personal reply 42 --all --preview
+./mail --account personal --allow-writes reply 42 --all --request-id reply-1 --body 'Thank you!'
+./mail --account personal drafts
+```
+
+Repeat `--attach FILE` on draft or reply to save files together with the
+message. Set separate signatures for new messages and replies in Baton.
+Use `--markdown`, `--body-format html` or plain text. Editing or changing
+attachments saves and verifies a replacement before removing the previous
+draft. **Use the newest local ID and draft revision** from the result.
+
+```sh
+./mail --account personal --allow-writes --allow-send send-draft DRAFT_ID --expected-revision REVISION
+```
+
+Review the sender, all recipients, links, attachments and text before
+approving. An edit requires a new review. Baton refuses MIME it cannot
+safely reconstruct. If delivery is uncertain, check Sent and the recipient
+before any further action. Never blindly retry a send. A draft cleanup
+warning after SMTP acceptance does not mean the email failed.
+
+### Background sync
+
+Run `./mail --account personal sync-settings` to choose on-demand access,
+background Inbox sync or additional folders. Background sync starts at
+login and can cache bodies and attachments. For a temporary listener use
+`./mail --account personal watch --live` and stop with Ctrl-C. Manual
+workers use `daemon start`, `daemon status` and `daemon stop` on that profile.
+
+Baton listens using IMAP IDLE. During quiet periods it checks available
+change counters about every 15 seconds. It reconciles the latest 20
+summaries on a notification, counter change, reconnect or after about
+90 seconds. Additional folders refresh about every 90 seconds. If IDLE
+is unavailable, the listener falls back to polling. `--push-only`
+disables fallback polling and counter checks, keeping periodic renewal.
+`changes` reports entries, updates and exits from the recent window.
+Leaving that window does not prove deletion. Delivery can be delayed.
+
+```sh
+./mail --account personal sync --limit 20 --attachments
+./mail --account personal mirror --folder all --max-requests 50
+./mail --account personal mirror --folder all --status
+```
+
+Repeat the mirror command to continue. Omit the budget to run until
+caught up. Yahoo budgets count messages allocated to batches. Add
+`--attachments` for file contents or `--summaries-only` for headers.
+Each folder, date range and download mode has its own checkpoint.
+History can use significant disk space. Mirror dates use the IMAP server day.
+
+### Give agents access
+
+**Sharing is optional.** New profiles are private. Use **Agent access**
+in Baton or `./mail --account personal manage connect` to choose read,
+draft or mail management access. Sending always needs a separate grant
+and approval for each message. Disk export has its own switch.
+`./mail --account personal yahoo share` is the read-only shortcut.
+Run `./mail --account personal permissions` to review an existing grant.
+
+Use the shared, managed MCP server. Start with `list_accounts` and use the
+canonical label on each call. Check the account's tools before writing.
+Use `preview_reply`, `create_reply_draft` and `send_draft` with the latest
+`local_id` and `expected_revision`. For file reuse try `attach_from_message`.
+Management includes bulk moves, flags, read state, custom folders and
+confirmed moves to Trash. Yahoo keywords depend on the folder's writable
+flags. Outlook color catalogs and query syntax are Exchange-specific.
 
 Use `./mail --account personal yahoo unshare` to revoke managed access.
 This keeps the encrypted login and cache. To rotate the app password, run

@@ -22,6 +22,8 @@ def health(config, worker, now):
     # Push can be silent until the 600 second transport timeout. Do not
     # interpret a lack of new mail as proof that the session has failed.
     limit = 900 if mode == "streaming" else max(120, 3 * worker.get("interval", 30))
+    if mode == "streaming" and worker.get("provider") == "yahoo":
+        limit = 240
     uptime = now - worker.get("started", now)
     if age is None or mode in ("connecting", "starting"):
         if uptime < 120 and (age is None or age < 120):
@@ -81,11 +83,15 @@ def progress(box, folder, now):
 
 
 def _connection(worker):
+    yahoo = worker.get("provider") == "yahoo"
+    push = "IMAP IDLE" if yahoo else "Exchange Push"
+    if yahoo and not worker.get("push_only") and worker.get("counter_checks"):
+        push += " + change checks"
     if not worker.get("running"):
         return "Stopped", "Offline"
     mode = worker.get("mode")
     if mode == "streaming":
-        return "🟢 Connected", "Exchange Push"
+        return "🟢 Connected", push
     if mode == "polling":
         interval = worker.get("interval")
         return "Running", "Polling" + (f" every {interval} seconds" if interval else "")
@@ -93,8 +99,8 @@ def _connection(worker):
         delay = worker.get("retry_in")
         return "Reconnecting", f"Retry delay {delay} seconds" if delay else "Retrying"
     if mode == "connecting":
-        return "Connecting", "Exchange Push"
-    return "Starting", "Waiting for Exchange"
+        return "Connecting", push
+    return "Starting", "Waiting for Yahoo" if yahoo else "Waiting for Exchange"
 
 
 def _history(job):

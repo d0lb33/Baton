@@ -25,15 +25,20 @@ class ImapToolsTests(unittest.TestCase):
             ("create_draft", {}), ("set_read_state", {"local_id": 17, "is_read": True}),
             ("download_attachments", {"local_id": 17}), ("read_message", {"local_id": True}),
             ("read_message", {"email_id": "hx1.AA." + "A"*22}), ("read_message", {"local_id": 1, "bad": 0}),
-            ("read_message", {"local_id": 1, "include_links": True}),
+            ("read_message", {"local_id": 1, "include_links": 1}), ("read_message", {}),
+            ("read_message", {"local_id": 1, "email_id": "imap1." + "a"*64 + ".3.4"}),
+            ("read_message", {"email_id": "imap1." + "a"*64 + ".3.4294967296"}),
             ("list_messages", {"include_replies": True}), ("list_messages", {"limit": 101}),
             ("list_messages", {"folder": "  "}), ("read_messages", {"local_ids": [1, 1]}),
             ("read_messages", {"local_ids": [1], "limit": 4097}),
             ("read_attachment", {"local_id": 1, "attachment_id": "hx-file:" + "a"*64}),
             ("read_attachment", {"local_id": 1, "attachment_id": self.file_id, "offset": -1}),
-            ("search_mail", {"query": "invoice"}), ("search_mail", {"folder": "all"}),
+            ("search_mail", {"folder": "  "}),
             ("search_mail", {"folder": "Inbox", "deep": True}),
-            ("search_mail", {"folder": "Inbox", "received_after": "2026-06-01"}),
+            ("search_mail", {"folder": "Inbox", "received_after": "2026-06-31"}),
+            ("search_mail", {"folder": "Inbox", "has_attachments": True}),
+            ("search_mail", {"folder": "Inbox", "time_zone": "No/Such_Zone"}),
+            ("search_mail", {"folder": "Inbox", "received_after": "2026-06-02", "received_before": "2026-06-01"}),
             ("search_mail", {"folder": "Inbox", "fields": ["body"]}),
         ):
             with self.subTest(name=name, args=args), self.assertRaises(MailError):
@@ -126,3 +131,32 @@ class ImapToolsTests(unittest.TestCase):
         response = self.tool("read_attachment", local_id=17, attachment_id=file["id"], limit=1)
         self.client.read_attachment.assert_called_once_with(17, self.file_id, offset=0, limit=1)
         self.assertEqual(response["result"]["next_offset"], 1)
+
+    def test_email_id_and_links_live_and_local(self):
+        ref = "imap1." + "a"*64 + ".123.5"
+        data = dict(self.row, email_id=ref, body="Hi", links=[{"url": "https://example.test"}])
+        self.client.read.return_value = self.cache.read.return_value = data
+        live = self.tool("read_message", email_id=ref, include_links=True)["result"]
+        self.assertEqual(live["links"], data["links"])
+        self.assertEqual(live["email_id"], ref)
+        self.client.read.assert_called_once_with(ref)
+        cached = self.tool("read_message", email_id=ref, source="local")["result"]
+        self.cache.read.assert_called_once_with(ref)
+        self.assertNotIn("links", cached)
+        full, = self.tool("read_messages", local_ids=[17], detail="full", include_links=True)["result"]
+        self.assertEqual(full["email_id"], ref)
+        self.assertEqual(full["links"], data["links"])
+
+    def test_search_dates_and_local_attachments(self):
+        self.client.search.return_value = []
+        dates = dict(received_after="2025-11-02", received_before="2025-11-03", time_zone="America/Chicago")
+        live = self.tool("search_mail", folder="Archive", **dates)
+        self.assertEqual(live["coverage"]["time_zone"], dates["time_zone"])
+        for key, expected in dates.items():
+            self.assertEqual(self.client.search.call_args.kwargs[key], expected)
+        self.cache.search.return_value = []
+        local = self.tool("search_mail", source="local", has_attachments=True, **dates)
+        self.assertIn("known_attachments_only", local["coverage"]["incomplete_reasons"])
+        self.assertTrue(self.cache.search.call_args.kwargs["has_attachments"])
+        for key, expected in dates.items():
+            self.assertEqual(self.cache.search.call_args.kwargs[key], expected)

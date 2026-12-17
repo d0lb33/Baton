@@ -1269,3 +1269,27 @@ establishes no claim about how Outlook itself connects to Yahoo. A synthetic
 IMAP peer exercises folder discovery, paging, reads, attachments and literal
 search. No Hx wire changes were made. The next live check is an opt-in,
 read-only comparison of folder and message counts and unchanged read flags.
+
+## 2026-12-17 · Baton Yahoo live checks
+
+These are direct Yahoo IMAP and SMTP observations, independent of Hx.
+A saved private profile worked across CLI processes. The Drafts folder
+kept a saved item without the Draft flag and Yahoo added headers. Validate
+the special-use folder, UID mapping, recipients, thread, body and files
+before accepting a normalized readback. A draft edit produced a new UID.
+
+Two approved self-addressed SMTP deliveries appeared in Inbox and Sent,
+with no matching draft remaining. The second retained its reply parent
+and its attachment matched byte for byte. Reads left both unread.
+Reference lookup, cached thread grouping, date filtering and cross-folder
+server search found the expected test messages. A bounded history scan
+resumed at the previous checkpoint.
+
+[Yahoo documents IDLE](https://senders.yahooinc.com/developer/documentation/)
+for arrivals and updates. Both read-only and writable folder selections
+accepted IDLE. These tests did not demonstrate prompt unsolicited delivery.
+A quiet renewal found a new reply. The change counter path caught a test
+star change on the second check. The star and unread status were restored.
+Count these separately from push notifications. A manual worker connected
+and stopped. The next live check should time independent external delivery
+while the listener runs. Never infer a permanent deletion from a window exit.

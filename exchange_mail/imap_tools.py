@@ -1,7 +1,8 @@
 """Read-only IMAP operations shared by the CLI and MCP account dispatcher."""
 from copy import deepcopy
 
-from . import MailError, bulk, result_view
+from . import MailError, bulk, hx_search, result_view
+from .imap_actions import REFERENCE_PATTERN, parse_reference
 from .imap_client import ImapMailbox
 from .hx_tools import _body_page, tool_catalog, validate_arguments
 
@@ -24,16 +25,18 @@ def _schemas():
         schemas[name]["properties"]["source"] = deepcopy(schemas["read_message"]["properties"]["source"])
     schemas["read_attachment"]["properties"]["attachment_id"].update(
         maxLength=74, pattern=r"^imap-file:[0-9a-f]{64}$")
-    for name, keys in {
-        "read_message": ("email_id", "include_links"),
-        "read_messages": ("include_links",),
-        "search_mail": ("deep", "auto_page", "has_attachments", "received_after",
-                        "received_before", "include_categories", "time_zone"),
-    }.items():
-        for key in keys:
-            schemas[name]["properties"].pop(key, None)
-    schemas["read_message"].pop("oneOf", None)
-    schemas["read_message"]["required"] = ["local_id"]
+    schemas["read_message"]["properties"]["email_id"].update(
+        maxLength=96, pattern=REFERENCE_PATTERN,
+        description="Profile-bound IMAP reference valid while folder and UID remain unchanged.")
+    for name in ("read_message", "read_messages"):
+        schemas[name]["properties"]["include_links"]["description"] = (
+            "Include untrusted links from the HTML body. Links are never followed.")
+    search = schemas["search_mail"]["properties"]
+    for key in ("deep", "auto_page", "include_categories"):
+        search.pop(key, None)
+    search["received_after"]["description"] = "Include mail received from midnight on YYYY-MM-DD."
+    search["received_before"]["description"] = "Exclude mail received from midnight on YYYY-MM-DD."
+    search["has_attachments"]["description"] = "Local cache only. Matches confirmed MIME attachments."
     return schemas
 
 
@@ -42,7 +45,18 @@ _SCHEMAS = _schemas()
 
 def catalog():
     """Describe the account-specific subset without opening a session."""
-    return [dict(name=name, inputSchema=deepcopy(schema)) for name, schema in sorted(_SCHEMAS.items())]
+    descriptions = {
+        "list_folders": "List Yahoo folders, including empty folders and selectable status.",
+        "list_messages": "Read one folder page in descending UID order. Use coverage.next_offset.",
+        "search_mail": "Search literal text. Live all-folder results start with Inbox, Archive and Sent. "
+                       "Use source=local for cached mail and attachment filtering.",
+        "read_message": "Read by local_id or IMAP email_id without marking read. Never guess names from addresses.",
+        "read_messages": "Read up to 25 messages without changing their flags.",
+        "list_attachments": "List attachment IDs on a single message.",
+        "read_attachment": "Read a page of attachment data. Offset and limit count raw bytes.",
+    }
+    return [dict(name=name, description=descriptions[name], annotations={"readOnlyHint": True},
+                 inputSchema=deepcopy(schema)) for name, schema in sorted(_SCHEMAS.items())]
 
 
 def validate(name, arguments):
@@ -55,11 +69,8 @@ def validate(name, arguments):
         neutral = {}
         if name in ("list_messages", "search_mail"):
             neutral["include_replies"] = False
-        if name in ("read_message", "read_messages"):
-            neutral["include_links"] = False
         if name == "search_mail":
-            neutral.update(deep=False, auto_page=False, has_attachments=False, received_after="",
-                           received_before="", include_categories=False, time_zone="local")
+            neutral.update(deep=False, auto_page=False, include_categories=False)
         for key, default in neutral.items():
             value = arguments.get(key)
             if type(value) is type(default) and value == default:
@@ -67,39 +78,80 @@ def validate(name, arguments):
     args = validate_arguments(_SCHEMAS[name], arguments)
     if "folder" in args and not args["folder"].strip():
         raise MailError("Select a folder from list_folders.", code="invalid_folder")
+    if "email_id" in args:
+        parse_reference(args["email_id"])
     if name == "search_mail":
-        if args["source"] != "local" and args["folder"].strip().casefold() == "all":
-            raise MailError("Specify one IMAP folder, e.g. inbox, or use source=local for cached mail.",
-                            code="invalid_folder")
+        hx_search.zone(args["time_zone"])
+        hx_search.bounds(args["received_after"], args["received_before"], args["time_zone"])
+        if args["has_attachments"] and args["source"] != "local":
+            raise MailError("IMAP attachment filtering requires source=local and cached MIME results.",
+                            code="invalid_arguments")
     return args
 
 
-def _page(client, name, args, local):
+def _across_folders(client, filters, limit, offset, check_cancelled):
+    """Walk selectable folders in a deterministic order, fetching only one page.
+
+    Prove there is another hit before offering a continuation. A folder's
+    count includes its skipped rows. Never invent a global server total.
+    """
+    priority = {"inbox": 0, "archive": 1, "sentitems": 2}
+    folders = sorted((r for r in client.folders() if r["selectable"]),
+                     key=lambda r: (priority.get(r.get("special_use"), 3),
+                                    r["path"].casefold(), r["folder_id"]))
+    rows, skip, total = [], offset, 0
+    for index, folder in enumerate(folders, start=1):
+        if check_cancelled:
+            check_cancelled()
+        hits = client.search(folder=folder["folder_id"], limit=max(1, limit - len(rows)),
+                             offset=skip, **filters)
+        total += client.total_count
+        skip = max(0, skip - client.total_count)
+        rows.extend(hits)
+        if client.next_offset is not None or len(rows) > limit:
+            return rows[:limit], offset + limit, dict(folders_checked=index, folders_available=len(folders))
+    return rows, None, dict(folders_checked=len(folders), folders_available=len(folders), total_count=total)
+
+
+def _page(client, name, args, local, check_cancelled):
     limit, offset = args["limit"], args["offset"]
     filters = {k: args[k] for k in ("query", "sender", "subject", "unread_only") if k in args}
+    if args.get("received_after") or args.get("received_before"):
+        filters.update({k: args[k] for k in ("received_after", "received_before", "time_zone")})
+    if args.get("has_attachments"):
+        filters["has_attachments"] = True
     method = client.search if name == "search_mail" else client.list_messages
-    rows = method(folder=args["folder"], offset=offset, limit=limit + 1 if local else limit, **filters)
-    if local:
-        next_offset = offset + limit if len(rows) > limit else None
-        rows = rows[:limit]
+    extra = {}
+    if name == "search_mail" and not local and args["folder"].strip().casefold() == "all":
+        rows, next_offset, extra = _across_folders(client, filters, limit, offset, check_cancelled)
+        extra["order"] = "folder_then_descending_uid"
     else:
-        next_offset = client.next_offset
+        rows = method(folder=args["folder"], offset=offset, limit=limit + 1 if local else limit, **filters)
+        if local:
+            next_offset = offset + limit if len(rows) > limit else None
+            rows = rows[:limit]
+        else:
+            next_offset = client.next_offset
+            extra["total_count"] = client.total_count
     reasons = ["local_cache_only"] if local else []
+    if args.get("has_attachments"):
+        reasons.append("known_attachments_only")
     if next_offset is not None:
         reasons.append("more_pages")
     coverage = dict(returned=len(rows), has_more=next_offset is not None, next_offset=next_offset,
                     partial=bool(reasons), complete=not reasons, incomplete_reasons=reasons,
                     local_only=local, folder=args["folder"])
-    if not local:
-        coverage["total_count"] = client.total_count
+    coverage.update(extra)
     if name == "search_mail":
         coverage["query_mode"] = "literal"
+        if "time_zone" in filters:
+            coverage["time_zone"] = filters["time_zone"]
     return rows, coverage
 
 
 def _read(client, local_id, args):
     row = dict(client.read(local_id))
-    _body_page(row, dict(args, include_links=False), args.get("offset", 0))
+    _body_page(row, args, args.get("offset", 0))
     return row
 
 
@@ -137,9 +189,9 @@ def execute(client, name, args, *, check_cancelled=None):
         result = client.folders()
         coverage.update(folders=len(result), partial=local)
     elif name in ("list_messages", "search_mail"):
-        result, coverage = _page(client, name, args, local)
+        result, coverage = _page(client, name, args, local, check_cancelled)
     elif name == "read_message":
-        result = _read(client, args["local_id"], args)
+        result = _read(client, args.get("email_id", args.get("local_id")), args)
     elif name == "read_messages":
         result = list(_batch(client, args, check_cancelled))
     elif name == "list_attachments":

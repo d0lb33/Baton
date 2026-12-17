@@ -153,6 +153,9 @@ struct Sync: View {
                         Text(value == 0 ? "All available history" : "Last \(value) days").tag(value)
                     }
                 }
+                if m.isYahoo {
+                    Hint("Baton listens for Yahoo Inbox changes and checks for missed notifications. Additional folders refresh about every 90 seconds.")
+                }
                 Toggle("Cache attachment contents automatically",isOn:$files)
                 Hint("Starts a login job that runs even when Baton is closed. Large folders and attachments can use significant storage and network data.")
             } else { Hint("Only fetch mail when requested. Existing cached mail stays available.") }
@@ -167,10 +170,12 @@ struct Sync: View {
                 files = config.flag("attachments")
                 folders = Array(config.strings("folders").dropFirst())
                 choices = try await Bridge.request("folders",target).rows("folders").compactMap {
+                    if m.isYahoo && !$0.flag("selectable") { return nil }
                     let name = $0.text("path",$0.text("display_name",$0.text("folder")))
                     return ["inbox","unknown",""].contains(name.lowercased()) ? nil : name
                 }
-                choices = Array(Set(choices + ["Archive","Sent Items","Drafts"])).sorted()
+                let defaults = m.isYahoo ? ["archive","sentitems","drafts"] : ["Archive","Sent Items","Drafts"]
+                choices = Array(Set(choices + (m.isYahoo && !choices.isEmpty ? [] : defaults))).sorted()
                 ready = true
             } catch { if !Task.isCancelled { m.error = error.localizedDescription } }
         }

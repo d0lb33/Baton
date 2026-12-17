@@ -5,9 +5,18 @@ from email.errors import MessageError
 from email.parser import BytesHeaderParser, BytesParser
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
+import re
 
 from . import MailError, recipient_names
-from .hx import visible_text
+from .hx import _Text
+
+
+# Accept only simple, line-safe message IDs for new References headers.
+_ID = re.compile(r"<[A-Za-z0-9.!#$%&'*+/=?^_{}|~-]{1,255}@[A-Za-z0-9._-]{1,255}>")
+
+
+def revision(key, body):
+    return sha256(key.encode() + b"\0" + body).hexdigest()
 
 
 def _clean(value):
@@ -25,7 +34,13 @@ def _addresses(mail, field):
 
 def headers(mail):
     msg = {"subject": _clean(mail.get("subject", "")), "recipient_names": {}}
+    for field in ("From", "Reply-To", "To", "Cc", "Bcc"):
+        values = mail.get_all(field, [])
+        if len(values) > 1 or any(header.defects for header in values):
+            msg["recipients_incomplete"] = True
     sender = _addresses(mail, "From")
+    if len(sender) > 1:
+        msg["recipients_incomplete"] = True
     if len(sender) == 1:
         address = msg["from"] = sender[0]["address"]
         if label := recipient_names.for_role([address], sender).get(address):
@@ -38,6 +53,14 @@ def headers(mail):
     # Never use Internet Message-ID to locate a message; it is sender supplied.
     if mail.get("Message-ID"):
         msg["internet_message_id"] = _clean(mail["Message-ID"])
+    refs = _ID.findall(str(mail.get("References", "")))
+    if refs:
+        msg["references"] = refs if len(refs) <= 32 else [refs[0], *refs[-31:]]
+    if parents := _ID.findall(str(mail.get("In-Reply-To", ""))):
+        msg["in_reply_to"] = parents[-1]
+    root = refs[0] if refs else msg.get("in_reply_to") or msg.get("internet_message_id")
+    if root and _ID.fullmatch(root):
+        msg["conversation_id"] = "imap-thread:" + sha256(root.encode()).hexdigest()
     try:
         date = parsedate_to_datetime(str(mail.get("Date", "")))
         if date.tzinfo:
@@ -66,7 +89,7 @@ def _body_text(body):
         text = body.get_content(errors="replace")
     except LookupError:
         text = (body.get_payload(decode=True) or b"").decode("utf-8", "replace")
-    return visible_text(text) if body.get_content_type() == "text/html" else text
+    return text
 
 
 def decode(raw, key, *, full):
@@ -82,7 +105,21 @@ def decode(raw, key, *, full):
         if not full:
             return msg, {}
         body = mail.get_body(preferencelist=("plain", "html"))
-        msg["body"] = _body_text(body)
+        html = mail.get_body(preferencelist=("html",))
+        msg["body"] = _body_text(body) if body is not html else ""
+        if html is not None:
+            # Reuse the same bounded, inert HTML parser as Exchange. Preserve
+            # plain-text body preference on multipart/alternative messages.
+            rendered = _Text()
+            rendered.feed(_body_text(html))
+            rendered.close()
+            if body is html:
+                msg["body"] = "".join(rendered.parts).strip()
+            if rendered.links:
+                msg["links"] = [{"label": " ".join(label.split()), "url": url}
+                                for url, label in rendered.links.items()]
+            if rendered.links_truncated:
+                msg["links_truncated"] = True
         msg["preview"] = " ".join(msg["body"][:512].split())[:240]
         files = {}
         msg["attachments"] = []

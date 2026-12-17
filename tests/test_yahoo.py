@@ -112,21 +112,20 @@ class YahooBoundaryTest(unittest.TestCase):
         self.assertFalse(self.mcp.call("list_accounts", {})["result"]["accounts"])
         with self.assertRaises(MailError):
             self.mcp.call("list_messages", dict(account="personal"))
-        for escalation in (dict(send=True), dict(downloads=True), dict(access="drafts")):
-            with self.assertRaises(MailError):
-                self.share(**escalation)
+        with self.assertRaises(MailError):
+            self.share(send=True)
         self.share()
         row = self.mcp.call("list_accounts", {})["result"]["accounts"][0]
         self.assertIn("read_messages", row["tools"])
         self.assertNotIn("send_draft", row["tools"])
         self.assertNotIn("identity", row)
         self.assertEqual(row["access"], "read")
-        for tool in ("send_draft", "create_draft", "sync_now", "sync_status", "download_attachments"):
+        for tool in ("send_draft", "create_draft", "set_flag", "download_attachments"):
             with self.assertRaises(MailError):
                 self.mcp.call(tool, dict(account="personal"))
-        for op in ("edit", "sync-settings", "signature"):
-            with self.assertRaises(MailError):
-                self.dispatch(dict(self.target, op=op))
+        self.assertEqual(self.dispatch(dict(self.target, op="signatures")), {})
+        with patch("exchange_mail.mcp_server.sync_settings.status", return_value={"running": False}):
+            self.assertFalse(self.mcp.call("sync_status", dict(account="personal"))["result"]["running"])
         self.dispatch(dict(self.target, op="disconnect"))
         with self.assertRaises(MailError):
             self.mcp.call("list_messages", dict(account="personal"))
@@ -209,3 +208,54 @@ class YahooBoundaryTest(unittest.TestCase):
         self.assertFalse(self.dispatch(dict(self.target, op="search", query="", folder="inbox",
                                             offset=0))["messages"])
         self.network.assert_not_called()
+
+    def test_download_needs_grant_and_writes_to_private_folder(self):
+        from pathlib import Path
+        self.share(downloads=True)
+        self.mcp.download_dir = self.root.resolve() / "export"
+        local = self.cli("inbox", "--limit", "1")["result"][0]["local_id"]
+        result = self.mcp.call("download_attachments", dict(account="personal", local_id=local))["result"]
+        self.assertEqual(result["count"], 1)
+        path = Path(result["files"][0]["path"])
+        self.assertEqual(path.parent.parent, self.mcp.download_dir)
+        self.assertEqual(path.read_bytes(), b"012345")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_manage_flags_references_and_delete_preview(self):
+        from contextlib import nullcontext
+        from test_imap_actions import Peer
+        peer = Peer()
+        self.network.side_effect = lambda *_: nullcontext(peer)
+        self.share(access="writes")
+        page = self.cli("inbox")["result"]
+        ids = [row["local_id"] for row in page]
+        ref = self.cli("reference", str(ids[0]))["result"]["email_id"]
+        self.assertEqual(self.cli("read", ref)["result"]["email_id"], ref)
+        self.assertEqual(self.cli("--offline", "read", ref)["result"]["local_id"], ids[0])
+        self.assertEqual(len(self.cli("thread", str(ids[0]))["result"]), 2)
+        self.assertEqual(self.mcp.call("read_message", dict(account="personal", email_id=ref))["result"]["local_id"], ids[0])
+        self.assertTrue(self.cli("flag", *map(str, ids), "set", "--preview")["result"]["preview"])
+        self.assertFalse(peer.writes)
+        self.assertEqual(self.mcp.call("set_flags", dict(account="personal", local_ids=ids, flagged=True,
+                                                        preview=False))["result"]["counts"], {"updated": 2})
+        self.assertTrue(self.cli("delete", str(ids[0]))["result"]["preview"])
+        with patch("exchange_mail.send_confirmation.approve_deletion", return_value=False) as dialog:
+            with self.assertRaises(MailError) as exc:
+                self.mcp.call("delete_message", dict(account="personal", local_id=ids[0], preview=False))
+            self.assertEqual(exc.exception.code, "delete_cancelled")
+            dialog.assert_called_once()
+        self.assertTrue(all(b"STORE" in op for op in peer.writes))
+        self.cli("--allow-writes", "create-folder", "temporary")
+        preview = self.cli("--allow-writes", "delete-folder", "temporary")["result"]
+        self.assertEqual(preview["outcome"], "would_move")
+        self.assertEqual(self.cli("--allow-writes", "delete-folder", "temporary", "--confirm")["result"]["outcome"],
+                         "moved_to_deleted_items")
+
+    def test_watch_modes(self):
+        with patch("exchange_mail.sync_service.run_loop") as loop:
+            loop.side_effect = lambda *a, **kw: a[4](dict(mode="test"))
+            self.assertEqual(self.cli("watch", "--iterations", "1")["account"], "personal")
+            self.assertTrue(loop.call_args.kwargs["poll_only"])
+            self.cli("watch", "--live", "--push-only")
+            self.assertFalse(loop.call_args.kwargs["poll_only"])
+            self.assertTrue(loop.call_args.kwargs["push_only"])

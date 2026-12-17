@@ -14,7 +14,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 
-from . import desktop_review, mail_provider, result_view
+from . import desktop_review, imap_operations, mail_provider, result_view
 from . import __version__, agents, background, managed, read_cache, reply_context, signatures, sync_settings, updates
 from . import MailError, auth, bulk, deletions, downloads, drafts, profiles, send_confirmation, sync_service
 from .cache import HX_SNAPSHOT, Mailbox, connect, hx_account
@@ -404,7 +404,7 @@ _MANAGEMENT = {
     "manage_sync": _tool("Only on direct user request, open a Terminal review for one mailbox's automatic sync, "
                          "folders, history and attachments. Omit account to choose locally. "
                          "After approval verify with sync_status.", {}, write=True),
-    "sync_now": _tool("Refresh one mailbox's recent Inbox summaries from Exchange now. "
+    "sync_now": _tool("Refresh one mailbox's recent Inbox summaries now. "
                       "Does not enable background sync or mark messages read.", {"account": _ACCOUNT}),
     "manage_permissions": _tool("Only on direct user request, open Terminal to review one mailbox's access, "
                                 "confirmed sending and attachment downloads across connected apps. "
@@ -430,8 +430,10 @@ _ROUTING = (
     "First call list_accounts. Match the user's mailbox by label, address or exact alias. "
     "Use the canonical account label on every mail tool and keep it with message IDs and drafts. "
     "If unclear, ask which mailbox or recipient they mean. Never substitute another account. "
-    "Yahoo is read-only. Consult each Yahoo account’s tools. Use local_id, literal search text, "
-    "one explicit folder per server search and no Outlook operators, categories or reply context. "
+    "For Yahoo, consult the account's tools. Use literal text for IMAP search. Specify a folder when known. "
+    "Yahoo edits and attachments can replace drafts. Use the newest returned local_id and draft_revision. "
+    "Use only local_id and expected_revision to send a Yahoo draft. Never retry an uncertain submission. "
+    "Yahoo uses server-supported keywords instead of a color catalog. IMAP references expire on moves. "
     "For multiple mailboxes make separate calls. Add or share Yahoo in Baton, use add_account for Exchange. "
     "Access is per mailbox. Check list_accounts before using write, send or download tools. "
     "Change signature defaults only on explicit user request. Use a short reply signature and never guess details. "
@@ -476,12 +478,24 @@ class AccountBridge(MailBridge):
             if entry["name"] == "list_messages":
                 schema["properties"]["include_replies"].pop("default", None)
                 entry["description"] += " Yahoo fetches one live page by default and has no reply context."
-            if entry["name"] == "read_attachment":
-                schema["properties"]["attachment_id"].update(maxLength=74, pattern=r"^(hx|imap)-file:[0-9a-f]{64}$")
+            props = schema["properties"]
+            if "attachment_id" in props:
+                pattern = r"^(hx|imap)-file:[0-9a-f]{64}$"
+                if entry["name"] == "download_attachments":
+                    pattern = r"^((hx|imap)-file:[0-9a-f]{64})?$"
+                props["attachment_id"].update(maxLength=74, pattern=pattern)
+            if "email_id" in props:
+                props["email_id"]["pattern"] = "(?:" + props["email_id"]["pattern"] + "|" + imap_operations.REFERENCE + ")"
+            if entry["name"] in imap_operations.DRAFTS:
+                entry["description"] += " On Yahoo keep the latest returned local_id and draft_revision after every edit."
+            if entry["name"] == "send_draft":
+                entry["description"] = entry["description"].replace("saved Outlook draft", "saved draft")
+                entry["description"] += " Yahoo requires local_id and expected_revision."
             if entry["name"] == "search_mail":
                 schema["properties"]["auto_page"].pop("default", None)
-                entry["description"] = ("Yahoo uses literal text in one explicit folder, with optional sender, "
-                                        "subject and unread_only. Use source=local for all cached folders. "
+                entry["description"] = ("Yahoo uses literal text, with optional folder, sender, "
+                                        "subject, unread_only and date bounds. All-folder server results are grouped by folder. Use source=local for cached "
+                                        "folders or has_attachments (only known MIME attachments). "
                                         "For Exchange only: " + entry["description"])
             schema["properties"]["account"] = _ACCOUNT
             schema["required"].append("account")
@@ -502,8 +516,6 @@ class AccountBridge(MailBridge):
                 if "account" in args:
                     row = managed.resolve(managed.accounts(self), args["account"])
                     label = row["account"]
-                    if name == "manage_sync" and row.get("provider") == "yahoo":
-                        raise MailError("Background sync is unavailable for Yahoo.", code="tool_unavailable")
                 if self.confirmation == "desktop":
                     return self._review_settings("sync" if name == "manage_sync" else "access", label)
                 launch = managed.launch_sync if name == "manage_sync" else managed.launch_permissions
@@ -512,8 +524,9 @@ class AccountBridge(MailBridge):
             if name == "list_accounts":
                 for row in rows:
                     if row.get("provider") == "yahoo":
-                        row["tools"] = mail_provider.capabilities() if row["status"] == "connected" else []
-                        continue
+                        row["tools"] = (mail_provider.capabilities(row["access"], row["send"],
+                                        self.download_dir if row["downloads"] else None)
+                                        if row["status"] == "connected" else [])
                     row.setdefault("provider", "exchange")
                     if row["status"] == "connected":
                         with profiles.select(row["account"]):
@@ -542,12 +555,11 @@ class AccountBridge(MailBridge):
                 row = managed.resolve(rows, args["account"])
                 if row["status"] != "connected":
                     raise MailError("Reconnect this mailbox first.", code="login_required")
-                if row.get("provider") == "yahoo":
-                    raise MailError("Use list_messages to refresh a Yahoo folder.", code="tool_unavailable")
                 with profiles.select(row["account"]):
                     live = name == "sync_now"
                     result = (background.sync_now if live else sync_settings.status)(row["identity"])
-                    return dict(account=row["account"], result=result, source="hx-channel" if live else "local")
+                    source = "imap" if row.get("provider") == "yahoo" else "hx-channel"
+                    return dict(account=row["account"], result=result, source=source if live else "local")
             action = args.get("action", "connect")
             if action == "connect":
                 label = profiles.normalize(args["account"])
@@ -556,9 +568,6 @@ class AccountBridge(MailBridge):
             else:
                 row = managed.resolve(rows, args["account"])
                 label = row["account"]
-                if row.get("provider") == "yahoo" and self.confirmation != "desktop":
-                    raise MailError("Use Baton’s Accounts settings to reconnect or stop sharing Yahoo.",
-                                    code="tool_unavailable")
                 if action != "edit" and "aliases" in args:
                     raise MailError("Use edit to change aliases.", code="invalid_arguments")
             if self.confirmation == "desktop":
@@ -578,7 +587,20 @@ class AccountBridge(MailBridge):
             raise MailError(f"Review {label} with manage_account before using this account.", code=row["status"])
         if row.get("provider") == "yahoo":
             with profiles.select(label):
-                result = mail_provider.imap_call(row["identity"], name, fields,
+                def verify_access():
+                    now = managed.settings().get(label)
+                    if not now or any(row[k] != now.get(k) for k in ("identity", "access", "send", "downloads")):
+                        raise MailError("Mailbox access changed. Review the account again.", code="account_changed")
+                def confirm(review):
+                    approved = send_confirmation.approve_deletion(
+                        review, account=label, context=None if self.confirmation == "macos" else context,
+                        provider="Yahoo")
+                    verify_access()
+                    return approved
+                result = mail_provider.imap_call(
+                    row["identity"], name, fields, access=row["access"], send=row["send"],
+                    download_dir=self.download_dir if row["downloads"] else None, verify_access=verify_access,
+                    context=context, confirmation=self.confirmation, confirm_delete=confirm,
                     check_cancelled=anyio.from_thread.check_cancelled if context else None)
             return dict(result, account=label)
         bridge = MailBridge(access=row["access"], allow_send=row["send"], confirmation=self.confirmation,

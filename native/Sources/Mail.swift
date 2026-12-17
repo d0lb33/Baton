@@ -59,7 +59,7 @@ struct MailView: View {
         _unread = State(initialValue:shortcut == .unread)
     }
     private func pickerValue(_ row: Row) -> String {
-        if m.isYahoo && row.text("folder") == "inbox" { return "inbox" }
+        if m.isYahoo && ["inbox","drafts"].contains(row.text("folder")) { return row.text("folder") }
         return row.text("folder_id", row.text("folder"))
     }
     var queryKey: String { "\(folder)|\(query)|\(unread)|\(offset)|\(m.refreshID)" }
@@ -67,7 +67,7 @@ struct MailView: View {
         VStack(spacing:0) {
             HStack(spacing:14) {
                 Text("Cached mail").font(.title2.bold())
-                if m.isYahoo { Label("Read only",systemImage:"lock").font(.caption).foregroundStyle(.secondary) }
+                if m.isYahoo { Label("Yahoo",systemImage:"envelope").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 HStack {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
@@ -177,7 +177,7 @@ struct Reader: View {
     private var hasBody: Bool { row["body"] is String }
     private var action: String {
         if !hasBody { return "Fetch message" }
-        return !m.isYahoo && row.text("html").isEmpty ? "Load formatted copy" : "Refresh"
+        return row.text("html").isEmpty ? "Load formatted copy" : "Refresh"
     }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -216,7 +216,7 @@ struct Reader: View {
             Divider()
             if row.flag("truncated") || row.flag("partial") { Hint("This copy may be incomplete.") }
             if !hasBody { Hint("Only a summary is cached. Fetch the message to read the full text.") }
-            BodyPane(row:m.isYahoo ? row.adding(["html":""]) : row,plain:$plain)
+            BodyPane(row:row,plain:$plain)
         }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .task { await read(false) }.sheet(item:$file) { item in FileView(file:item) }
     }

@@ -20,7 +20,7 @@ const app = $.NSApplication.sharedApplication
 app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
 const alert = $.NSAlert.alloc.init
 alert.messageText = msg.category ? "Delete this Outlook category?" :
-    msg.deletion ? "Move selection to Deleted Items?" : "Send one email from Outlook?"
+    msg.deletion ? "Move selection to Deleted Items?" : "Send one email from Baton?"
 alert.informativeText = msg.summary || ("From: " + msg.sender + "\\nTo: " + msg.to +
     (msg.inline_logo ? "\\nNo Cc or Bcc. One embedded signature PNG." : "\\nNo Cc, Bcc or attachments.") +
     "\\n\\nSubject: " + msg.subject)
@@ -148,13 +148,13 @@ def approve(*, sender, to, subject, body, context=None, inline_logo=False, detai
     return _mac_dialog(message)
 
 
-def approve_deletion(review, *, account, context=None):
+def approve_deletion(review, *, account, context=None, provider="Outlook"):
     """One explicit decision for the exact selection. Never put mail bodies in the prompt."""
     def label(value):
         return json.dumps("".join(c if c.isprintable() else " " for c in (value or "")), ensure_ascii=False)
 
     if review.get("action") == "delete_category":
-        summary = f"Outlook account {account}. {review['warning']}"
+        summary = f"{provider} account {account}. {review['warning']}"
         color = review["color"] or f"code {review['color_code']}"
         body = f"Category {label(review['name'])} ({color})"
         if context is not None and supports_form(context):
@@ -173,7 +173,7 @@ def approve_deletion(review, *, account, context=None):
             total = row["total_count"] if row["total_count"] is not None else "unknown"
             lines.append(f"{path} · {row['subfolders']} subfolders · {total} messages")
     count = review["affected_messages"]
-    summary = (f"Outlook account {account} · {review['affected_folders']} folders · "
+    summary = (f"{provider} account {account} · {review['affected_folders']} folders · "
                f"{count if count is not None else 'unknown number of'} messages.")
     if review["affected_folders"]:
         summary += " All contents of selected folders will move with them."

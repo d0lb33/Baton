@@ -1,5 +1,5 @@
 """One user-approved background job per mailbox, shared by all local apps."""
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from hashlib import sha256
 import os
@@ -11,9 +11,15 @@ import tempfile
 import time
 from uuid import uuid4
 
-from . import MailError, agents, auth, managed, profiles, storage, sync_report, sync_service
+from . import MailError, agents, auth, imap_account, managed, profiles, storage, sync_report, sync_service
 from .cache import Mailbox, connect, hx_account
 from .installation import LauncherWatch, desktop_bin
+
+
+def _identity():
+    if imap_account.configured():
+        return imap_account.load()["identity"]
+    return hx_account(auth.session()["account"])
 
 
 def _path():
@@ -131,7 +137,7 @@ def reload_legacy(jobs):
 
 def restart():
     """Restart the saved LaunchAgent without changing the date anchor or scope."""
-    identity = hx_account(auth.session()["account"])
+    identity = _identity()
     path = _plist()
     if not settings(identity) or not path.exists():
         raise MailError("No automatic sync job for this mailbox. Run exchange-mail sync-settings.",
@@ -153,7 +159,7 @@ def restart():
 def apply(identity, config):
     if sys.platform != "darwin":
         raise MailError("Automatic background sync requires a Mac.", code="invalid_mode")
-    if hx_account(auth.session()["account"]) != identity:
+    if _identity() != identity:
         raise MailError("Mailbox changed. Review sync again.", code="account_changed")
     path = _plist()
     if config and path.is_file() and not path.is_symlink() and plistlib.loads(path.read_bytes()) == _job():
@@ -212,8 +218,6 @@ def describe(identity):
 
 
 def review(identity):
-    if identity.startswith("imap-account:"):
-        raise MailError("Background sync is unavailable for Yahoo.", code="tool_unavailable")
     from .agents import _ask
     try:
         current, address = managed.current()
@@ -224,6 +228,8 @@ def review(identity):
             print(f"Current sync · {old['mode']} · {', '.join(old['folders'])} · "
                   f"{old['days'] or 'all'} days · attachments {'automatic' if old['attachments'] else 'on demand'}")
         print(f"Sync for {profiles.active} · {address or 'signed in'} across all apps")
+        if identity.startswith("imap-account:"):
+            print("Yahoo watches Inbox using IMAP IDLE or polling. Additional folders refresh periodically.")
         print("  1  On demand only\n  2  Background Inbox with message bodies\n"
               "  3  Extended background sync with additional folders")
         default = {"inbox": "2", "extended": "3"}.get(old.get("mode"), "2" if not old else "1")
@@ -297,7 +303,7 @@ def run(label):
         with profiles.select(profile):
             if _label() != label:
                 continue
-            identity = hx_account(auth.session()["account"])
+            identity = _identity()
             config = settings(identity)
             if not config:
                 return
@@ -343,29 +349,38 @@ def diagnostics():
                 if not _path().exists() and not (auth.STATE / "sync-status.json").exists():
                     info = dict(state="on_demand", stale=False)
                 else:
-                    info = health(hx_account(auth.session()["account"]))
+                    info = health(_identity())
         except (MailError, OSError, ValueError, KeyError):
             info = dict(state="unavailable", stale=True)
         rows.append(dict(account=label, **info))
     return rows
 
 
-def status(identity, *, cli=False, include_totals=True):
+def status(identity, *, cli=False, include_totals=True, db=None):
     state = _state(identity)
     now = time.time()
     config = describe(identity) if identity else {"mode": "on_demand"}
-    worker = {k: state[k] for k in ("running", "mode", "checked_at", "error", "pushes", "polls",
+    worker = {k: state[k] for k in ("running", "mode", "checked_at", "error", "pushes", "polls", "renewals", "counter_checks",
                                     "history", "background_error", "retry_in", "interval", "folder",
                                     "connections", "started", "push_only", "version", "folder_checked",
                                     "last_disconnect", "disconnected_at") if k in state}
+    yahoo = bool(identity and identity.startswith("imap-account:"))
+    if yahoo:
+        worker["provider"] = "yahoo"
     if config["mode"] == "on_demand" and "bodies" in state:
         worker["bodies"] = state["bodies"]
     report = dict(settings=config, start_at_login=_plist().is_file(), worker=worker, folders=[])
     if identity:
         folders = config.get("folders", [worker.get("folder", "inbox")] if worker.get("running") else [])
-        with closing(connect()) as db:
-            box = Mailbox(db, identity)
-            db.execute("BEGIN")
+        own = db is None
+        with (closing(connect()) if own else nullcontext(db)) as db:
+            if yahoo:
+                from .imap_client import ImapMailbox
+                box = ImapMailbox(db, identity)
+            else:
+                box = Mailbox(db, identity)
+            if own:
+                db.execute("BEGIN")
             report["folders"] = [sync_report.progress(box, folder, now) for folder in folders]
             if include_totals:
                 # Plain Terminal output needs only the recent windows. Avoid scanning all history.
