@@ -31,6 +31,9 @@ jobs:
           enable-cache: false
       - working-directory: source
         run: |
+          # Backport just the configurable build prefix to the frozen test fixture.
+          git apply ../control/.github/beta5-build-home.patch
+          test "$(git diff --name-only)" = scripts/build_beta.py
           export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
           uv python install --no-bin 3.13.12
           uv sync --python 3.13.12 --all-packages --locked
