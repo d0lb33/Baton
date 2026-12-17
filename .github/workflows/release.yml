@@ -1,0 +1,126 @@
+name: Release
+run-name: Release ${{ inputs.tag }} / ${{ inputs.job }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Reviewed version tag
+        required: true
+        type: string
+      revision:
+        description: Exact public commit SHA
+        required: true
+        type: string
+      job:
+        description: Leave as check for a build without publication
+        type: string
+        default: check
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: mail-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 20
+    outputs:
+      channel: ${{ steps.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        env:
+          TAG: ${{ inputs.tag }}
+          REVISION: ${{ inputs.revision }}
+          JOB: ${{ inputs.job }}
+        run: |
+          set -euo pipefail
+          [[ "$JOB" == check || "$JOB" =~ ^[1-9][0-9]+$ ]]
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$TAG" =~ ^v1\.0\.0b[1-9][0-9]{0,5}$ ]]; then
+            branch=desktop-beta-1.0
+            echo channel=beta >> "$GITHUB_OUTPUT"
+          else
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            branch=main
+            echo channel=stable >> "$GITHUB_OUTPUT"
+          fi
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$REVISION"
+          git merge-base --is-ancestor "$REVISION" "origin/$branch"
+          if [[ "$JOB" != check ]]; then
+            test "$(git rev-parse "origin/$branch")" = "$REVISION"
+          fi
+          git checkout --detach "$REVISION"
+          grep -Fx "__version__ = \"${TAG#v}\"" exchange_mail/__init__.py
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.13.5'
+          enable-cache: false
+      - name: Test the public source and build an unsigned candidate
+        env:
+          CHANNEL: ${{ steps.version.outputs.channel }}
+        run: |
+          set -euo pipefail
+          export UV_PYTHON_INSTALL_DIR="$HOME/.local/share/uv/python"
+          uv python install --no-bin 3.13.12
+          uv sync --python 3.13.12 --all-packages --locked
+          .venv/bin/python -m unittest discover -s tests -q
+          .venv/bin/python -m scripts.check_hx_map
+          if [[ "$CHANNEL" == beta ]]; then
+            .venv/bin/python -m scripts.build_beta --no-dmg
+            .venv/bin/python -m scripts.test_beta
+          else
+            uv run --python 3.13.12 scripts/homebrew.py
+            ruby -c dist/homebrew/*/exchange-mail.rb
+          fi
+
+  release:
+    needs: verify
+    if: inputs.job != 'check'
+    runs-on: macos-15
+    timeout-minutes: 38
+    environment: ${{ needs.verify.outputs.channel }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: control
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+          path: source
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.13.5'
+          enable-cache: false
+      - working-directory: source
+        run: |
+          export UV_PYTHON_INSTALL_DIR="$HOME/.local/share/uv/python"
+          uv python install --no-bin 3.13.12
+          uv sync --python 3.13.12 --all-packages --locked
+      - name: Sign and notarize the Mac beta
+        if: needs.verify.outputs.channel == 'beta'
+        working-directory: source
+        env:
+          DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          BETA_PUBLISHER_B64: ${{ secrets.BETA_PUBLISHER_B64 }}
+        run: bash ../control/.github/sign.sh
+      - name: Release and verify downloads, tap and update feed
+        working-directory: source
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+        run: .venv/bin/python ../control/.github/publish.py
