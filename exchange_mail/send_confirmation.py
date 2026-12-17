@@ -1,4 +1,4 @@
-"""Human review for sends, moves to Deleted Items and master category deletion."""
+"""Human review for sends, deletions and persistent agent writing preferences."""
 from html.parser import HTMLParser
 import json
 import subprocess
@@ -19,7 +19,7 @@ const msg = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, 
 const app = $.NSApplication.sharedApplication
 app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
 const alert = $.NSAlert.alloc.init
-alert.messageText = msg.category ? "Delete this Outlook category?" :
+alert.messageText = msg.styleAction ? msg.styleAction + " writing style?" : msg.category ? "Delete this Outlook category?" :
     msg.deletion ? "Move selection to Deleted Items?" : "Send one email from Baton?"
 alert.informativeText = msg.summary || ("From: " + msg.sender + "\\nTo: " + msg.to +
     (msg.inline_logo ? "\\nNo Cc or Bcc. One embedded signature PNG." : "\\nNo Cc, Bcc or attachments.") +
@@ -37,7 +37,7 @@ body.textContainer.widthTracksTextView = true
 view.documentView = body
 alert.accessoryView = view
 alert.addButtonWithTitle("Cancel")
-alert.addButtonWithTitle(msg.category ? "Delete category" : msg.deletion ? "Move to Deleted Items" : "Send once")
+alert.addButtonWithTitle(msg.styleAction || (msg.category ? "Delete category" : msg.deletion ? "Move to Deleted Items" : "Send once"))
 app.activateIgnoringOtherApps(true)
 Number(alert.runModal) === Number($.NSAlertSecondButtonReturn) ? "approved" : "cancelled"
 """
@@ -182,6 +182,31 @@ def approve_deletion(review, *, account, context=None, provider="Outlook"):
         return anyio.from_thread.run(_elicit, context, f"Move to Deleted Items?\n{summary}\n\n{body}",
                                      "delete", "Move this selection to Deleted Items once?")
     return _mac_dialog(dict(deletion=True, summary=summary, body=body))
+
+
+def approve_samples(account, review, *, context=None):
+    title = f"Share redacted Sent excerpts from {account} with your AI agent?"
+    if context is not None and supports_form(context):
+        return anyio.from_thread.run(_elicit, context, f"{title}\n\n{review}",
+                                     "share_samples", "Share this sample once?")
+    return _mac_dialog(dict(styleAction="Analyze", summary=title, body=review))
+
+
+def approve_style(account, changes, *, context=None):
+    """Only show proposed fields. Never send a previously private guide back to a host."""
+    action = "Save" if changes else "Clear"
+    summary = f"Baton account {account}. "
+    if changes:
+        summary += ("This affects future drafts. Agents with draft access can read the enabled guide. "
+                    "Omitted fields stay unchanged. New guides start enabled unless disabled here.")
+        body = "\n\n".join(f"{k}\n{v}" for k, v in changes.items())
+    else:
+        summary += "Remove the saved guide and summary for this account?"
+        body = "Existing drafts, signatures and mail permissions stay unchanged."
+    if context is not None and supports_form(context):
+        return anyio.from_thread.run(_elicit, context, f"{summary}\n\n{body}",
+                                     "change_style", f"{action} writing style for {account}?")
+    return _mac_dialog(dict(styleAction=action, summary=summary, body=body))
 
 
 def _mac_dialog(payload):

@@ -13,6 +13,69 @@ unzip it and move **Exchange Mail.app** to Applications. It opens as Baton.
 Select **Beta** in **General & updates** to keep receiving previews.
 [Exchange Mail 1.0](#exchange-mail-10-for-mac) remains the stable Outlook release.
 
+## Writing Style in 1.1 Beta 2
+
+Choose a mailbox in **Settings → Writing Style**. Type a guide or import a
+UTF-8 Markdown or text file. Set a preferred message format, add a short
+summary and click **Save writing style**. Each guide stays encrypted locally
+and belongs to that profile and mailbox. Use **AI preview** to review the
+text before sharing. Disabling keeps the guide locally and hides it from
+future agent reads. Clearing removes it. Neither action changes saved
+drafts or removes information already shared in a chat.
+
+**To learn from Sent mail**, expand **Learn my writing style** and copy the
+request into a connected AI chat. Or choose the MCP prompt
+`learn_email_style` and give it the account label. In a chat without a
+prompt picker, ask “Learn my writing style for work from the past year
+using Baton’s analyze_writing_style. Show me the guide before saving.”
+
+1. Review the account and period before approving the sample. Choose the
+   past 365 days, the latest 100 or 500 Sent candidates, or up to 366
+   calendar days inclusive. Dates use the Mac's local time.
+2. Baton checks Sent online and uses the encrypted cache. A date range
+   samples up to 100 summaries in each of up to four parts of the period.
+   A run can fetch up to 24 additional messages. It shares statistics and
+   up to 24 distinct excerpts (1,200 characters each, 18,000 total).
+   Coverage depends on available search results and verified sender details.
+3. Review the agent's summary, examples and proposed guide. Ask for edits.
+   Approve saving separately. Repeat the process when your style changes.
+   Your connected agent does the analysis. Baton needs no separate AI key.
+
+**Privacy** · Baton checks your sender address and the Sent folder, strips
+recognized signatures and quotes, skips suspected automated and high-risk
+messages and masks common identifiers. Redaction can miss names, private
+facts and unfamiliar quote formats. Approve only if the agent may see
+these excerpts. The learning tool excludes attachments from its output.
+Learning never runs in the background or sends mail.
+
+### CLI and MCP
+
+```sh
+./mail --account work writing-style set --file guide.md --preferred-format plain \
+  --summary "Start with the decision. Keep routine replies short."
+./mail --account work writing-style show
+./mail --account work writing-style disable
+./mail --account work writing-style enable
+./mail --account work writing-style clear
+```
+
+Use `--file -` for stdin. Guides allow 65,536 characters, summaries 500.
+`set` keeps unspecified fields. A new guide starts enabled unless you pass
+`--disable`. The original file and terminal output remain your responsibility.
+
+Managed MCP clients need draft or write access for Writing Style.
+`list_accounts` and `preview_reply` carry the enabled summary and preferred
+format. `get_writing_style` reads the full enabled guide. Call
+`analyze_writing_style` only when asked to learn or refine, with
+`period` set to `year` (default), `last_100`, `last_500` or `custom` with
+`start_date` and `end_date` in YYYY-MM-DD format. The user reviews sample
+sharing and changes via `set_writing_style` or `clear_writing_style` separately.
+
+A message-specific request overrides the account preference. The agent
+writes the body and chooses `body_format`. Baton does not rewrite text
+you supply. Keep [signatures](#email-signatures) separate and avoid
+repeating a closing already included in the configured footer.
+
 ## Try Gmail in the beta
 
 Choose **Gmail** in [Baton for Mac](native/README.md#gmail-and-yahoo-mail-in-the-11-beta).
@@ -669,7 +732,8 @@ in Outlook. These commands never send.
 ### Formatting drafts and replies
 
 Add `--markdown` (or `--body-format markdown`) to `draft`, `reply` or
-`edit-draft`. MCP agents should prefer `"body_format":"markdown"` on
+`edit-draft`. Unless the user or enabled writing guide specifies another format,
+MCP agents should prefer `"body_format":"markdown"` on
 `create_draft`, `create_reply_draft` and `update_draft`. Omit the option
 or use `plain` for literal text. Use Markdown only for the part you write.
 

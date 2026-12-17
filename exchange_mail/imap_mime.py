@@ -104,6 +104,10 @@ def decode(raw, key, *, full):
             msg = {"subject": "", "recipients_incomplete": True}
         if not full:
             return msg, {}
+        if str(mail.get("Auto-Submitted", "no")).split(";")[0].strip().lower() != "no":
+            msg["is_automated"] = True
+        if any(part.get_content_type() == "text/calendar" for part in mail.walk()):
+            msg["is_calendar"] = True
         body = mail.get_body(preferencelist=("plain", "html"))
         html = mail.get_body(preferencelist=("html",))
         msg["body"] = _body_text(body) if body is not html else ""

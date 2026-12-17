@@ -7,6 +7,15 @@ the [mitmproxy runbook](README.md). This record uses synthetic test labels, rela
 event order and aggregate results. Raw traffic, mailbox identifiers,
 session values, filenames from local runs and message contents are omitted.
 
+## 2026-12-17 · Writing Style
+
+Synthetic tests covered a sparse Sent search hit, independent detail
+readback, rejection of another sender and account-scoped settings.
+Cached search text can lack recipient metadata needed for redaction.
+Require a fresh detail read in that case. No live mailbox was sampled.
+A future opt-in check should compare eligible message counts and dates
+against a small known Sent window without retaining samples in logs.
+
 ## 2026-12-17 · Desktop mail and follow-up flags
 
 Existing structural reports show `46.49/78.35` under the search message

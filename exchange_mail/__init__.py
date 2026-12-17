@@ -1,6 +1,6 @@
 """Shared Outlook Hx client for Python, CLI and MCP callers."""
 
-__version__ = "1.1.0b1"
+__version__ = "1.1.0b2"
 
 
 class MailError(Exception):

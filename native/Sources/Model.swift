@@ -11,13 +11,15 @@ enum AppBuild {
 
 enum Page: String, CaseIterable {
     case mail = "Mail", reviews = "Approvals", accounts = "Accounts", access = "Agent access"
-    case signatures = "Signatures", sync = "Sync & storage", agents = "Connected apps", updates = "General & updates"
+    case writingStyle = "Writing Style", signatures = "Signatures", sync = "Sync & storage"
+    case agents = "Connected apps", updates = "General & updates"
     var icon: String {
         switch self {
         case .mail: return "tray.full"
         case .reviews: return "checkmark.shield"
         case .accounts: return "person.crop.circle"
         case .access: return "lock"
+        case .writingStyle: return "text.and.pencil"
         case .signatures: return "signature"
         case .sync: return "arrow.triangle.2.circlepath"
         case .agents: return "puzzlepiece.extension"
@@ -74,7 +76,7 @@ enum Page: String, CaseIterable {
     var imapProvider: IMAPProvider? { IMAPProvider(rawValue:selected.text("provider")) }
     var isIMAP: Bool { imapProvider != nil }
     func supports(_ destination: Page) -> Bool {
-        !identity.isEmpty || (destination != .sync && destination != .signatures)
+        !identity.isEmpty || ![Page.sync, .signatures, .writingStyle].contains(destination)
     }
     var target: Row { ["account":label, "identity":identity] }
     var address: String { selected.text("address", label.isEmpty ? "No account" : label) }

@@ -64,7 +64,8 @@ _REPLY_ALL = {"type": "boolean", "default": False}
 _NAMES = ("Use supplied recipient_names[role][address] for to, cc, bcc and reply_to. "
           "Never guess a name from an email address. If unknown, use the address.")
 _BODY_FORMAT = dict(_string(8, "plain", r"^(plain|markdown|html)$"), enum=["plain", "markdown", "html"],
-                    description='Prefer markdown for ordinary mail. Use html for colors, fonts and layouts. '
+                    description='Respect the current request and enabled writing_style.preferred_format first. '
+                    'Otherwise prefer markdown. Use html for colors, fonts and layouts. '
                     'Supply a body fragment, e.g. <p style="color:#461d7c">Hello</p>. Use inline CSS, '
                     'tables, absolute links and HTTPS images with alt text. No scripts or stylesheets. '
                     'Use plain for literal text.')
@@ -74,11 +75,11 @@ _SIGNATURE = dict(_string(5, "auto", r"^(auto|new|reply|none)$"), enum=list(sign
 _PREVIEW = _message_selector(_tool(
     "Preview the recipients and subject of a reply to one message. Use local_id or email_id. "
     "No draft is created. Reply All excludes hidden recipients. Use recipient_names for the selected audience. "
-    "Never guess a name from an email address.", {"reply_all": _REPLY_ALL}))
+    "Apply enabled writing_style only to authored prose. Never guess a name from an email address.", {"reply_all": _REPLY_ALL}))
 _REPLY = _message_selector(_tool(
     "Save an unsent reply to the selected message in its original Outlook thread. Pass local_id or email_id. "
     "Use preview_reply to check recipients, reply_all for all visible recipients. Quote the original by default. "
-    "Prefer body_format=markdown for replies. Use html for colors or custom styling. The server adds the quote. "
+    "Prefer body_format=markdown only if neither the user nor writing_style specifies a format. The server adds the quote. "
     "Reuse request_id on retry. Use the returned draft local_id with attach_file or attach_from_message.",
     {"body": _string(250000), "body_format": _BODY_FORMAT, "signature": _SIGNATURE, "request_id": _string(256), "reply_all": _REPLY_ALL,
      "quote": {"type": "boolean", "default": True}}, write=True))
@@ -140,7 +141,7 @@ _TOOLS = {
         "local_id": _ID, "attachment_id": _string(72, pattern=r"^hx-file:[0-9a-f]{64}$"),
         "offset": _OFFSET, "limit": _integer(1, 65536, 32768)}),
     "create_draft": _tool("Save an unsent new email. To, Cc and Bcc take arrays of plain email addresses. "
-                          "Prefer body_format=markdown for headings, emphasis, lists, links and tables. Use html for custom styling. "
+                          "Check the account writing_style first. Otherwise prefer body_format=markdown for rich text. "
                           "Reuse the same request ID on retry. Use create_reply_draft for threads. "
                           "Only for recovery, specify a verified empty blank_local_id and a new request ID.", {
         "subject": _string(1024), "body": _string(250000), "request_id": _string(256),
@@ -152,7 +153,7 @@ _TOOLS = {
         "attachment_ids": {"type": "array", "maxItems": 100, "uniqueItems": True,
                            "items": _string(72, pattern=r"^hx-file:[0-9a-f]{64}$")}}, write=True),
     "update_draft": _tool("Prefer the last draft_revision as expected_revision instead of copying expected_body. "
-                          "For quoted replies use preserve_quote=true and markdown or html with only the new "
+                          "Respect writing_style. For quoted replies use preserve_quote=true with only the new "
                           "reply text. Otherwise body replaces the entire draft. Supply parent_local_id if known.", {
         "local_id": _ID, "expected_subject": _string(1024),
         "preserve_quote": {"type": "boolean", "default": False},

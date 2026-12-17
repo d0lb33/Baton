@@ -8,7 +8,7 @@ import sys
 
 from . import MailError, agents, auth, managed, profiles, service, signatures, storage
 from . import background, compose, desktop_migration, desktop_review, hx_categories, sync_settings
-from . import imap_account, imap_delivery, mail_provider
+from . import imap_account, imap_delivery, mail_provider, writing_style
 from .imap_client import ImapMailbox
 from .cache import Mailbox, connect
 from .hx_session import open_session
@@ -408,6 +408,15 @@ def dispatch(data):
 
         if op in ("sync-settings", "pause", "resume", "sync-now", "status", "storage"):
             return sync_action(identity, op, data)
+        if op == "writing-style":
+            return writing_style.load(identity)
+        if op == "set-writing-style":
+            entry = data["entry"]
+            if not isinstance(entry, dict) or set(entry) != {"guide", "summary", "preferred_format", "enabled"}:
+                raise MailError("Review all writing style fields before saving.", code="invalid_style")
+            return writing_style.set_style(identity, expected=data.get("expected"), **entry)
+        if op == "clear-writing-style":
+            return writing_style.clear(identity, expected=data.get("expected"))
         if op == "signatures":
             return signatures.load(identity)
         if op == "signature":
@@ -421,6 +430,7 @@ def dispatch(data):
 
 
 _READ_FAILURES = {
+    "writing-style": "Could not load the saved writing style. Reopen Writing Style before editing.",
     "status": "Could not load local sync status. Refresh Sync & storage.",
     "storage": "Could not calculate local storage usage. Refresh Sync & storage.",
     "signatures": "Could not load saved signatures. Reopen Signatures before making changes.",

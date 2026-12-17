@@ -13,7 +13,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 
-from exchange_mail import result_view, search_engine
+from exchange_mail import result_view, search_engine, writing_style
 from exchange_mail import __version__, agents, hx_categories, managed, signatures, sync_settings, updates
 from exchange_mail import MailError, auth, bulk, deletions, downloads, drafts, message_refs, profiles, sync_service
 from exchange_mail.cache import HX_SNAPSHOT, Mailbox, connect, hx_account
@@ -70,6 +70,11 @@ Yahoo examples (read-only by default)
   ./mail --account personal yahoo share
   ./mail --account personal --allow-writes draft --request-id note-1 --subject Note --body Hello
   ./mail --account personal watch --live --push-only
+
+Local writing guide (one account)
+  ./mail --account work writing-style set --file style.md --preferred-format markdown
+  ./mail --account work writing-style show
+  ./mail --account work writing-style disable
 
 Reads preserve unread status. Use --json before the command for structured output.""")
     if alias:
@@ -251,6 +256,21 @@ Reads preserve unread status. Use --json before the command for structured outpu
     show = actions.add_parser("show", help="inspect saved defaults without contacting Exchange")
     show.add_argument("--for", dest="target", choices=(*signatures.SLOTS, "both"), default="both")
     show.add_argument("--html", action="store_true", help="output rendered signature HTML")
+    style = commands.add_parser("writing-style", help="manage the selected account's local writing guide")
+    actions = style.add_subparsers(dest="action", required=True)
+    actions.add_parser("show", help="show the saved guide and preferences")
+    configure = actions.add_parser("set", allow_abbrev=False, help="save a guide or update individual preferences")
+    configure.add_argument("--file", metavar="PATH",
+                           help=f"UTF-8 Markdown or text file, or - for stdin (up to {writing_style.GUIDE_LIMIT:,} characters)")
+    configure.add_argument("--summary", help=f"up to {writing_style.SUMMARY_LIMIT} characters, or an empty string to clear")
+    configure.add_argument("--preferred-format", choices=writing_style.FORMATS,
+                           help="preferred draft format (default markdown)")
+    switch = configure.add_mutually_exclusive_group()
+    switch.add_argument("--enable", dest="enabled", action="store_true", default=None, help="enable the saved guide")
+    switch.add_argument("--disable", dest="enabled", action="store_false", help="disable the guide without removing it")
+    actions.add_parser("enable", help="enable the saved guide")
+    actions.add_parser("disable", help="disable the guide without removing it")
+    actions.add_parser("clear", help="remove the saved guide and preferences for this account")
     send = commands.add_parser("send-draft", help="submit one IMAP draft with --allow-writes, --allow-send and human review")
     send.add_argument("id", type=int)
     send.add_argument("--expected-revision", required=True)
@@ -1128,6 +1148,57 @@ def setup_client_id(args):
     return client_id
 
 
+def _style_guide(filename):
+    """Bound the read even on a pipe, and decode independently of the shell locale."""
+    maximum = writing_style.GUIDE_LIMIT
+    byte_limit = maximum * 4 + 4  # UTF-8, optional BOM and one excess byte
+    try:
+        if filename == "-":
+            raw = sys.stdin.buffer.read(byte_limit) if hasattr(sys.stdin, "buffer") else sys.stdin.read(maximum + 2)
+        else:
+            with Path(filename).expanduser().open("rb") as stream:
+                raw = stream.read(byte_limit)
+        guide = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw.removeprefix("\ufeff")
+    except (OSError, UnicodeError, RuntimeError):
+        raise MailError("Cannot read the writing guide. Use a UTF-8 Markdown or text file, or - for stdin.",
+                        code="invalid_arguments") from None
+    if len(guide) > maximum:
+        raise MailError(f"Writing guides are limited to {maximum:,} characters.", code="invalid_style")
+    return guide
+
+
+def writing_style_command(args):
+    if args.hx_mode:
+        raise MailError("Select a signed-in profile for writing styles.", code="invalid_mode")
+    identity, _ = managed.current()
+    if args.action == "show":
+        profile = writing_style.load(identity)
+    elif args.action == "clear":
+        profile = writing_style.clear(identity)
+    elif args.action == "set":
+        guide = _style_guide(args.file) if args.file is not None else None
+        profile = writing_style.set_style(identity, guide=guide, summary=args.summary,
+                                          preferred_format=args.preferred_format, enabled=args.enabled)
+    else:
+        profile = writing_style.set_style(identity, enabled=args.action == "enable")
+
+    if args.json:
+        result = profile if args.action in ("show", "clear") else writing_style.brief(profile)
+        print(json.dumps(dict(source="local", account=profiles.active, result=result)))
+    elif args.action == "clear":
+        print(f"Writing style cleared for {profiles.active}.")
+    elif not profile:
+        print(f"No writing style configured for {profiles.active}.")
+    else:
+        state = "enabled" if profile["enabled"] else "disabled"
+        print(f"Writing style {state} for {profiles.active} · {profile['preferred_format']}")
+        if args.action == "show":
+            if profile.get("summary"):
+                print(clean(profile["summary"]))
+            print()
+            print(clean(profile["guide"]))
+
+
 def signature_command(args):
     if args.hx_mode:
         raise MailError("Select a signed-in profile for signatures.", code="invalid_mode")
@@ -1278,6 +1349,8 @@ def run(args):
     from exchange_mail import imap_account
     if args.command in ("yahoo", "gmail"):
         return imap_account.command(args)
+    if args.command == "writing-style":
+        return writing_style_command(args)
     if imap_account.configured() and args.command not in ("signature", "manage"):
         return imap_command(args)
     if args.command == "signature":

@@ -54,7 +54,11 @@ async def check(app, env):
         result = await client.initialize()
         assert result.serverInfo.version == __version__
         tools = {t.name for t in (await client.list_tools()).tools}
-        assert {"send_draft", "read_message", "list_accounts", "sync_now"} <= tools
+        assert {"send_draft", "read_message", "list_accounts", "sync_now", "get_writing_style",
+                "set_writing_style", "clear_writing_style", "analyze_writing_style"} <= tools
+        assert "learn_email_style" in {p.name for p in (await client.list_prompts()).prompts}
+        prompt = await client.get_prompt("learn_email_style", {"account": "work"})
+        assert "analyze_writing_style" in prompt.messages[0].content.text
         settings = await client.call_tool("manage_permissions", {})
         assert settings.isError and settings.structuredContent["error"] == "desktop_required"
         accounts = await client.call_tool("list_accounts", {})

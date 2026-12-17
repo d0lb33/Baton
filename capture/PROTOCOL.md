@@ -152,6 +152,15 @@ A `32.36` snippet can differ from the `0.44` preview. Require matching
 header and body change markers, modification time and message metadata
 before reusing text. See [read tests](../tests/test_read_performance.py).
 
+### Writing Style
+
+The managed MCP tools for writing profiles use local encrypted settings.
+Only `analyze_writing_style` reads mail. After human review it reuses the
+existing Sent Items search (`32.36`) and bounded detail reads (`13.31`).
+It verifies folder, author, dates and draft state before redaction. Never
+substitute an all-folder query. See `exchange_mail/style_learning.py` and
+`tests/test_writing_style.py`. No new Hx command is required.
+
 ### Provider entries without a public operation
 
 These entries exist in `COMMANDS` but have no one-shot channel route or

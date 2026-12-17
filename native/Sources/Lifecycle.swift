@@ -42,6 +42,9 @@ func sample(_ op:String) -> Row {
         return ["local_id":4,"is_read":false,"is_flagged":true,"categories":["Design","This week"],"subject":"Revised design options","from_name":"Morgan Li","received":"2026-12-16T17:23:00Z","from":"morgan@example.org","to":["alex@example.org"],"body":"Hi Alex,\n\nThe second layout has a lot more room for the project timeline. I’ve put both versions in the attached PDF.\n\nWhich do you prefer?\n\nMorgan","attachments":[["name":"Design review.pdf","cached":true]]]
     case "hosts": return ["hosts":[["host":"codex","status":"registered"],["host":"claude-code","status":"detected"],["host":"claude-desktop","status":"registered"]]]
     case "status": return ["health":["state":"healthy"],"settings":["mode":"inbox","days":30],"inbox":117,"unread":8,"drafts":3,"worker":["mode":"streaming","checked_at":Int(Date().timeIntervalSince1970)-12]]
+    case "writing-style": return ["enabled":true,"preferred_format":"plain",
+        "summary":"Start with the decision. Keep routine replies short.",
+        "guide":"## Team replies\nSkip the greeting in an active thread. Use one short paragraph.\n\n## Client updates\nExplain what changed and give the next step."]
     case "signatures": return ["new":["markdown":"**Alex Morgan**\nDesign lead\n[Website](https://example.org)"]]
     case "preview": return ["html":"<b>Alex Morgan</b><br>Design lead<br>Website"]
     default: return [:]
@@ -98,6 +101,7 @@ func sample(_ op:String) -> Row {
             } else if i < 6 { model.step = i } else {
                 if i == 8 && CommandLine.arguments.contains("--drafts") { model.mailFolder = "drafts" }
                 model.setup = false; model.page = i == 6 ? .updates : i == 7 ? .reviews : .mail
+                if i == 6 && CommandLine.arguments.contains("--writing-style") { model.page = .writingStyle }
                 model.reviews = [["id":"fixture","host":"Example agent","account":"work","subject":"Project update","sender":"alex@example.org",
                     "to":["casey@example.org"],"details":"Cc: none\nBcc: none\nAttachments: none","body":"Thanks for the update!","expires":Int(Date().timeIntervalSince1970)+100]]
                 model.reviewing = "fixture"

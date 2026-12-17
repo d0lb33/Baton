@@ -1,5 +1,14 @@
 # Baton for Mac
 
+## Writing Style
+
+Choose a mailbox, then **Writing Style** from the settings menu.
+Use **Import…** to load a guide or **Learn my writing style** to ask a
+connected agent for a proposal. Importing changes only the editor until
+you save. The learning prompt copies only instructions, the account label
+and the selected range. Review the [sampling limits and privacy guidance](../README.md#writing-style-in-11-beta-2)
+before approving access to Sent excerpts.
+
 ## Gmail and Yahoo Mail in the 1.1 beta
 
 1. In **Accounts**, select **Add mailbox…**, then **Add another mailbox** if prompted. Choose **Gmail** or **Yahoo Mail**.

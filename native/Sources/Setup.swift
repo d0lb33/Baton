@@ -335,6 +335,7 @@ struct SettingsPage: View {
             switch page {
             case .accounts: Accounts()
             case .access: Access().id(m.label)
+            case .writingStyle: WritingStyle(account:m.label,identity:m.identity).id([m.label,m.identity])
             case .signatures: Signatures().id(m.label)
             case .sync: Sync().id(m.label)
             case .agents: Hosts()

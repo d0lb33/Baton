@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0b2 · Unreleased
+
+**Writing Style** gives each Outlook, Gmail and Yahoo mailbox its own encrypted writing guide.
+
+- Import, preview, edit, pause or clear a guide in the Mac app or manage it from the CLI.
+- Give agents a short summary and preferred email format automatically. Agents can request the full enabled guide when needed.
+- Use **Learn my writing style** to ask a connected agent to propose a guide from a limited sample of Sent mail. Automatic redaction can miss private details. Review sharing and saving separately.
+
 ## 1.1.0b1 · 2026-12-17
 
 **Baton 1.1 Beta 1** adds Gmail and Yahoo alongside Outlook in the three-pane Mac app, CLI and MCP server. To update from Exchange Mail, open **General & updates**, select **Beta** and click **Check for updates**. New mailboxes start private.
