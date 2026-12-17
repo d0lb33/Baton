@@ -19,6 +19,8 @@ OUT = ROOT / "dist/beta"
 CACHE = OUT / "runtime"
 APP = OUT / channel.NAME
 SOURCE = ROOT / "native"
+# Keep the managed Python prefix separate from the macOS Keychain home.
+BUILD_HOME = Path(os.environ.get("EXCHANGE_MAIL_BUILD_HOME", Path.home()))
 BUILD = channel.number(VERSION)
 
 
@@ -41,7 +43,7 @@ def keypair():
 
 
 def python(resources, work):
-    install = Path.home() / ".local/share/uv/python/cpython-3.13.12-macos-aarch64-none"
+    install = BUILD_HOME / ".local/share/uv/python/cpython-3.13.12-macos-aarch64-none"
     if not install.is_dir():
         run("uv", "python", "install", "--no-bin", "3.13.12")
     binary = install / "bin/python3.13"
@@ -127,7 +129,7 @@ def build(work, public, destination=APP):
     for path in app.rglob("*"):
         if path.is_file():
             data = path.read_bytes()
-            if os.fsencode(Path.home()) in data or os.fsencode(ROOT) in data:
+            if os.fsencode(BUILD_HOME) in data or os.fsencode(ROOT) in data:
                 raise RuntimeError(f"Build machine path in {path.relative_to(app)}")
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--strict", app)

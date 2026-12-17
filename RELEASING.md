@@ -51,7 +51,9 @@ before taking further action. Do not blindly retry a partially published build.
 
 Run `gh workflow run verify-signing.yml --ref main -R d0lb33/exchange-mail-mcp`
 after rotating credentials. This manual workflow uses the release signing
-script on a pinned Beta 5 source commit. It submits the signed disk image to
+script on the pinned Beta 5 app source. A build-only patch lets the Python
+builder use an isolated installation prefix while preserving the Mac runner’s
+Keychain home. The test submits the signed disk image to
 Apple, validates the stapled app and disk image, then checks the packaged ZIP
 and MCP server on the disposable Mac. It has read-only repository access,
 uses no tap token and uploads no release assets. Update the pinned commit,
