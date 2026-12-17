@@ -1,0 +1,55 @@
+name: Verify beta signing
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mail-signing-test
+  cancel-in-progress: false
+
+jobs:
+  notarize:
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    environment: beta
+    env:
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: control
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 04daa651dc49db2bb6e90f0469232a20899b2c1d  # v1.0.0b5
+          persist-credentials: false
+          path: source
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.13.5'
+          enable-cache: false
+      - working-directory: source
+        run: |
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
+          uv python install --no-bin 3.13.12
+          uv sync --python 3.13.12 --all-packages --locked
+      - name: Sign and notarize the Mac beta
+        working-directory: source
+        env:
+          DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          BETA_PUBLISHER_B64: ${{ secrets.BETA_PUBLISHER_B64 }}
+        run: bash ../control/.github/sign.sh
+      - name: Validate the signed application packaged for updates
+        working-directory: source
+        run: |
+          set -euo pipefail
+          ditto -x -k dist/beta/ExchangeMail-1.0.0b5-arm64.zip "$RUNNER_TEMP/verified"
+          app="$RUNNER_TEMP/verified/Exchange Mail Beta.app"
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          syspolicy_check distribution "$app"
+          test "$("$app/Contents/Resources/bin/exchange-mail" --version)" = 'exchange-mail 1.0.0b5'
