@@ -17,7 +17,7 @@ from mcp.client.stdio import stdio_client
 from exchange_mail import MailError, __version__, profiles, read_pool, service
 from exchange_mail.mcp_relay import Relay
 from exchange_mail.mcp_server import _scoped, bridge_for
-from exchange_mail.installation import LauncherWatch
+from exchange_mail.installation import LEGACY_CLI, LauncherWatch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -137,7 +137,7 @@ class SharedUpgrade(unittest.IsolatedAsyncioTestCase):
             (app / "homebrew-install").write_text(str(app / "mail-mcp"))
             label = subprocess.check_output([sys.executable, "-c", "from exchange_mail.service import LABEL; print(LABEL)"],
                                             env={**os.environ, **env}, cwd=app, text=True).strip()
-            self.assertTrue(label.startswith("com.d0lb33.exchange-mail.mcp."))
+            self.assertTrue(label.startswith(f"com.d0lb33.{LEGACY_CLI}.mcp."))
             self.assertNotEqual(label, service.LABEL)
             self.addCleanup(subprocess.run, ["/bin/launchctl", "bootout", f"gui/{os.getuid()}/{label}"],
                             capture_output=True, timeout=10)

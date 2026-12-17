@@ -1,10 +1,10 @@
-# Releasing Exchange Mail
+# Releasing Baton
 
 ## GitHub Actions releases
 
 Both channels use **one app** and the same publisher key. A push runs
 offline tests. A tag alone never publishes. Only a manual
-[Release workflow](https://github.com/d0lb33/exchange-mail-mcp/actions/workflows/release.yml)
+[Release workflow](https://github.com/d0lb33/Baton/actions/workflows/release.yml)
 dispatch with **publish** on `main` can distribute a build.
 
 | Tag example | Distribution |
@@ -45,7 +45,7 @@ The same ZIP powers Homebrew and in-app updates.
    Checks to pass. Tag the exact commit. For example, for a preview run
 
    ```sh
-   git tag -a v1.1.0b1 -m "Exchange Mail 1.1 Beta 1"
+   git tag -a v1.1.0b1 -m "Baton 1.1 Beta 1"
    git push origin refs/tags/v1.1.0b1
    ./scripts/release check v1.1.0b1
    ```

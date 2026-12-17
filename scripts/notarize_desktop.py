@@ -45,7 +45,7 @@ def prepare(identity, key):
         sign(app, identity)
         desktop.run("codesign", "--verify", "--deep", "--strict", app)
         desktop.channel.test(app)
-        desktop.run(resources / "bin/exchange-mail-mcp", "--version")
+        desktop.run(resources / "bin/baton-mcp", "--version")
         image = work / "image"
         image.mkdir()
         desktop.run("ditto", app, image / NAME)

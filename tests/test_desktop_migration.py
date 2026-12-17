@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from exchange_mail import MailError, agents, desktop, profiles, sync_settings as sync
 from exchange_mail import desktop_migration as migration
+from exchange_mail.installation import LEGACY_RELAY, service_identity
 
 
 class Upgrade(unittest.TestCase):
@@ -17,7 +18,7 @@ class Upgrade(unittest.TestCase):
         self.root = Path(temp.name)
         self.paths = {name:self.root / name for name in agents.HOSTS}
         self.binary = self.root / "Exchange Mail.app/Contents/Resources/bin"
-        self.old = dict(command="/opt/homebrew/opt/exchange-mail/bin/exchange-mail-mcp",
+        self.old = dict(command="/opt/homebrew/opt/exchange-mail/bin/" + LEGACY_RELAY,
                         args=["--hx-session", "live"])
         self.plist = self.root / "sync.plist"
         for target, name, value in (
@@ -38,6 +39,22 @@ class Upgrade(unittest.TestCase):
             path.write_text(agents._merge(host, "", "outlook", self.old))
         self.plist.write_bytes(plistlib.dumps(self.job))
 
+    def test_baton_homebrew_upgrade(self):
+        self.old["command"] = "/opt/homebrew/opt/exchange-mail/bin/baton-mcp"
+        self.create()
+        self.assertEqual(len(desktop.dispatch(dict(op="upgrade-preview"))["items"]), 4)
+
+    def test_launcher_alias_preserves_worker_and_requires_same_grants(self):
+        old = self.old["command"]
+        new = dict(self.old, command=str(Path(old).with_name("baton-mcp")))
+        self.assertEqual(service_identity(new["command"]), service_identity(old))
+        for host in agents.HOSTS:
+            config = agents._merge(host, "", "outlook", self.old)
+            self.assertEqual(agents._merge(host, config, "outlook", new), config)
+            for other in (dict(new, args=["--account", "other"]), dict(new, command="/other/bin/baton-mcp")):
+                with self.assertRaises(MailError):
+                    agents._merge(host, config, "outlook", other)
+
     def test_preserve_names_comments_and_permissions(self):
         self.create()
         path = self.paths["codex"]
@@ -53,7 +70,7 @@ class Upgrade(unittest.TestCase):
         self.assertIn('command = "unrelated"', path.read_text())
         for host, file in self.paths.items():
             entry = migration._servers(host, file.read_text())["outlook"]
-            self.assertEqual(entry["command"], str(self.binary / "exchange-mail-mcp"))
+            self.assertEqual(entry["command"], str(self.binary / "baton-mcp"))
             self.assertEqual(entry["args"], self.old["args"] + ["--confirmation","desktop"])
         self.assertEqual(migration.preview()["items"], [])
         self.assertTrue(all(row["status"] == "registered" for row in desktop.hosts()))

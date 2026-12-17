@@ -1,6 +1,6 @@
 [project]
 name = "exchange-mail"
-version = "1.1.0b2"
+version = "1.1.0"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = [
@@ -19,10 +19,9 @@ dependencies = [
 baton = "mail_cli:entrypoint"
 baton-mcp = "exchange_mail.mcp_relay:main"
 exchange-mail = "mail_cli:entrypoint"
-exchange-mail-mcp = "exchange_mail.mcp_relay:main"
 
 [project.urls]
-Homepage = "https://github.com/d0lb33/exchange-mail-mcp"
+Homepage = "https://github.com/d0lb33/Baton"
 
 [build-system]
 requires = ["setuptools>=68"]

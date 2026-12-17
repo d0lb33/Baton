@@ -1,12 +1,13 @@
-# Exchange Mail for Mac
+# Baton for Mac
 
 On Apple silicon with macOS 14 or later, install the [menu bar app](Casks/exchange-mail-app.rb).
 
 ```sh
 brew install --cask d0lb33/mail/exchange-mail-app
-open -a "Exchange Mail"
+open "/Applications/Exchange Mail.app"
 ```
 
+The existing app bundle name and Homebrew tokens stay the same for upgrades.
 Use the envelope in the menu bar to browse cached mail, adjust sync and review
 send requests. In **General & updates**, enable automatic updates and leave
 **Stable** selected for official releases. Choose **Beta** to include previews.
@@ -24,9 +25,9 @@ Install the [formula](Formula/exchange-mail.rb) if you prefer the command line.
 
 ```sh
 brew install d0lb33/mail/exchange-mail
-exchange-mail setup
+baton setup
 ```
 
 To update an existing CLI, run `brew update && brew upgrade d0lb33/mail/exchange-mail`.
 This keeps your setup and does not install the desktop app.
-[CLI and MCP guide](https://github.com/@REPO@#install-the-cli)
+[Baton CLI and MCP guide](https://github.com/@REPO@#install-the-cli)

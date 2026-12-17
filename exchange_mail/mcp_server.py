@@ -774,7 +774,7 @@ def create_server(bridge, *, limiter=None, releases=None, reviews=None):
     notice = ("Each send requires its own user confirmation. Never approve it for the user."
               if bridge.allow_send else "This server cannot send mail.")
     routing = _ROUTING if isinstance(bridge, AccountBridge) else ""
-    server = MailServer("exchange-mail", version=__version__, instructions=routing + _INSTRUCTIONS + notice,
+    server = MailServer("baton", version=__version__, instructions=routing + _INSTRUCTIONS + notice,
                         lifespan=_lifespan)
     # Keep blocking HTTP and SQLite off the event loop. A canceled request
     # must not release the next write while its worker is still running.
@@ -890,7 +890,7 @@ def create_server(bridge, *, limiter=None, releases=None, reviews=None):
         except auth.LoginRequired:
             profile = getattr(bridge, "profile", profiles.DEFAULT)
             return _result({"error": "login_required",
-                            "message": f"Run exchange-mail --account {profile} setup in a terminal "
+                            "message": f"Run baton --account {profile} setup in a terminal "
                                        f"(from the checkout, ./mail --account {profile} setup), "
                                        "then refresh MCP tools."}, error=True)
         except MailError as exc:
@@ -913,8 +913,8 @@ async def _check_releases(bridge):
 
 
 def _parse(argv):
-    parser = argparse.ArgumentParser(prog="mail-mcp", description=__doc__, allow_abbrev=False)
-    parser.add_argument("--version", action="version", version=f"exchange-mail-mcp {__version__}")
+    parser = argparse.ArgumentParser(prog="baton-mcp", description=__doc__, allow_abbrev=False)
+    parser.add_argument("--version", action="version", version=f"baton-mcp {__version__}")
     parser.add_argument("--account", help="pin this server to one profile and disable account management")
     registration = parser.add_mutually_exclusive_group()
     registration.add_argument("--install-agents", choices=agents.HOSTS, nargs="+",
@@ -950,7 +950,7 @@ def _parse(argv):
     except MailError as exc:
         parser.error(str(exc))
     if multi and (args.access != "read" or args.allow_send or args.no_downloads):
-        parser.error("Use exchange-mail permissions for multi-account access. "
+        parser.error("Use baton permissions for multi-account access. "
                      "Use --account NAME for a pinned server with explicit launch flags.")
     if args.offline == "snapshot" and args.account != profiles.DEFAULT:
         parser.error("snapshots do not use named accounts")

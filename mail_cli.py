@@ -78,7 +78,7 @@ Local writing guide (one account)
 Reads preserve unread status. Use --json before the command for structured output.""")
     if alias:
         parser.epilog = parser.epilog.replace("./mail ", "baton ")
-    parser.add_argument("--version", action="version", version=("Baton " if alias else "exchange-mail ") + __version__)
+    parser.add_argument("--version", action="version", version="Baton " + __version__)
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--account", metavar="NAME", default=profiles.DEFAULT,
                         help="select a named login (default preserves the original session)")
@@ -1033,7 +1033,7 @@ def sync_command(args, *, imap_identity=None):
             if args.bodies or args.folder != "inbox" or args.interval != 5 or args.hx_session != "live":
                 raise MailError("Restart uses saved sync settings only.", code="invalid_mode")
             result = sync_settings.restart()
-            return emit(result) if args.json else print("Sync restart requested. Check exchange-mail daemon status.")
+            return emit(result) if args.json else print("Sync restart requested. Check baton daemon status.")
         if args.action == "status":
             identity = imap_identity or (hx_account(auth.session()["account"]) if auth.SESSION.is_file() else None)
             report = sync_settings.status(identity, cli=True, include_totals=args.json)
@@ -1083,7 +1083,7 @@ def main():
         return sync_settings.run(args.job)
     if args.command == "sync-settings":
         if args.json or args.hx_mode or args.hx_cache or args.hx_session or not sys.stdin.isatty():
-            raise MailError("Run exchange-mail sync-settings in an interactive terminal.", code="invalid_mode")
+            raise MailError("Run baton sync-settings in an interactive terminal.", code="invalid_mode")
         try:
             if args.account != profiles.DEFAULT:
                 if args.mailbox:
@@ -1096,7 +1096,7 @@ def main():
             return
     if args.command == "permissions":
         if args.json or args.hx_mode or args.hx_cache or args.hx_session or not sys.stdin.isatty():
-            raise MailError("Run exchange-mail permissions in an interactive terminal.", code="invalid_mode")
+            raise MailError("Run baton permissions in an interactive terminal.", code="invalid_mode")
         if args.account != profiles.DEFAULT and args.mailbox:
             raise MailError("Choose just one mailbox.", code="invalid_arguments")
         try:

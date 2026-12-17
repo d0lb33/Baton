@@ -3,6 +3,23 @@ import os
 from pathlib import Path
 
 
+# Keep 1.0 installations on the same sockets and developer release directory.
+LEGACY_CLI = "exchange-mail"
+LEGACY_RELAY = f"{LEGACY_CLI}-mcp"
+
+
+def service_identity(launcher):
+    """Both names must reach the original worker socket, including during an upgrade."""
+    path = Path(launcher)
+    return str(path.with_name(LEGACY_RELAY)) if path.name == "baton-mcp" else launcher
+
+
+def developer_home():
+    root = Path.home().resolve() / ".local/share"
+    previous = root / LEGACY_RELAY
+    return previous if (previous / "current").is_symlink() else root / "baton-mcp"
+
+
 def executable_target(launcher):
     """Follow the installed launcher only. Never execute paths from update notices."""
     try:

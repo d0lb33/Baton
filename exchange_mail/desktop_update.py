@@ -60,10 +60,10 @@ def release_root():
         repository = github_release.resolve()
     except requests.HTTPError as exc:
         # Shared networks can hit GitHub's anonymous API limit. Only signed app
-        # updates can use the original web route, never unsigned CLI notices.
+        # updates can use the default web route, never unsigned CLI notices.
         if exc.response is None or exc.response.status_code not in (403, 429):
             raise
-        repository = github_release.ORIGINAL
+        repository = github_release.DEFAULT_REPO
     return f"https://github.com/{repository}/releases"
 
 

@@ -1,6 +1,6 @@
 # Baton for Mac
 
-## Microsoft 365 in 1.1 Beta 2
+## Microsoft 365
 
 Choose **Microsoft 365**, name the profile and click **Sign in with Microsoft**.
 The app defaults to device-code sign-in with the
@@ -15,10 +15,10 @@ Choose a mailbox, then **Writing Style** from the settings menu.
 Use **Import…** to load a guide or **Learn my writing style** to ask a
 connected agent for a proposal. Importing changes only the editor until
 you save. The learning prompt copies only instructions, the account label
-and the selected range. Review the [sampling limits and privacy guidance](../README.md#writing-style-in-11-beta-2)
+and the selected range. Review the [sampling limits and privacy guidance](../README.md#writing-style)
 before approving access to Sent excerpts.
 
-## Gmail and Yahoo Mail in the 1.1 beta
+## Gmail and Yahoo Mail
 
 1. In **Accounts**, select **Add mailbox…**, then **Add another mailbox** if prompted. Choose **Gmail** or **Yahoo Mail**.
 2. Choose a new profile name and enter the email address for that provider. Enter an app password only in the secure field and select **Connect Gmail** or **Connect Yahoo Mail**.
@@ -26,24 +26,24 @@ before approving access to Sent excerpts.
    - For Yahoo, Ymail or Rocketmail, create an app password in Yahoo Account Security.
 3. Choose **Keep private and continue** to use the mailbox yourself. To share, choose read, draft or management access. Enable requests to send and disk export separately. Each send needs your approval. Revoke this in **Accounts → Stop sharing…**.
 4. Choose signatures for new mail and replies. Under **Background sync**, select on demand, Inbox or Inbox plus additional folders. Automatic sync can download bodies and attachments while the app is closed.
-5. In **Mail**, select **Inbox** and use the toolbar refresh button to sync recent messages. Open a message to load the formatted copy without marking it read. Select an attachment to fetch it. Search here covers downloaded content. For live search use the CLI or MCP for [Gmail](../README.md#try-gmail-in-the-beta) or [Yahoo](../README.md#try-yahoo-in-the-beta).
+5. In **Mail**, select **Inbox** and use the toolbar refresh button to sync recent messages. Open a message to load the formatted copy without marking it read. Select an attachment to fetch it. Search here covers downloaded content. For live search use the CLI or MCP for [Gmail](../README.md#gmail) or [Yahoo](../README.md#yahoo).
 
 The app stores the login encrypted with a Keychain-protected key. **Sign in again…** accepts a replacement app password for the same address and keeps sharing settings. When reviewing a send request, editing creates a replacement draft and requires fresh approval. If the server delays notifications, Baton also checks for changes periodically. The app keeps the existing bundle path and MCP registration name for upgrades.
 
-## Exchange Mail 1.0
+## Baton for Mac
 
-Exchange Mail runs in the menu bar on Apple silicon and macOS 14 or later.
+Baton runs in the menu bar on Apple silicon and macOS 14 or later.
 It includes the CLI, MCP server and Python runtime. Outlook can stay closed.
 
 ## Install the app
 
-Download the **arm64 ZIP** from the [latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest).
+Download the **arm64 ZIP** from the [latest release](https://github.com/d0lb33/Baton/releases/latest).
 Unzip it, drag **Exchange Mail** to Applications and open it there.
 Alternatively, install the same signed and notarized app using Homebrew.
 
 ```sh
 brew install --cask d0lb33/mail/exchange-mail-app
-open -a "Exchange Mail"
+open "/Applications/Exchange Mail.app"
 ```
 
 If Homebrew asks for trust, review the [cask](https://github.com/d0lb33/homebrew-mail/blob/main/Casks/exchange-mail-app.rb).
@@ -52,14 +52,14 @@ If you already installed the ZIP, use the app’s updater.
 ## First launch
 
 1. If you see **Upgrade from Homebrew**, follow the [migration steps](#upgrade-from-homebrew) below.
-2. Use a profile already on the Mac or choose a new name such as `work` and enter your authorized Microsoft public application ID. Device sign-in is the default. Follow Microsoft's prompt, using only the code shown by the app. Do not share the code in chat.
+2. Use a profile already on the Mac or choose a new name such as `work` and choose your provider. For Microsoft 365, enter an optional client ID in **Advanced settings** or use the default. Follow Microsoft's prompt, using only the code shown by the app. Do not share the code in chat.
 3. Choose what to share. A new named profile stays private until you grant access. **Read mail** allows inspection. **Read and draft** adds drafts and replies. **Manage mail** includes moves, deletions, flags and categories. Saving attachments to disk and requesting sends have their own controls. Enable notifications if you want banners for send requests.
 4. Set a signature with optional embedded PNG. You can apply one signature to both message types or configure New mail and Replies independently. The preview blocks hosted images.
 5. Choose on-demand or background sync. Select Inbox plus folders to add paths such as Archive. All available history can take considerable time and space. Downloads run through the existing sync worker. Visit **Sync & storage** for progress, errors and approximate payload size. Pausing leaves your cache in place. Sync Inbox now refreshes the recent Inbox window.
 6. Select Codex, Claude Code or Claude Desktop to add the user-wide `outlook` MCP server. Restart selected hosts once and ask them to list accounts with `outlook`. You can skip registration and use the menu bar alone.
 7. Choose whether to open at login and automatically install updates. Both switches start off. Look for the envelope in the menu bar. Closing the window leaves the app running.
 
-When the app first opens an existing profile, macOS may ask **Exchange Mail** for access to `exchange-mail` and `exchange-mail.cache`. These protect your login and local cache. The separate Homebrew CLI can still appear as Python. Deny unexpected requests.
+When the app first opens an existing profile, macOS may ask **Baton** for access to `exchange-mail` and `exchange-mail.cache`. These protect your login and local cache. The separate Homebrew CLI can still appear as Python. Deny unexpected requests.
 
 Click the menu bar envelope to check sync, switch accounts or review a send request. Click **Unread in Inbox** or **Drafts** to jump to that list. **Browse cached mail** resets the filters. The envelope briefly moves when a new approval arrives.
 
@@ -108,14 +108,14 @@ updates automatically. These settings are independent.
 | **Beta** | The newest eligible preview or official release |
 
 You can change channels without signing in again. Returning to Stable from a
-newer preview waits for a newer official build. Exchange Mail never downgrades.
+newer preview waits for a newer official build. Baton never downgrades.
 Automatic checks run daily when the app is open and idle. Finish pending
 approvals before updating. To update on demand, click **Check for updates**
 and then **Update and reopen**. The app verifies the signed manifest and ZIP,
 checks the new app and reopens it. If your AI app still reports an older
 version, reconnect its Outlook server.
 
-For a manual Homebrew update on Stable, quit Exchange Mail first.
+For a manual Homebrew update on Stable, quit Baton first.
 
 ```sh
 brew update && brew upgrade --cask --greedy-auto-updates d0lb33/mail/exchange-mail-app
@@ -126,7 +126,7 @@ formula is managed separately.
 
 Before removing the app, switch app-managed sync to On demand or reapply
 sync with the CLI. Turn off Open at login. Remove app-based `outlook`
-registrations or restore the CLI command using `exchange-mail-mcp --print-config`.
+registrations or restore the CLI command using `baton-mcp --print-config`.
 Quit the app and run `brew uninstall --cask d0lb33/mail/exchange-mail-app`
 or move a manual installation to Trash. Profiles and cached mail remain on disk.
 

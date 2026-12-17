@@ -1,19 +1,75 @@
-# Baton for Mac · 1.1 beta
+# Baton for Mac
 
-Baton is the new name for Exchange Mail. **Baton 1.1 Beta 1** adds Gmail,
-Yahoo Mail and Ymail alongside Outlook.
+Manage Outlook, Gmail and Yahoo Mail from the menu bar, Claude or Codex.
+Baton keeps a searchable local cache, lets you set access per mailbox and
+asks you to review each outgoing message before sending.
 
-**Already using Exchange Mail?** Open **General & updates**, choose **Beta**
-and click **Check for updates**. Your existing Outlook profile and agent
-registrations carry over. New mailboxes start private. Switching back to
-Stable waits for a newer stable release.
+**[Download Baton 1.1 for Apple silicon](https://github.com/d0lb33/Baton/releases/download/v1.1.0/ExchangeMail-1.1.0-arm64.zip)** · [Release notes](https://github.com/d0lb33/Baton/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
 
-**New to Baton?** [Download the beta for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.1.0b1/ExchangeMail-1.1.0b1-arm64.zip),
-unzip it and move **Exchange Mail.app** to Applications. It opens as Baton.
-Select **Beta** in **General & updates** to keep receiving previews.
-[Exchange Mail 1.0](#exchange-mail-10-for-mac) remains the stable Outlook release.
+**Upgrading from Exchange Mail?** Stay on **Stable**. Open **General & updates → Check for updates → Update and reopen**.
+Your mailboxes and agent connections carry over. Baton keeps the existing
+**Exchange Mail.app** filename and Homebrew package names so upgrades work in place.
 
-## Outlook setup in 1.1 Beta 2
+Open the envelope to browse Inbox, Drafts, Sent Items, Flagged and your
+folders. Select a message for a formatted reading pane. **Compose**, **Reply**
+and **Reply All** save unsent drafts. Open **Drafts** and choose **Review &
+send** to approve one exact message. [Mail and send review](native/README.md#mail-and-send-review)
+
+## Install on a Mac
+
+Use macOS 14 or later on Apple silicon. The signed, notarized app includes
+the CLI, MCP server and runtime. It works with Outlook closed.
+
+1. Download the ZIP above, unzip it and drag **Exchange Mail** to Applications.
+   Open it there. Look for the envelope in your menu bar.
+2. Select an existing profile or add [Microsoft 365](#outlook-setup), [Gmail](#gmail)
+   or [Yahoo Mail](#yahoo). New mailboxes start private.
+3. Choose what agents can access. Start with read access, then enable drafts,
+   mail management, attachment downloads or send requests as needed.
+4. Set a signature and choose which folders to sync. Select Claude Desktop,
+   Claude Code or Codex, then reopen the selected apps once.
+5. Ask your agent, “List my mail accounts and show the five newest Inbox
+   messages without marking them as read.”
+
+Prefer Homebrew? Install the same app with these commands, then open the
+envelope and follow setup. Use just one installation method.
+
+```sh
+brew install --cask d0lb33/mail/exchange-mail-app
+open "/Applications/Exchange Mail.app"
+```
+
+### Already using the Homebrew CLI?
+
+Keep the CLI installed. Finish pending approvals, quit the AI apps you want
+to connect, then install and open Baton. On **Upgrade from Homebrew**,
+review your connections and sync jobs and click **Upgrade selected**. Reopen
+your AI apps once. Standard `outlook` connections keep their names and access.
+A valid login, cached mail and signatures carry over. [Migration details](native/README.md#upgrade-from-homebrew)
+
+To stay terminal-only, run `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+This updates the CLI without installing the Mac app.
+
+### Updates
+
+Open **General & updates** from the menu bar. **Stable** is the default.
+Enable **Automatically install updates when idle** for daily checks, or click
+**Check for updates** yourself. Choose **Beta** to include previews. Both
+channels use the same app and settings. Returning to Stable waits for the
+next newer official release.
+
+Updates come from GitHub Releases. Starting with 1.0.1 the app, CLI and MCP
+server use GitHub’s repository ID to find the current project name. No GitHub
+account or update settings change is needed.
+
+### Compatibility
+
+For Microsoft 365, Baton uses the experimental Outlook Hx service channel.
+Testing has been limited to one Microsoft 365 account. Tenant policies and
+service changes can affect compatibility. Use only accounts and application
+registrations you are authorized to use.
+
+## Outlook setup
 
 Select **Microsoft 365**, choose a profile name and click **Sign in with
 Microsoft**. Baton uses the [Microsoft Outlook client ID](#outlook-application-compatibility-note)
@@ -22,7 +78,7 @@ open **Advanced settings** and enter its **Application (client) ID**.
 Clear the field to restore the default. Reconnecting an existing profile
 keeps its saved client and directory IDs.
 
-## Writing Style in 1.1 Beta 2
+## Writing Style
 
 Choose a mailbox in **Settings → Writing Style**. Type a guide or import a
 UTF-8 Markdown or text file. Set a preferred message format, add a short
@@ -85,9 +141,9 @@ writes the body and chooses `body_format`. Baton does not rewrite text
 you supply. Keep [signatures](#email-signatures) separate and avoid
 repeating a closing already included in the configured footer.
 
-## Try Gmail in the beta
+## Gmail
 
-Choose **Gmail** in [Baton for Mac](native/README.md#gmail-and-yahoo-mail-in-the-11-beta).
+Choose **Gmail** in [Baton for Mac](native/README.md#gmail-and-yahoo-mail).
 Enable 2-Step Verification and [create a Google app password](https://myaccount.google.com/apppasswords)
 named Baton. Some work, school and high-security accounts do not offer
 [app passwords](https://support.google.com/accounts/answer/185833).
@@ -95,7 +151,7 @@ Use the Gmail or Workspace address that issued the password. Enter the password
 only in Baton's secure field or at the hidden Terminal prompt. Keep it out of
 chat, command arguments and MCP settings.
 
-From the beta source checkout, run `uv sync --all-packages --locked` first.
+From the source checkout, run `uv sync --all-packages --locked` first.
 The optional test opens Inbox read-only and forgets the login. Connecting
 saves a private encrypted profile on this Mac. Each command uses that profile.
 
@@ -140,9 +196,9 @@ saves a private encrypted profile on this Mac. Each command uses that profile.
   revoke it. If the app password changes, use `gmail reconnect` with the
   original account and email address.
 
-## Try Yahoo in the beta
+## Yahoo
 
-In [Baton for Mac](native/README.md#gmail-and-yahoo-mail-in-the-11-beta), choose
+In [Baton for Mac](native/README.md#gmail-and-yahoo-mail), choose
 **Yahoo Mail** during setup. Use a separate named profile such as
 `personal`. Generate an app password for Baton in Yahoo Account Security
 and enter it only in the app or the hidden local CLI prompt. Keep your
@@ -263,80 +319,12 @@ This keeps the encrypted login and cache. To rotate the app password, run
 `./mail --account personal yahoo reconnect --email name@ymail.com` with
 the original address. Reconnecting preserves the account and sharing settings.
 
-The beta includes `baton` and `baton-mcp` entry points. Existing
+The Homebrew formula includes `baton` and `baton-mcp` entry points. Existing
 `exchange-mail` commands, the `outlook` registration, local state directory
 and the `Exchange Mail.app` bundle path are preserved for upgrades. A separate
 Git worktree still uses the same local state by default. To isolate development
 from an installed copy, set `EXCHANGE_MAIL_STATE_DIR` to a dedicated absolute
-directory outside the checkout for every beta process.
-
-## Exchange Mail 1.0 for Mac
-
-Use Outlook mail with Claude Desktop, Claude Code and Codex. The menu bar
-app brings together your cached mail, background sync, account permissions
-and send approvals. Search a mailbox, draft a formatted reply or save an
-attachment from your AI app. You review each outgoing message before it sends.
-
-**[Download Exchange Mail for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.0.3/ExchangeMail-1.0.3-arm64.zip)** · [Latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
-
-Open the envelope to browse Inbox, Drafts, Sent Items, Flagged and your
-folders. Select a message for a formatted reading pane. **Compose**, **Reply**
-and **Reply All** save unsent drafts. Open **Drafts** and choose **Review &
-send** to approve one exact message. [Mail and send review](native/README.md#mail-and-send-review)
-
-## Install on a Mac
-
-Use macOS 14 or later on Apple silicon. The signed, notarized app includes
-the CLI, MCP server and runtime. It works with Outlook closed.
-
-1. Download the ZIP above, unzip it and drag **Exchange Mail** to Applications.
-   Open it there. Look for the envelope in your menu bar.
-2. Select an existing profile or enter your authorized Microsoft application
-   ID and follow the device sign-in prompt. Keep the sign-in code private.
-3. Choose what agents can access. Start with read access, then enable drafts,
-   mail management, attachment downloads or send requests as needed.
-4. Set a signature and choose which folders to sync. Select Claude Desktop,
-   Claude Code or Codex, then reopen the selected apps once.
-5. Ask your agent, “List my Outlook accounts and show the five newest Inbox
-   messages without marking them as read.”
-
-Prefer Homebrew? Install the same app with these commands, then open the
-envelope and follow setup. Use just one installation method.
-
-```sh
-brew install --cask d0lb33/mail/exchange-mail-app
-open -a "Exchange Mail"
-```
-
-### Already using the Homebrew CLI?
-
-Keep the CLI installed. Finish pending approvals, quit the AI apps you want
-to connect, then install and open Exchange Mail. On **Upgrade from Homebrew**,
-review your connections and sync jobs and click **Upgrade selected**. Reopen
-your AI apps once. Standard `outlook` connections keep their names and access.
-A valid login, cached mail and signatures carry over. [Migration details](native/README.md#upgrade-from-homebrew)
-
-To stay terminal-only, run `brew update && brew upgrade d0lb33/mail/exchange-mail`.
-This updates the CLI without installing the Mac app.
-
-### Updates
-
-Open **General & updates** from the menu bar. **Stable** is the default.
-Enable **Automatically install updates when idle** for daily checks, or click
-**Check for updates** yourself. Choose **Beta** to include previews. Both
-channels use the same app and settings. Returning to Stable waits for the
-next newer official release.
-
-Updates come from GitHub Releases. Starting with 1.0.1 the app, CLI and MCP
-server use GitHub’s repository ID to find the current project name. No GitHub
-account or update settings change is needed.
-
-### Compatibility
-
-This independent client uses the experimental Outlook Hx service channel.
-Testing has been limited to one Microsoft 365 account. Tenant policies and
-service changes can affect compatibility. Use only accounts and application
-registrations you are authorized to use.
+directory outside the checkout for every development process.
 
 ## Install the CLI
 
@@ -346,7 +334,7 @@ before trusting it. Run these commands in Terminal.
 
 ```sh
 brew install d0lb33/mail/exchange-mail
-exchange-mail setup
+baton setup
 ```
 
 Homebrew may ask you to trust this formula during installation.
@@ -356,8 +344,8 @@ testing, see the [release guide](RELEASING.md).
 
 ### Sign in and connect your apps
 
-Run `exchange-mail setup` in Terminal. On a fresh install, running
-`exchange-mail` alone starts the same wizard. You can finish the entire
+Run `baton setup` in Terminal. On a fresh install, running
+`baton` alone starts the same wizard. You can finish the entire
 setup before opening Claude or Codex.
 
 1. At the application ID prompt, press Enter for Microsoft Outlook if
@@ -381,13 +369,13 @@ setup before opening Claude or Codex.
    Terminal to start automatic sync. Pressing Enter at final approval
    leaves sync unchanged.
 
-Reopen your apps and ask “List my Outlook accounts” to verify the connection.
+Reopen your apps and ask “List my mail accounts” to verify the connection.
 To add more mailboxes later, see [multiple accounts](#multiple-accounts).
 
 ### Change mailbox permissions
 
-Run `exchange-mail permissions` or ask “Help me change permissions for
-my Work mailbox.” You can also use `exchange-mail permissions Work` with a
+Run `baton permissions` or ask “Help me change permissions for
+my Work mailbox.” You can also use `baton permissions Work` with a
 label, alias or address. The `manage_permissions` MCP tool opens the same
 local review. Select a mailbox, check its address, choose access and
 downloads, then approve the summary in Terminal. Enter at the final
@@ -399,25 +387,25 @@ to list accounts to verify. Each send still requires separate confirmation.
 
 ### Register additional apps
 
-Use `exchange-mail setup --agents-only` to register apps without signing in.
-Use `exchange-mail setup --skip-agents` to sign in without registering apps.
+Use `baton setup --agents-only` to register apps without signing in.
+Use `baton setup --skip-agents` to sign in without registering apps.
 An existing multi-account server can see the default login unless you disconnect it.
 
 For scripts you can register specific apps directly, for example
 
 ```sh
-exchange-mail-mcp --install-agents claude-desktop
-exchange-mail-mcp --install-agents codex claude-code
+baton-mcp --install-agents claude-desktop
+baton-mcp --install-agents codex claude-code
 ```
 
-Manage downloads per mailbox with `exchange-mail permissions`.
+Manage downloads per mailbox with `baton permissions`.
 The default destination is `~/Downloads/Exchange Mail`. Override it
 with `--download-dir PATH`. Setting a directory alone grants no mailbox access.
 The CLI's `download` command accepts `--dir PATH`.
 
 The installer checks for conflicts before editing user settings. A matching
 entry is left in place. Review any conflicting server manually. For other
-clients or manual configuration use `exchange-mail-mcp --print-config`.
+clients or manual configuration use `baton-mcp --print-config`.
 Restart the apps after registration. Ask for `list_accounts`, then
 `mail_status` for the chosen account to verify permissions and available tools. Use only trusted
 clients. See [local storage](#sessions-and-local-data) and the
@@ -446,7 +434,7 @@ uv sync --all-packages --locked
 ./mail setup
 ```
 
-If you installed the two Python packages together, use `exchange-mail setup`
+If you installed the two Python packages together, use `baton setup`
 in their environment. On first use, press **Enter** to accept the Outlook
 client ID shown at the prompt, or supply another authorized Microsoft Entra
 **Application (client) ID**. Setup then displays a Microsoft
@@ -475,7 +463,7 @@ sign-in alone does not establish Hx access.
 
 In the interactive CLI, press Enter at the first setup prompt to use Outlook.
 An explicit `--client-id` takes precedence over the prompt or saved profile.
-In the Mac app starting with 1.1 Beta 2, leave the client ID blank in
+In the Mac app, leave the client ID blank in
 **Advanced settings** to use Outlook for a new profile.
 
 ### Using the signed-in profile
@@ -677,11 +665,11 @@ success. After local approval, ask the agent to check `list_accounts` again.
 You can also start the same local flow manually.
 
 ```sh
-exchange-mail --account campus manage connect --aliases school,university
-exchange-mail --account campus manage edit
-exchange-mail accounts
-exchange-mail --account campus inbox
-exchange-mail --account campus --hx-cache search 'budget'
+baton --account campus manage connect --aliases school,university
+baton --account campus manage edit
+baton accounts
+baton --account campus inbox
+baton --account campus --hx-cache search 'budget'
 ```
 
 Use the saved label with CLI `--account`. MCP mail tools require `account`,
@@ -696,7 +684,7 @@ for actual capabilities. Alias and permission settings are encrypted locally.
 Each profile has a separate sign-in, provider directory and sync worker.
 The shared cache separates mail by Microsoft account. For a host restricted
 to a single profile, generate a pinned entry with
-`exchange-mail-mcp --account campus --print-config`. Pinned servers omit account
+`baton-mcp --account campus --print-config`. Pinned servers omit account
 management and the per-call `account` field. Use `--account default` to restrict a host to the original login. A newly connected mailbox may need
 [folder discovery](#folder-and-message-actions).
 
@@ -1231,9 +1219,9 @@ and Outlook before taking further action.
 
 ### Background Inbox updates
 
-Run `exchange-mail sync-settings` or ask “Help me keep my Work Inbox in
+Run `baton sync-settings` or ask “Help me keep my Work Inbox in
 sync.” The `manage_sync` tool opens the same review in Terminal. You can
-also specify a mailbox with `exchange-mail sync-settings Work`. New sign-ins
+also specify a mailbox with `baton sync-settings Work`. New sign-ins
 and accounts added through chat offer this choice during setup.
 
 | Mode | What runs |
@@ -1242,7 +1230,7 @@ and accounts added through chat offer this choice during setup.
 | 2 · Background Inbox | Subscribe to Inbox changes and cache recent summaries and bodies. |
 | 3 · Extended | Suggest Sent Items, Drafts and Archive. Edit the list using folder paths or IDs. |
 
-Existing selections stay in place. Use `exchange-mail sync-settings` to add
+Existing selections stay in place. Use `baton sync-settings` to add
 Archive to an existing job. For a renamed or localized folder, use its
 actual path. Syncing Archive leaves the search scope you select unchanged.
 
@@ -1268,11 +1256,11 @@ Mail arrival alone does not start an AI chat.
 | “Refresh my Work Inbox now.” | `sync_now` refreshes the recent Inbox summary window once. |
 | “Turn off automatic sync for Work.” | `manage_sync` opens the local review. Choose 1 and confirm. |
 
-To check the worker in Terminal use `exchange-mail daemon status` or
-`exchange-mail --account work daemon status` with the saved CLI label.
+To check the worker in Terminal use `baton daemon status` or
+`baton --account work daemon status` with the saved CLI label.
 The MCP tool `sync_status` returns the same text in `display` and structured
 counts and check times in `folders`. Both read local state without requesting
-a refresh. Use `exchange-mail --json daemon status` for scripts.
+a refresh. Use `baton --json daemon status` for scripts.
 
 Each folder shows complete bodies cached for its most recent window. For
 example, `7 / 24` means 7 of the 24 recent messages have a complete body
@@ -1283,7 +1271,7 @@ connection can stay connected for a long time between checks.
 
 #### Health and recovery
 
-`exchange-mail doctor` checks the shared MCP process and reports background
+`baton doctor` checks the shared MCP process and reports background
 sync health separately for each profile. To update Homebrew, run
 
 ```sh
@@ -1302,13 +1290,13 @@ started test daemons and source checkouts are outside this mechanism.
 older running sync jobs from this installation when it starts. With MCP
 running, this happens automatically during the upgrade. If MCP was stopped,
 the handoff waits until it starts. Allow time for pending MCP calls and
-macOS startup. Run `exchange-mail doctor` to compare versions.
+macOS startup. Run `baton doctor` to compare versions.
 
 If a saved job still shows an old or unknown version, or you use an older
-worker without MCP, run `exchange-mail daemon restart` once. For a named
-mailbox use `exchange-mail --account work daemon restart`. Check the
-connection and last successful check with `exchange-mail daemon status`.
-Use `exchange-mail sync-settings` to change which folders or history to sync.
+worker without MCP, run `baton daemon restart` once. For a named
+mailbox use `baton --account work daemon restart`. Check the
+connection and last successful check with `baton daemon status`.
+Use `baton sync-settings` to change which folders or history to sync.
 
 The read-only watcher rejects mismatched replies and reconnects with a
 delay that grows from 2 to 60 seconds. It reconciles a fresh window against
@@ -1405,7 +1393,7 @@ once in each running host**. Use Claude Code's `/mcp` menu or reconnect the
 server in Codex. If your app has no reconnect control, quit and reopen it when
 convenient. An old process cannot turn into a relay. For a custom command
 pointing inside a particular Cellar version, use the stable path from
-`exchange-mail-mcp --print-config`. Keep your existing account, permission
+`baton-mcp --print-config`. Keep your existing account, permission
 and confirmation settings. No new sign-in is required for this migration.
 
 For subsequent compatible upgrades, leave chats open. After Homebrew switches
@@ -1417,12 +1405,12 @@ need a reconnect to see new tools or schemas. Ask the same chat for
 `list_accounts` to check its serving version. Use `mail_status` in pinned mode.
 
 ```sh
-exchange-mail doctor
-exchange-mail service status
-exchange-mail --json service status
-exchange-mail service restart
-exchange-mail service stop
-exchange-mail service start
+baton doctor
+baton service status
+baton --json service status
+baton service restart
+baton service stop
+baton service start
 ```
 
 Status reports the installed and running versions, worker PID, connected
@@ -1430,7 +1418,7 @@ relays and pending requests. It excludes standalone clients from older
 installs. Stopping pauses existing relays. Starting the service or opening a
 new relay brings them back. A manual restart also refreshes a source checkout
 after editing Python files. With a checkout, substitute `./mail` for
-`exchange-mail`. Use the same installation and state directory as the host.
+`baton`. Use the same installation and state directory as the host.
 
 The worker serializes mailbox operations, so a long operation or unanswered
 confirmation may delay other chats or an upgrade. A new call during shutdown
@@ -1446,7 +1434,7 @@ ends check the peer's user ID. Other software running as that same user is
 inside the trust boundary. Only connect trusted clients. If the service
 fails to start, check that you are logged into the Mac desktop, the configured
 state directory is available and the client can start the LaunchAgent.
-Run `exchange-mail service start` in Terminal to diagnose startup failures.
+Run `baton service start` in Terminal to diagnose startup failures.
 The service never falls back to a private copy of the server.
 
 ### Keeping the installed server up to date
@@ -1466,7 +1454,7 @@ skip the request. Checking requires an accessible public GitHub release.
 A local Homebrew build reads the version line from the original local tap
 on each live tool request instead. It makes no GitHub request. Leave the repo
 mounted and allow the host to read the local tap. The CLI command
-`exchange-mail check-update` checks the same source. Both modes honor
+`baton check-update` checks the same source. Both modes honor
 `EXCHANGE_MAIL_UPDATE_CHECK=0`. Ask for `list_accounts` to check the MCP
 version and update status even before signing in.
 
@@ -1475,7 +1463,7 @@ response once per connected session per version. The agent decides how to
 show it. There is no popup, idle chat message, download or automatic install.
 Use the returned command for local builds. For public Homebrew installations
 use `brew update && brew upgrade d0lb33/mail/exchange-mail`.
-Check `exchange-mail doctor` and verify `list_accounts` in an existing chat.
+Check `baton doctor` and verify `list_accounts` in an existing chat.
 See [the 0.6 migration](#shared-mcp-service-and-migration-to-06) for the one-time reconnect.
 
 For development installs the release helper uses Python 3.10+ and `uv`.
@@ -1521,7 +1509,7 @@ For rollback after a second successful install, run
 `./scripts/mcp-release rollback`. This swaps the
 last two builds. It leaves login data and SQLite unchanged and cannot undo
 mailbox operations or database migrations. Old builds remain under
-`~/.local/share/exchange-mail-mcp/releases`. Keep local state outside these build directories.
+`~/.local/share/baton-mcp/releases`. Keep local state outside these build directories.
 
 User-wide registration makes mail available from unrelated projects too.
 Only use trusted hosts and projects. Full write access permits moves and
@@ -1545,7 +1533,7 @@ per-mailbox settings.
 {
   "mcpServers": {
     "outlook": {
-      "command": "/absolute/path/to/exchange-mail-mcp/mail-mcp",
+      "command": "/absolute/path/to/Baton/mail-mcp",
       "args": ["--hx-session", "live"]
     }
   }
@@ -1678,7 +1666,7 @@ for isolated MCP client, stdio, SQLite and simulated provider checks.
 
 ### Confirming a send
 
-Choose option 4 or 5 in `exchange-mail permissions` for the mailbox.
+Choose option 4 or 5 in `baton permissions` for the mailbox.
 For a separate pinned server, generate a configuration with sending enabled.
 
 ```sh

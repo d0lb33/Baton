@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 from . import MailError, downloads, profiles
-from .installation import desktop_bin
+from .installation import desktop_bin, LEGACY_RELAY
 
 HOSTS = ("codex", "claude-code", "claude-desktop")
 
@@ -30,7 +30,7 @@ def configuration(account, *, hx_session="live", offline=None, access="read", al
         sys.executable, ["-I", "-m", "exchange_mail.mcp_relay"])
     homebrew = Path(sys.prefix) / "homebrew-install"
     if desktop_bin():
-        command, options = str(desktop_bin() / "exchange-mail-mcp"), []
+        command, options = str(desktop_bin() / "baton-mcp"), []
     elif homebrew.is_file():
         command, options = homebrew.read_text().strip(), []
     if offline:
@@ -76,6 +76,11 @@ def _merge(host, text, name, entry):
             servers[name] = entry
             return json.dumps(config, indent=2, ensure_ascii=False) + "\n"
     existing = servers[name]
+    # Accept a 1.0 launcher only within the same installation. Preserve the
+    # user's config verbatim and still compare every argument and grant.
+    command = Path(entry["command"])
+    if command.name == "baton-mcp" and existing.get("command") == str(command.with_name(LEGACY_RELAY)):
+        entry = dict(entry, command=existing["command"])
     if all(existing.get(key) == value for key, value in entry.items()):
         return text
     raise MailError(f"{host} already has a different {name} server. Review it before changing access.",
@@ -157,7 +162,7 @@ def guided_setup(account, *, agents_only=False):
     """Ask before writing any host configuration. Only called from the interactive CLI."""
     menu = {"1": "claude-desktop", "2": "claude-code", "3": "codex"}
     detected = _detected()
-    retry = "exchange-mail" + (f" --account {account}" if account != profiles.DEFAULT else "") + " setup --agents-only"
+    retry = "baton" + (f" --account {account}" if account != profiles.DEFAULT else "") + " setup --agents-only"
     print(f"Connect {account} mail for this Mac user across projects. Quit the selected apps first.",
           file=sys.stderr)
     if account == profiles.DEFAULT:
@@ -182,7 +187,7 @@ def guided_setup(account, *, agents_only=False):
             print("Please choose from the listed apps.", file=sys.stderr)
         if account == profiles.DEFAULT and agents_only:
             install(hosts, *configuration(account))
-            print("Use exchange-mail permissions to review a connected mailbox.")
+            print("Use baton permissions to review a connected mailbox.")
             return
         print(f"Choose access for the {account} mailbox.", file=sys.stderr)
         access, send = choose_access()

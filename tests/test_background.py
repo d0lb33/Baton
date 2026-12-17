@@ -152,7 +152,7 @@ class Background(unittest.TestCase):
                 self.call(tool, attachments=True)
         with patch.object(managed.subprocess, "run", side_effect=OSError):
             result = self.call("manage_sync")["result"]
-            self.assertEqual(result["terminal_command"], "exchange-mail sync-settings default")
+            self.assertEqual(result["terminal_command"], "baton sync-settings default")
         self.launch.assert_not_called()
         status = self.call("sync_status")["result"]
         self.assertFalse(status["worker"]["running"])

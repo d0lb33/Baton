@@ -13,7 +13,7 @@ import time
 
 from . import MailError, __version__
 from .state import STATE
-from .installation import desktop_bin
+from .installation import LEGACY_CLI, desktop_bin, developer_home, service_identity
 
 MARKER = Path(sys.prefix) / "homebrew-install"
 BREW = MARKER.is_file()
@@ -21,12 +21,12 @@ BREW = MARKER.is_file()
 
 def launcher():
     if desktop_bin():
-        return [str(desktop_bin() / "exchange-mail-mcp")]
+        return [str(desktop_bin() / "baton-mcp")]
     if BREW:
         return [MARKER.read_text().strip()]
     checkout = Path(__file__).resolve().parents[1] / "mail-mcp"
     # The developer installer switches this link atomically between builds.
-    releases = Path.home().resolve() / ".local/share/exchange-mail-mcp/releases"
+    releases = developer_home() / "releases"
     if checkout.parent.parent == releases and (checkout.parent / "state-path").is_file():
         return [str(releases.parent / "current/run-mcp")]
     if checkout.is_file():
@@ -36,8 +36,8 @@ def launcher():
 
 # Cache the stable opt path before Homebrew unlinks the previous keg.
 COMMAND = launcher()
-KEY = hashlib.sha256(os.fsencode(str(STATE.resolve()) + "\0" + COMMAND[0])).hexdigest()[:16]
-LABEL = "com.d0lb33.exchange-mail.mcp." + KEY
+KEY = hashlib.sha256(os.fsencode(str(STATE.resolve()) + "\0" + service_identity(COMMAND[0]))).hexdigest()[:16]
+LABEL = f"com.d0lb33.{LEGACY_CLI}.mcp.{KEY}"
 ROOT = STATE / ("mcp-" + KEY)
 if len(os.fsencode(ROOT / "service.sock")) >= 103:
     ROOT = Path("/tmp") / f"exchange-mail-{os.getuid()}-{KEY}"
@@ -133,7 +133,7 @@ def _boot(persistent):
         def launchctl(*options):
             return subprocess.run(["/bin/launchctl", *options], capture_output=True, timeout=10).returncode
         if launchctl("bootstrap", domain, str(path)) and launchctl("kickstart", domain + "/" + LABEL):
-            raise MailError("Could not start the MCP LaunchAgent. Check exchange-mail doctor.", code="service_start")
+            raise MailError("Could not start the MCP LaunchAgent. Check baton doctor.", code="service_start")
     else:
         # A checkout may use a temporary venv or fixture provider. Keep it
         # separate from Homebrew and do not register it with launchd.
@@ -157,7 +157,7 @@ def ensure(*, persistent=False):
             if control()["running"]:
                 return
             time.sleep(.08)
-    raise MailError("MCP worker failed to start. Run exchange-mail doctor.", code="service_start")
+    raise MailError("MCP worker failed to start. Run baton doctor.", code="service_start")
 
 
 def manage(action):
@@ -211,7 +211,7 @@ def cli(action, as_json):
                 details.append(f"last check {row['age_seconds']}s ago")
             print(f"Background sync · {label} · " + " · ".join(filter(None, details)))
             if row.get("mode") in ("streaming", "polling", "reconnecting") and row.get("version") != __version__:
-                print(f"  Sync version differs or is unknown. If it stays that way, run exchange-mail --account {label} daemon restart.")
+                print(f"  Sync version differs or is unknown. If it stays that way, run baton --account {label} daemon restart.")
             if row["stale"]:
-                print(f"  Warning · Cached mail may be stale. Run exchange-mail --account {label} daemon status.")
+                print(f"  Warning · Cached mail may be stale. Run baton --account {label} daemon status.")
         print("Reconnect pre-0.6 clients once. Check list_accounts for the version serving a chat.")

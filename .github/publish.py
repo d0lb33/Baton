@@ -57,8 +57,8 @@ def prepare_tap(tap, version, archive, cli):
     run("git", "add", formula, cask, "README.md", cwd=tap)
     run("git", "diff", "--cached", "--stat", cwd=tap)
     run("git", "diff", "--cached", "--check", cwd=tap)
-    run("git", "-c", "user.name=Exchange Mail Releases", "-c", "user.email=release@users.noreply.github.com",
-        "commit", "-m", "Publish Exchange Mail " + version, cwd=tap)
+    run("git", "-c", "user.name=Baton Releases", "-c", "user.email=release@users.noreply.github.com",
+        "commit", "-m", "Publish Baton " + version, cwd=tap)
 
 
 def preview_digest():

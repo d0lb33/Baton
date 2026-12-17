@@ -252,7 +252,7 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
         with patch.object(sys, "platform", "darwin"):
             self.open_terminal.side_effect = OSError()
             result = self.bridge.call("add_account", {"account": "SchoolMail"})["result"]
-        self.assertEqual(result["terminal_command"], "exchange-mail --account schoolmail manage connect")
+        self.assertEqual(result["terminal_command"], "baton --account schoolmail manage connect")
         self.assertEqual(result["status"], "manual_setup")
 
     def test_local_review_required_for_connect_edit_and_disconnect(self):
@@ -349,7 +349,7 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
         with patch.object(sys, "platform", "darwin"):
             self.open_terminal.side_effect = OSError()
             result = self.bridge.call("manage_permissions", {})["result"]
-        self.assertEqual(result["terminal_command"], "exchange-mail permissions")
+        self.assertEqual(result["terminal_command"], "baton permissions")
         self.cli("permissions", text="1\n4\ny\ny\n")
         self.assertFalse(self.accounts())
         self.assertNotIn("manage_permissions", [t["name"] for t in mcp_server.MailBridge().list_tools()])

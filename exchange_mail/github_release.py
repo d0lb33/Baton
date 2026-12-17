@@ -5,7 +5,7 @@ import re
 
 REPOSITORY_ID = 1497990902
 OWNER_ID = 18106388
-ORIGINAL = "d0lb33/exchange-mail-mcp"
+DEFAULT_REPO = "d0lb33/Baton"
 LOOKUP = f"https://api.github.com/repositories/{REPOSITORY_ID}"
 
 
@@ -26,7 +26,7 @@ def identity(data):
 def build_repository():
     """Use the verified Actions context for generated Homebrew and release links."""
     if os.environ.get("GITHUB_ACTIONS") != "true":
-        return ORIGINAL
+        return DEFAULT_REPO
     return identity(dict(id=int(os.environ["GITHUB_REPOSITORY_ID"]),
                          owner=dict(id=int(os.environ["GITHUB_REPOSITORY_OWNER_ID"])),
                          full_name=os.environ["GITHUB_REPOSITORY"]))

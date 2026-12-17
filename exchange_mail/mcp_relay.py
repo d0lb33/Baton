@@ -49,7 +49,7 @@ class Relay:
             if method == "restore":
                 continue
             self.emit(id=request_id, error=dict(code=-32001, message=(
-                "Outlook service disconnected. Outcome unknown. Check mailbox state before any retry.")))
+                "Baton service disconnected. Outcome unknown. Check mailbox state before any retry.")))
         self.pending.clear()
         self.prompts.clear()
         if not self.initialized:
@@ -64,7 +64,7 @@ class Relay:
                 if not greeting:
                     raise ConnectionError
                 if greeting != b"ready\n":
-                    raise MailError("Incompatible shared service arguments. Review exchange-mail-mcp --print-config and exchange-mail permissions.")
+                    raise MailError("Incompatible shared service arguments. Review baton-mcp --print-config and baton permissions.")
                 if self.initialized:
                     # This is a fresh private MCP session. Re-negotiate with
                     # the original client capabilities, including elicitation.
@@ -183,7 +183,7 @@ class Relay:
                             line, _, host = host.partition(b"\n")
                             obj = json.loads(line)
                             if "method" in obj and "id" in obj:
-                                self.emit(id=obj["id"], error=dict(code=-32002, message="Outlook service stopped."))
+                                self.emit(id=obj["id"], error=dict(code=-32002, message="Baton service stopped."))
                     continue
             ready = select.select([self.sock, 0], [], [], 0 if b"\n" in host else None)[0]
             try:
@@ -224,7 +224,7 @@ def main():
     try:
         Relay(args).run()
     except (OSError, ValueError, MailError) as exc:
-        print(str(exc) if isinstance(exc, MailError) else "Outlook relay unavailable. Run exchange-mail doctor.",
+        print(str(exc) if isinstance(exc, MailError) else "Baton relay unavailable. Run baton doctor.",
               file=sys.stderr)
         raise SystemExit(1) from None
 

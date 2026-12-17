@@ -465,7 +465,7 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
                                        env={"EXCHANGE_MAIL_STATE_DIR": str(app / ".exchange-mail")})
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             handshake = await client.initialize()
-            self.assertEqual(handshake.serverInfo.name, "exchange-mail")
+            self.assertEqual(handshake.serverInfo.name, "baton")
             self.assertIsNotNone(handshake.capabilities.tools)
             found = await self.call(client, "search_mail", {"folder": "inbox"})
             self.assertEqual(found["source"], HX_SNAPSHOT)

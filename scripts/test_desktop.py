@@ -12,6 +12,7 @@ from unittest.mock import patch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from exchange_mail.installation import LEGACY_RELAY
 from exchange_mail import desktop_update as updates, __version__
 
 OUT = Path(__file__).resolve().parents[1] / "dist/desktop"
@@ -32,7 +33,7 @@ def check_unicode(app, env):
         label = "Café · 東京 📫"
         reply = request(op="preview", entry={"markdown": label})
         assert label in reply.get("html", ""), "Packaged signature preview lost Unicode"
-        launcher = app / "Contents/Resources/bin/exchange-mail-mcp"
+        launcher = app / "Contents/Resources/bin" / LEGACY_RELAY
         config = {"description": label, "mcpServers": {"outlook": {
             "command": str(launcher.resolve()), "type": "stdio",
             "args": ["--hx-session", "live", "--confirmation", "desktop"]}}}
@@ -48,11 +49,11 @@ async def check(app, env):
     assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Baton"
     assert app.name == "Exchange Mail.app" and info["CFBundleIdentifier"] == "com.d0lb33.exchange-mail"
     assert info["CFBundleExecutable"] == "ExchangeMail" and info["EMVersion"] == __version__
-    params = StdioServerParameters(command=str(resources / "bin/exchange-mail-mcp"),
+    params = StdioServerParameters(command=str(resources / "bin/baton-mcp"),
                                    args=["--hx-session","live","--confirmation","desktop"], env=env)
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         result = await client.initialize()
-        assert result.serverInfo.version == __version__
+        assert result.serverInfo.name == "baton" and result.serverInfo.version == __version__
         tools = {t.name for t in (await client.list_tools()).tools}
         assert {"send_draft", "read_message", "list_accounts", "sync_now", "get_writing_style",
                 "set_writing_style", "clear_writing_style", "analyze_writing_style"} <= tools

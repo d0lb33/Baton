@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 SOURCE = Path(__file__).resolve().parents[1]
-HOME = Path.home().resolve() / ".local/share/exchange-mail-mcp"
+HOME = runpy.run_path(str(SOURCE / "exchange_mail/installation.py"))["developer_home"]()
 BUILDS = HOME / "releases"
 STATE = runpy.run_path(str(SOURCE / "exchange_mail/state.py"))["STATE"]
 FILES = ("pyproject.toml", "uv.lock", "mail", "mail-mcp", "mail_cli.py",

@@ -191,7 +191,7 @@ def _launch(args, result, next_step):
             pass
     result.update(status="awaiting_user" if started else "manual_setup", next_step=next_step)
     if not started:
-        result["terminal_command"] = shlex.join(["exchange-mail", *args])
+        result["terminal_command"] = shlex.join(["baton", *args])
     return result
 
 
@@ -218,7 +218,7 @@ def permissions(selector=None):
     from .agents import _ask
     rows = accounts()
     if not rows:
-        print("No connected mailboxes. Run exchange-mail setup or ask your agent to add one.")
+        print("No connected mailboxes. Run baton setup or ask your agent to add one.")
         return
     print("Baton · Mailbox permissions\nChanges apply to this mailbox across all connected apps.")
     if selector is None:

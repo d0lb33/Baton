@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from . import MailError, agents, auth, managed, profiles, sync_settings as sync
-from .installation import desktop_bin
+from .installation import desktop_bin, LEGACY_RELAY
 
 
 def _brew(command, tool):
@@ -34,7 +34,7 @@ def _servers(host, text):
 def _rewrite(host, text, entry):
     servers = _servers(host, text)
     old = servers.get("outlook", {})
-    if not _brew(old.get("command"), "exchange-mail-mcp"):
+    if not any(_brew(old.get("command"), tool) for tool in ("baton-mcp", LEGACY_RELAY)):
         return
     # Only managed, live default entries. Never turn a pinned, offline, or
     # restricted connection into one with access to the shared accounts.
@@ -116,7 +116,7 @@ def _scan():
                 old = path.read_bytes()
                 job = plistlib.loads(old)
                 command = job["ProgramArguments"][0]
-                if not _brew(command, "exchange-mail"):
+                if not any(_brew(command, tool) for tool in ("baton", "exchange-mail")):
                     continue
                 template = sync._job()
                 expected = dict(template, ProgramArguments=[command, *template["ProgramArguments"][1:]])

@@ -284,7 +284,7 @@ class DesktopUpdates(unittest.TestCase):
                 fetch.assert_called_with("https://github.com/d0lb33/renamed/releases/download/v1.1.0b3/ExchangeMail-1.1.0b3-arm64.zip",updates.MAX)
 
     def test_rename_between_check_and_install(self):
-        self.resolve.side_effect = ["d0lb33/exchange-mail-mcp", "d0lb33/baton"]
+        self.resolve.side_effect = ["d0lb33/previous-name", "d0lb33/Baton"]
         raw = self.manifest(version="1.1.0b3", channel="macos-arm64-beta")
         with patch.object(updates, "layout", return_value=(Path("/tmp/example"), self.key)), \
                 patch.object(updates, "__version__", "1.0.1"), patch.object(updates, "stage"), \
@@ -292,8 +292,8 @@ class DesktopUpdates(unittest.TestCase):
             info = updates.run(dict(op="check-update", channel="beta"))
             updates.run(dict(op="install-update", channel="beta", expected=info["version"]))
             self.assertEqual([call.args[0] for call in fetch.call_args_list], [
-                "https://github.com/d0lb33/exchange-mail-mcp/releases/latest/download/manifest.json",
-                "https://github.com/d0lb33/exchange-mail-mcp/releases/download/desktop-preview/manifest.json",
-                "https://github.com/d0lb33/baton/releases/latest/download/manifest.json",
-                "https://github.com/d0lb33/baton/releases/download/desktop-preview/manifest.json",
-                "https://github.com/d0lb33/baton/releases/download/v1.1.0b3/ExchangeMail-1.1.0b3-arm64.zip"])
+                "https://github.com/d0lb33/previous-name/releases/latest/download/manifest.json",
+                "https://github.com/d0lb33/previous-name/releases/download/desktop-preview/manifest.json",
+                "https://github.com/d0lb33/Baton/releases/latest/download/manifest.json",
+                "https://github.com/d0lb33/Baton/releases/download/desktop-preview/manifest.json",
+                "https://github.com/d0lb33/Baton/releases/download/v1.1.0b3/ExchangeMail-1.1.0b3-arm64.zip"])

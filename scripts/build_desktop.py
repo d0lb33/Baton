@@ -12,6 +12,7 @@ import tempfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from exchange_mail.installation import LEGACY_CLI, LEGACY_RELAY
 from exchange_mail import __version__ as VERSION, desktop_update as channel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +101,7 @@ for key, value in build_time_vars.items():
         "-Wl,-sectcreate,__TEXT,__info_plist," + str(info), "-o", worker)
     run("codesign", "--force", "--sign", "-", worker)
     (resources / "bin").mkdir()
-    for name, module in [("exchange-mail", "mail_cli"), ("exchange-mail-mcp", "exchange_mail.mcp_relay"),
+    for name, module in [(LEGACY_CLI, "mail_cli"), (LEGACY_RELAY, "exchange_mail.mcp_relay"),
                          ("baton", "mail_cli"), ("baton-mcp", "exchange_mail.mcp_relay")]:
         script = resources / "bin" / name
         script.write_text('#!/bin/sh\nexec "${0%/*}/../../Helpers/' + worker.name + '" -I -B -m ' + module + ' "$@"\n')
@@ -139,7 +140,7 @@ def build(work, public, destination=APP):
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--strict", app)
     channel.test(app)
-    for name in ("exchange-mail", "exchange-mail-mcp"):
+    for name in ("baton", "baton-mcp", LEGACY_RELAY):
         run(resources / "bin" / name, "--version")
     if destination.exists():
         channel.swap(destination, app)

@@ -1,15 +1,17 @@
 # Changelog
 
-## 1.1.0b2 · Unreleased
+## 1.1.0 · 2026-12-17
 
-New Microsoft 365 profiles on Mac default to the Outlook client ID and device-code sign-in.
-Use **Advanced settings** to enter your own client ID. Existing profiles keep their saved settings.
+**Baton 1.1** brings Outlook, Gmail and Yahoo Mail together in the Mac menu bar, CLI and MCP server.
 
-**Writing Style** gives each Outlook, Gmail and Yahoo mailbox its own encrypted writing guide.
+Already using Exchange Mail? Stay on **Stable**. Open **General & updates → Check for updates → Update and reopen**. Existing accounts, sync settings, agent permissions and connections carry over. Homebrew users keep the same package names.
 
-- Import, preview, edit, pause or clear a guide in the Mac app or manage it from the CLI.
-- Give agents a short summary and preferred email format automatically. Agents can request the full enabled guide when needed.
-- Use **Learn my writing style** to ask a connected agent to propose a guide from a limited sample of Sent mail. Automatic redaction can miss private details. Review sharing and saving separately.
+- Connect Gmail or Yahoo (including Ymail) with an app password. Each new mailbox starts private. Choose which accounts your agents can access and review each outgoing message before sending.
+- Search Gmail with its own operators, follow conversations, manage labels and archive messages. Sync mail in the background, read cached messages offline and save rich drafts and threaded replies with attachments and signatures.
+- Set up Microsoft 365 with the Outlook client ID and device sign-in by default. Use **Advanced settings** to enter your own authorized client ID. Existing profiles keep their settings.
+- Give each account an encrypted **Writing Style** guide. Import, edit, pause or clear it. Agents receive a summary and can request the full enabled guide.
+- **Learn my writing style** lets a connected agent propose a guide from selected Sent mail. Redaction can miss sensitive details. Review what you share and approve the guide separately.
+- Use `baton` and `baton-mcp` for new command-line connections. Existing launchers continue to work.
 
 ## 1.1.0b1 · 2026-12-17
 
@@ -320,7 +322,7 @@ Existing 0.6.x connections pick up the shared service update automatically.
 
 ## 0.1.0 · 2026-12-15
 
-First public release of Exchange Mail MCP for Apple Silicon Macs.
+First public release of the MCP server for Apple Silicon Macs.
 
 - Install the CLI and local MCP server from the `d0lb33/mail` Homebrew tap.
 - Register one Outlook server with Claude Desktop, Claude Code or Codex.

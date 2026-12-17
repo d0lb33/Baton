@@ -140,7 +140,7 @@ def restart():
     identity = _identity()
     path = _plist()
     if not settings(identity) or not path.exists():
-        raise MailError("No automatic sync job for this mailbox. Run exchange-mail sync-settings.",
+        raise MailError("No automatic sync job for this mailbox. Run baton sync-settings.",
                         code="sync_not_configured")
     if path.is_symlink() or plistlib.loads(path.read_bytes()) != _job():
         raise MailError("The login job differs from this installation. Review sync-settings.",
@@ -272,7 +272,7 @@ def review(identity):
             print("Sync settings unchanged.")
             return
         apply(identity, config)
-        print(f"Background sync requested. Check with exchange-mail --account {profiles.active} daemon status"
+        print(f"Background sync requested. Check with baton --account {profiles.active} daemon status"
               if config else "Background sync disabled.")
     except EOFError:
         print("Sync settings unchanged.")
@@ -284,7 +284,7 @@ def choose(selector=None):
         row = managed.resolve(rows, selector)
     else:
         if not rows:
-            print("No connected mailboxes. Run exchange-mail setup first.")
+            print("No connected mailboxes. Run baton setup first.")
             return
         for i, item in enumerate(rows, 1):
             print(f"  {i}  {item['account']} · {item['address'] or item['status']}")
