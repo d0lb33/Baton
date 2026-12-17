@@ -57,7 +57,11 @@ downgrades and changes to the expected version during an install.
 
 After verifying the public download, update `Casks/exchange-mail-beta.rb`
 in the tap. Match `version "1.0.0,N"` to the bundle's short and build versions
-and pin the SHA-256 of the final stapled DMG. Retain `auto_updates true`.
+and pin the SHA-256 of the final ZIP containing the stapled app. The disk
+image is stapled after packaging, so the enclosed app lacks its own
+offline ticket. Use the ZIP for the cask. Verify `xcrun stapler validate`
+and `syspolicy_check distribution` on the installed app. Test first launch
+through Launch Services with quarantine intact. Retain `auto_updates true`.
 Verify `brew style --cask`, `brew audit --cask` and `brew livecheck --cask`
 for the cask and test a fresh install and upgrade in isolation.
 Leave `Formula/exchange-mail.rb` untouched during a beta release.
