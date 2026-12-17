@@ -12,7 +12,7 @@ Push reviewed source directly to GitHub. Every branch push to `main` or
 `desktop-beta-1.0` and pull request targeting either branch runs offline
 tests. A version tag alone never deploys. Only a manual **publish** request
 on the [Release workflow](https://github.com/d0lb33/exchange-mail-mcp/actions/workflows/release.yml)
-can sign or distribute a build. The workflow definition runs from `main`.
+can distribute a build. The workflow definition runs from `main`.
 
 | Source branch | Tag | Result |
 | --- | --- | --- |
@@ -46,6 +46,16 @@ the full commit SHA from `git rev-parse 'v1.0.0b6^{commit}'`, and choose
 Publication requires the current branch tip. Never reuse a released version.
 If a job stops after an upload, compare the published hashes, tap and feed
 before taking further action. Do not blindly retry a partially published build.
+
+### Verify beta signing without publishing
+
+Run `gh workflow run verify-signing.yml --ref main -R d0lb33/exchange-mail-mcp`
+after rotating credentials. This manual workflow uses the release signing
+script on a pinned Beta 5 source commit. It submits the signed disk image to
+Apple, validates the stapled app and disk image, then checks the packaged ZIP
+and MCP server on the disposable Mac. It has read-only repository access,
+uses no tap token and uploads no release assets. Update the pinned commit,
+archive name and expected CLI version together when changing the test fixture.
 
 ### One-time GitHub configuration
 
