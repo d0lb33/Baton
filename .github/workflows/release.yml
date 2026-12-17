@@ -16,6 +16,7 @@ on:
         type: choice
         options:
           - check
+          - sign
           - publish
         default: check
         required: true
@@ -28,7 +29,7 @@ concurrency:
 jobs:
   verify:
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ contains(inputs.tag, 'b') && 'xcode-27' || 'macos-15' }}
+    runs-on: xcode-27
     timeout-minutes: 20
     outputs:
       channel: ${{ steps.version.outputs.channel }}
@@ -44,23 +45,18 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          [[ "$MODE" == check || "$MODE" == publish ]]
+          [[ "$MODE" == check || "$MODE" == sign || "$MODE" == publish ]]
           [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$TAG" =~ ^v1\.0\.0b[1-9][0-9]{0,5}$ ]]; then
-            branch=desktop-beta-1.0
-            echo channel=beta >> "$GITHUB_OUTPUT"
-          else
-            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            branch=main
-            echo channel=stable >> "$GITHUB_OUTPUT"
-          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(b[1-9][0-9]{0,2})?$ ]]
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$REVISION"
-          git merge-base --is-ancestor "$REVISION" "origin/$branch"
-          if [[ "$MODE" == publish ]]; then
-            test "$(git rev-parse "origin/$branch")" = "$REVISION"
+          git merge-base --is-ancestor "$REVISION" origin/main
+          if [[ "$MODE" != check ]]; then
+            test "$(git rev-parse origin/main)" = "$REVISION"
+            test "$GITHUB_SHA" = "$REVISION"
           fi
           git checkout --detach "$REVISION"
           grep -Fx "__version__ = \"${TAG#v}\"" exchange_mail/__init__.py
+          python3 -c 'import os; from exchange_mail.versions import channel; print("channel=" + channel(os.environ["TAG"][1:]))' >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
         with:
           version: '0.13.5'
@@ -75,20 +71,57 @@ jobs:
           uv sync --python 3.13.12 --all-packages --locked
           .venv/bin/python -m unittest discover -s tests -q
           .venv/bin/python -m scripts.check_hx_map
-          if [[ "$CHANNEL" == beta ]]; then
-            # Distinguish our build paths from /Users/runner strings in upstream wheels.
-            HOME="$RUNNER_TEMP/mail-build-home" .venv/bin/python -m scripts.build_beta --no-dmg
-            .venv/bin/python -m scripts.test_beta
-          else
+          HOME="$RUNNER_TEMP/mail-build-home" .venv/bin/python -m scripts.build_desktop --no-dmg
+          .venv/bin/python -m scripts.test_desktop
+          if [[ "$CHANNEL" == stable ]]; then
             uv run --python 3.13.12 scripts/homebrew.py
             ruby -c dist/homebrew/*/exchange-mail.rb
           fi
 
-  release:
+  sign:
     needs: verify
-    if: github.ref == 'refs/heads/main' && inputs.mode == 'publish'
-    runs-on: ${{ contains(inputs.tag, 'b') && 'xcode-27' || 'macos-15' }}
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'check'
+    runs-on: xcode-27
     timeout-minutes: 38
+    # Existing main-only signing environment, shared by both app channels.
+    environment: beta
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.13.5'
+          enable-cache: false
+      - run: |
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
+          uv python install --no-bin 3.13.12
+          uv sync --python 3.13.12 --all-packages --locked
+      - name: Sign, notarize and test Exchange Mail
+        env:
+          DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          BETA_PUBLISHER_B64: ${{ secrets.BETA_PUBLISHER_B64 }}
+        run: bash .github/sign.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.mode == 'publish'
+        with:
+          name: signed-mac
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/desktop/ExchangeMail-*-arm64.zip
+            dist/desktop/ExchangeMail-*-arm64.dmg
+            dist/desktop/manifest.json
+
+  release:
+    needs: [verify, sign]
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'publish'
+    runs-on: macos-15
+    timeout-minutes: 15
     environment: ${{ needs.verify.outputs.channel }}
     permissions:
       contents: write
@@ -96,40 +129,25 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-          path: control
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          ref: ${{ inputs.revision }}
-          persist-credentials: false
-          path: source
+          name: signed-mac
+          path: dist/desktop
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
         with:
           version: '0.13.5'
           enable-cache: false
-      - name: Check deployment configuration before signing
-        env:
-          TAP_CONFIGURED: ${{ secrets.TAP_TOKEN != '' }}
-        run: test "$TAP_CONFIGURED" = true
-      - working-directory: source
+      - run: uv sync --python 3.13.12 --all-packages --locked
+      - name: Verify signed downloads and prepare the stable CLI
         run: |
-          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
-          uv python install --no-bin 3.13.12
-          uv sync --python 3.13.12 --all-packages --locked
-      - name: Sign and notarize the Mac beta
-        if: needs.verify.outputs.channel == 'beta'
-        working-directory: source
-        env:
-          DEVELOPER_ID_P12_B64: ${{ secrets.DEVELOPER_ID_P12_B64 }}
-          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
-          BETA_PUBLISHER_B64: ${{ secrets.BETA_PUBLISHER_B64 }}
-        run: bash ../control/.github/sign.sh
-      - name: Release and verify downloads, tap and update feed
-        working-directory: source
+          .venv/bin/python -m scripts.verify_distribution
+          if [[ "${{ needs.verify.outputs.channel }}" == stable ]]; then
+            uv run --python 3.13.12 scripts/homebrew.py
+          fi
+      - name: Publish and verify downloads, tap and update feed
         env:
           TAG: ${{ inputs.tag }}
           REVISION: ${{ inputs.revision }}
           GH_TOKEN: ${{ github.token }}
-          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
-        run: .venv/bin/python ../control/.github/publish.py
+          TAP_TOKEN: ${{ needs.verify.outputs.channel == 'stable' && secrets.TAP_TOKEN || '' }}
+        run: .venv/bin/python .github/publish.py

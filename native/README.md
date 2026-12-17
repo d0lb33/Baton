@@ -1,0 +1,99 @@
+# Exchange Mail for Mac
+
+Exchange Mail runs in the menu bar on Apple silicon and macOS 14 or later.
+It includes the CLI, MCP server and Python runtime. Outlook can stay closed.
+
+## Install the app
+
+Download the **arm64 ZIP** from the [latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest).
+Unzip it, drag **Exchange Mail** to Applications and open it there.
+Alternatively, install the same signed and notarized app using Homebrew.
+
+```sh
+brew install --cask d0lb33/mail/exchange-mail-app
+open -a "Exchange Mail"
+```
+
+If Homebrew asks for trust, review the [cask](https://github.com/d0lb33/homebrew-mail/blob/main/Casks/exchange-mail-app.rb).
+If you already installed the ZIP, use the app’s updater.
+
+## First launch
+
+1. If you see **Upgrade from Homebrew**, follow the [migration steps](#upgrade-from-homebrew) below.
+2. Use a profile already on the Mac or choose a new name such as `work` and enter your authorized Microsoft public application ID. Device sign-in is the default. Follow Microsoft's prompt, using only the code shown by the app. Do not share the code in chat.
+3. Choose what to share. A new named profile stays private until you grant access. **Read mail** allows inspection. **Read and draft** adds drafts and replies. **Manage mail** includes moves, deletions, flags and categories. Saving attachments to disk and requesting sends have their own controls. Enable notifications if you want banners for send requests.
+4. Set a signature with optional embedded PNG. You can apply one signature to both message types or configure New mail and Replies independently. The preview blocks hosted images.
+5. Choose on-demand or background sync. Select Inbox plus folders to add paths such as Archive. All available history can take considerable time and space. Downloads run through the existing sync worker. Visit **Sync & storage** for progress, errors and approximate payload size. Pausing leaves your cache in place. Sync Inbox now refreshes the recent Inbox window.
+6. Select Codex, Claude Code or Claude Desktop to add the user-wide `outlook` MCP server. Restart selected hosts once and ask them to list accounts with `outlook`. You can skip registration and use the menu bar alone.
+7. Choose whether to open at login and automatically install updates. Both switches start off. Look for the envelope in the menu bar. Closing the window leaves the app running.
+
+When the app first opens an existing profile, macOS may ask **Exchange Mail** for access to `exchange-mail` and `exchange-mail.cache`. These protect your login and local cache. The separate Homebrew CLI can still appear as Python. Deny unexpected requests.
+
+Click the menu bar envelope to check sync, switch accounts or review a send request. Click **Unread in Inbox** or **Drafts** to open that list in the local cache. **Browse cached mail** resets the filters. The envelope briefly moves when a new approval arrives.
+
+Move the pointer to tilt the envelope in setup or steer the paper plane in the menu. The circular pause button in either view pauses animation in both for this session. Both follow macOS Reduce Motion. To revisit onboarding, choose **General & updates → Run setup again**.
+
+## Upgrade from Homebrew
+
+1. Keep the stable CLI installed. Finish any pending approvals and quit the AI apps you want to move.
+2. On first launch, the app looks for standard Homebrew `outlook` entries and active sync jobs. To check again later, choose **General & updates → Run setup again**.
+3. Review the list. Uncheck anything you want to leave with the CLI. Automatic stable updates are preselected on this screen and apply only when you choose **Upgrade selected**. **Skip migration** leaves these settings alone.
+4. Click **Upgrade selected** once. The app updates each selected connection in place, preserving its `outlook` name and permissions. Selected jobs restart under the app with the existing history, folders and attachment preferences. No cache copy or separate mailbox login is needed for a valid session.
+5. Reopen selected apps and ask them to list accounts. Review outgoing sends in the menu bar app. If something changed while you were reviewing, click **Refresh** and review the list again.
+
+Only standard live registrations qualify. Pinned accounts, offline or custom configurations, and inactive jobs stay in place. If nothing qualifies, normal setup opens. Use **Use existing settings** to browse with your current profile without making a second connection.
+
+Installation alone leaves stable registrations and running chats unchanged. App sessions use their own shared worker. Connections left with the CLI keep their existing confirmation paths. Disable duplicate connections in the host if you want only the app review window.
+
+**Settings are shared.** The app uses the CLI's Keychain-backed profiles, encrypted SQLite cache, managed permissions, signature settings and one sync job per account. Saving access changes affects other managed clients, including stable. Pinned servers retain their independent access. Applying sync settings points that account's login job at the app. Use **Keep current settings and continue** to leave the existing job alone. Stop sharing revokes managed access and keeps local sign-in, sync and cached mail.
+
+For a clean evaluation with a fresh profile, run the app executable with a dedicated absolute `EXCHANGE_MAIL_STATE_DIR`. The GUI's preferences and agent configuration files are still per Mac user. Do not register hosts from a temporary location.
+
+## Mail and send review
+
+- Browse folders, filter unread messages, or press Command-F to search cached messages using the [local search syntax](../README.md#live-outlook-search-and-sync). Search is scoped to one profile and the selected folder, in pages of 50. Counts refer to the cache. Missing bodies and folders can make local results incomplete.
+- Opening a cached message leaves read state alone. **Fetch message** and **Load formatted copy** explicitly contact Exchange. The cache stores text. The formatted view uses freshly read HTML in memory. Click an attachment to preview supported images, PDFs or text, or save a copy. The app fetches uncached files on request and limits previews and exports to 32 MiB per file. The CLI can handle larger downloads.
+- A send request opens a time-limited item in **Approvals**. A notification or the envelope badge leads to the saved draft. Review the sender, recipients, Bcc, links, attachments and body. Client names are supplied by the requesting host. They are labels, not proof of identity.
+- The formatted preview uses WebKit with scripts and network loads blocked. It reconstructs supported email HTML and inline styles. Small embedded images can render. Remote images, unsupported CSS and differences in Outlook renderers can change the appearance. Check the Text view and link list as well.
+- **Reject** retains the draft. **Edit draft** declines the request first and lets you save a plain-text replacement for the authored section. For rich edits, ask the agent to revise the draft or use Outlook. Any edit requires a new review. **Send once** asks for explicit confirmation, reopens the selected profile, checks permissions, compares the saved draft and attempts submission once. Check the requesting host for the result. Never retry a send with an uncertain outcome.
+- Closing the app, a dropped review connection or the 115-second deadline declines an outstanding prompt. The app must be running to approve. Deletion still uses the existing separate confirmation flow.
+
+## Updates and removal
+
+In **General & updates**, choose your update channel and whether to install
+updates automatically. These settings are independent.
+
+| Channel | What the app offers |
+| --- | --- |
+| **Stable** (default) | Official releases only |
+| **Beta** | The newest eligible preview or official release |
+
+You can change channels without signing in again. Returning to Stable from a
+newer preview waits for a newer official build. Exchange Mail never downgrades.
+Automatic checks run daily when the app is open and idle. Finish pending
+approvals before updating. To update on demand, click **Check for updates**
+and then **Update and reopen**. The app verifies the signed manifest and ZIP,
+checks the new app and reopens it. If your AI app still reports an older
+version, reconnect its Outlook server.
+
+For a manual Homebrew update on Stable, quit Exchange Mail first.
+
+```sh
+brew update && brew upgrade --cask --greedy-auto-updates d0lb33/mail/exchange-mail-app
+```
+
+The cask follows Stable. Use the in-app updater for Beta. The standalone CLI
+formula is managed separately.
+
+Before removing the app, switch app-managed sync to On demand or reapply
+sync with the CLI. Turn off Open at login. Remove app-based `outlook`
+registrations or restore the CLI command using `exchange-mail-mcp --print-config`.
+Quit the app and run `brew uninstall --cask d0lb33/mail/exchange-mail-app`
+or move a manual installation to Trash. Profiles and cached mail remain on disk.
+
+## Development
+
+See the [release guide](../RELEASING.md). SwiftUI views in `Sources/` use
+[desktop.py](../exchange_mail/desktop.py) over a local subprocess bridge.
+The worker uses a private review channel in
+[desktop_review.py](../exchange_mail/desktop_review.py).

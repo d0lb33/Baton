@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from . import MailError, agents, auth, managed, profiles, storage, sync_report, sync_service
 from .cache import Mailbox, connect, hx_account
-from .installation import LauncherWatch
+from .installation import LauncherWatch, desktop_bin
 
 
 def _path():
@@ -40,7 +40,9 @@ def _plist():
 def _job():
     marker = Path(sys.prefix) / "homebrew-install"
     checkout = Path(__file__).resolve().parents[1] / "mail"
-    if marker.is_file():
+    if desktop_bin():
+        command = [str(desktop_bin() / "exchange-mail")]
+    elif marker.is_file():
         command = [str(Path(marker.read_text().strip()).with_name("exchange-mail"))]
     elif checkout.is_file():
         command = [str(checkout)]
@@ -301,9 +303,9 @@ def run(label):
             # Manual daemons and development checkouts have no Homebrew watcher.
             prefix = Path(sys.prefix)
             watch = None
-            if (prefix / "homebrew-install").is_file():
+            if desktop_bin() or (prefix / "homebrew-install").is_file():
                 command = _job()["ProgramArguments"]
-                watch = LauncherWatch(command[0], original=prefix / "bin/exchange-mail")
+                watch = LauncherWatch(command[0], original=command[0] if desktop_bin() else prefix / "bin/exchange-mail")
             worker = dict(provider="live", account=identity, folder="inbox", interval=30,
                           bodies=False, push_only=False, instance=uuid4().hex, background=config)
             if sync_service.worker(worker, watch=watch) == "reload" and watch:

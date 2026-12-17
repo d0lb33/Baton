@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 import urllib.request
@@ -30,68 +31,90 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", "repos/" + REPO + "/" + path]))
 
 
+ORDER = runpy.run_path(str(Path(__file__).resolve().parents[1] / "exchange_mail/versions.py"))["order"]
+PREVIEW = "desktop-preview"
+
+
+def prepare_tap(tap, version, archive, cli):
+    formula = tap / "Formula/exchange-mail.rb"
+    previous = re.search(r'^  version "([0-9.]+)"', formula.read_text(), re.M)[1]
+    if ORDER(version) <= ORDER(previous):
+        raise SystemExit("Refusing CLI downgrade")
+    formula.write_bytes(cli.with_name("exchange-mail.rb").read_bytes())
+    if digest(cli) not in formula.read_text() or f'  version "{version}"' not in formula.read_text():
+        raise SystemExit("Unexpected formula")
+    cask = tap / "Casks/exchange-mail-app.rb"
+    if cask.exists():
+        current = re.search(r'^  version "([0-9.]+)"', cask.read_text(), re.M)[1]
+        if ORDER(version) <= ORDER(current):
+            raise SystemExit("Refusing cask downgrade")
+    template = Path(".github/cask.rb.in").read_text()
+    cask.write_text(template.replace("@VERSION@", version).replace("@SHA256@", digest(archive)))
+    (tap / "README.md").write_bytes(Path(".github/tap.md").read_bytes())
+    for file in (formula, cask):
+        run("ruby", "-c", file)
+    run("git", "add", formula, cask, "README.md", cwd=tap)
+    run("git", "diff", "--cached", "--stat", cwd=tap)
+    run("git", "diff", "--cached", "--check", cwd=tap)
+    run("git", "-c", "user.name=Exchange Mail Releases", "-c", "user.email=release@users.noreply.github.com",
+        "commit", "-m", "Publish Exchange Mail " + version, cwd=tap)
+
+
+def preview_digest():
+    tags = subprocess.check_output(["git", "ls-remote", "https://github.com/" + REPO + ".git",
+                                    "refs/tags/" + PREVIEW])
+    if not tags:
+        return None
+    release = api("releases/tags/" + PREVIEW)
+    item = next(asset for asset in release["assets"] if asset["name"] == "manifest.json")
+    if not release["prerelease"] or not item.get("digest"):
+        raise SystemExit("Unexpected preview channel")
+    return item["digest"]
+
+
 def main():
-    tag = os.environ["TAG"]
-    version = tag[1:]
-    beta = "b" in version
+    tag, revision = os.environ["TAG"], os.environ["REVISION"]
+    version = tag.removeprefix("v")
+    beta = not ORDER(version)[3]
     token = os.environ.pop("TAP_TOKEN", "")
-    if not token:
-        raise SystemExit("Missing TAP_TOKEN")
-    branch = "desktop-beta-1.0" if beta else "main"
-    if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != os.environ["REVISION"]:
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != revision:
         raise SystemExit("Checkout differs from reviewed revision")
 
     def check_refs():
-        for ref in (tag, branch):
-            if api("commits/" + ref)["sha"] != os.environ["REVISION"]:
-                raise SystemExit("Tag or release branch moved. Review again.")
+        for ref in (tag, "main"):
+            if api("commits/" + ref)["sha"] != revision:
+                raise SystemExit("Tag or main moved. Review again.")
+        if ORDER(api("releases/latest")["tag_name"].removeprefix("v")) >= ORDER(version):
+            raise SystemExit("Refusing to publish an older release")
 
     check_refs()
-    old_feed = None
+    out = Path("dist/desktop")
+    archive = out / f"ExchangeMail-{version}-arm64.zip"
+    manifest = out / "manifest.json"
+    files = [archive, archive.with_suffix(".dmg"), manifest]
+    payload = json.loads(manifest.read_bytes())["payload"]
+    if payload["version"] != version or payload["sha256"] != digest(archive):
+        raise SystemExit("Unexpected update payload")
     with tempfile.TemporaryDirectory() as tmp:
-        tap = Path(tmp) / "tap"
-        run("git", "clone", "--depth", "1", f"https://github.com/{TAP}.git", tap)
         if beta:
-            out = Path("dist/beta")
-            archive = out / f"ExchangeMail-{version}-arm64.zip"
-            files = [archive, archive.with_suffix(".dmg")]
-            manifest = out / "manifest.json"
-            payload = json.loads(manifest.read_bytes())["payload"]
-            if payload["sha256"] != digest(archive) or payload["version"] != version:
-                raise SystemExit("Manifest mismatch")
-            old_feed = feed_digest()
-            target = tap / "Casks/exchange-mail-beta.rb"
-            recipe = target.read_text()
-            previous = re.search(r'  version "1\.0\.0,(\d+)"', recipe)[1]
-            build = version.split("b")[1]
-            if int(build) <= int(previous):
-                raise SystemExit("Refusing beta downgrade")
-            recipe = recipe.replace(f'  version "1.0.0,{previous}"', f'  version "1.0.0,{build}"')
-            recipe, n = re.subn(r'  sha256 "[a-f0-9]{64}"', f'  sha256 "{digest(archive)}"', recipe)
-            if n != 1:
-                raise SystemExit("Unexpected cask")
-            target.write_text(recipe)
+            old_feed = preview_digest()
+            if old_feed:
+                previous = download(f"https://github.com/{REPO}/releases/download/{PREVIEW}/manifest.json")
+                if ("sha256:" + sha256(previous).hexdigest() != old_feed or
+                        ORDER(json.loads(previous)["payload"]["version"]) >= ORDER(version)):
+                    raise SystemExit("Preview changed or would go backwards")
         else:
-            run("uv", "run", "--python", "3.13.12", "scripts/homebrew.py")
-            out = Path("dist/homebrew") / version
-            files = [out / f"exchange-mail-{version}.tar.gz"]
-            target = tap / "Formula/exchange-mail.rb"
-            old = re.search(r'  version "([0-9.]+)"', target.read_text())[1]
-            if tuple(map(int, old.split("."))) >= tuple(map(int, version.split("."))):
-                raise SystemExit("Refusing stable downgrade")
-            target.write_bytes((out / "exchange-mail.rb").read_bytes())
-        if digest(files[0]) not in target.read_text():
-            raise SystemExit("Tap checksum mismatch")
-        run("ruby", "-c", target)
-        run("git", "add", target, cwd=tap)
-        run("git", "diff", "--cached", "--stat", cwd=tap)
-        run("git", "diff", "--cached", "--check", cwd=tap)
-        run("git", "-c", "user.name=Exchange Mail Releases", "-c", "user.email=release@users.noreply.github.com",
-            "commit", "-m", "Publish Exchange Mail " + version, cwd=tap)
-        auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
-        env = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-               "GIT_CONFIG_VALUE_0": "Authorization: Basic " + auth}
-        run("git", "push", "--dry-run", "origin", "HEAD:main", cwd=tap, env=env)
+            if not token:
+                raise SystemExit("Missing TAP_TOKEN")
+            cli = Path("dist/homebrew") / version / f"exchange-mail-{version}.tar.gz"
+            files.append(cli)
+            tap = Path(tmp) / "tap"
+            run("git", "clone", "--depth", "1", f"https://github.com/{TAP}.git", tap)
+            prepare_tap(tap, version, archive, cli)
+            auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
+            env = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+                   "GIT_CONFIG_VALUE_0": "Authorization: Basic " + auth}
+            run("git", "push", "--dry-run", "origin", "HEAD:main", cwd=tap, env=env)
         notes = Path("CHANGELOG.md").read_text().split("\n## ", 2)[1].partition("\n")[2].strip()
         notes += "\n\n### SHA-256\n\n" + "\n".join(f"- `{digest(f)}` {f.name}" for f in files)
         options = ["--prerelease", "--latest=false"] if beta else ["--latest"]
@@ -102,23 +125,21 @@ def main():
             raw = download(f"https://github.com/{REPO}/releases/download/{tag}/{file.name}")
             if sha256(raw).hexdigest() != digest(file):
                 raise SystemExit("Public download mismatch")
-        run("git", "push", "origin", "HEAD:main", cwd=tap, env=env)
         if beta:
-            if old_feed != feed_digest():
-                raise SystemExit("Feed changed during deployment")
-            run("gh", "release", "upload", "desktop-beta", manifest, "--repo", REPO, "--clobber")
-            if feed_digest() != "sha256:" + digest(manifest):
-                raise SystemExit("Published feed mismatch")
-            run("gh", "release", "edit", "desktop-beta", "--repo", REPO, "--prerelease", "--latest=false",
-                "--notes", f"[Exchange Mail {version}](https://github.com/{REPO}/releases/tag/{tag})")
-
-
-def feed_digest():
-    release = api("releases/tags/desktop-beta")
-    item = next(asset for asset in release["assets"] if asset["name"] == "manifest.json")
-    if not release["prerelease"] or not item.get("digest"):
-        raise SystemExit("Unexpected beta channel")
-    return item["digest"]
+            if old_feed != preview_digest():
+                raise SystemExit("Preview changed during deployment")
+            if old_feed:
+                run("gh", "release", "upload", PREVIEW, manifest, "--repo", REPO, "--clobber")
+            else:
+                run("gh", "release", "create", PREVIEW, manifest, "--repo", REPO, "--target", revision,
+                    "--title", "Exchange Mail beta update feed", "--prerelease", "--latest=false",
+                    "--notes", "Signed update information for users who opt into Beta.")
+            if preview_digest() != "sha256:" + digest(manifest):
+                raise SystemExit("Published preview mismatch")
+        else:
+            if api("releases/latest")["tag_name"] != tag:
+                raise SystemExit("Unexpected Latest release")
+            run("git", "push", "origin", "HEAD:main", cwd=tap, env=env)
 
 
 if __name__ == "__main__":

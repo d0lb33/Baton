@@ -13,12 +13,15 @@ import time
 
 from . import MailError, __version__
 from .state import STATE
+from .installation import desktop_bin
 
 MARKER = Path(sys.prefix) / "homebrew-install"
 BREW = MARKER.is_file()
 
 
 def launcher():
+    if desktop_bin():
+        return [str(desktop_bin() / "exchange-mail-mcp")]
     if BREW:
         return [MARKER.read_text().strip()]
     checkout = Path(__file__).resolve().parents[1] / "mail-mcp"

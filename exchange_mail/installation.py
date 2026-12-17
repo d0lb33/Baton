@@ -27,3 +27,12 @@ class LauncherWatch:
         stable = current is not None and current != self.initial and current == self.candidate
         self.candidate = current
         return stable
+
+
+def desktop_bin():
+    """Only the self-contained desktop build carries this marker."""
+    import sys
+    root = Path(sys.prefix)
+    if (root / "desktop-install").is_file():
+        return root.parent / "bin"
+    return None

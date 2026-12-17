@@ -1,5 +1,72 @@
 # Changelog
 
+## 1.0.0 · 2026-12-17
+
+Exchange Mail for Mac is now available as a signed and notarized menu bar app.
+Browse cached mail, manage background sync, configure agent access and
+signatures, and review outgoing messages before they send.
+
+- On Apple silicon with macOS 14 or later, download the arm64 ZIP, unzip it
+  and move Exchange Mail to Applications. Or run `brew install --cask d0lb33/mail/exchange-mail-app`.
+- Already using the CLI? Keep it installed. Open the app and review **Upgrade
+  from Homebrew** to reuse your connections, cached mail and sync settings.
+- **General & updates** defaults to Stable. Choose Beta for previews and
+  decide separately whether to install updates automatically.
+- The standalone CLI and MCP server remain available with
+  `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+
+## 1.0 Beta 6 · 2026-12-17 · public prerelease
+
+- GitHub Actions now builds, signs and notarizes the Mac app. Homebrew and
+  the signed in-app update feed use the same verified ZIP.
+- This release focuses on distribution. Mail features, profiles and permissions
+  are unchanged from Beta 5.
+
+## 1.0 Beta 5 · 2026-12-17 · public prerelease
+
+- Keychain identifies the signed app and its bundled tools as **Exchange Mail Beta**.
+  Existing users may see a new prompt for their login or cache key.
+- The new native helper runs only bundled mail entry points and verifies the
+  signed app before loading its embedded runtime. Existing profiles, permissions
+  and email data carry over without conversion.
+
+## 1.0 Beta 4 · 2026-12-17 · public prerelease
+
+- Install the Developer ID signed and notarized app through the separate
+  `d0lb33/mail/exchange-mail-beta` cask or the disk image.
+- Upgrade from a Homebrew CLI setup in one screen. Choose existing managed
+  connections and running sync jobs, keep permissions and cached mail,
+  and choose whether to install future beta updates automatically.
+- Check selected files for changes and attempt to restore prior settings
+  if a migration fails. Leave custom entries and stopped jobs untouched.
+
+## 1.0 Beta 3 · 2026-12-17 · public prerelease
+
+- Click the menu bar counts to open unread Inbox mail or drafts in the cache.
+  Browse and search shortcuts open all cached folders.
+- The menu now has a pointer-responsive paper plane, animated counts and sync
+  activity. The envelope moves briefly for new approval requests. Setup and
+  the menu share a motion toggle and respect macOS Reduce Motion.
+
+## 1.0 Beta 2 · 2026-12-17 · local preview
+
+- Setup now responds to pointer movement with layered parallax, a floating
+  envelope and an orbiting paper plane. Each step has its own illustration,
+  animated progress marker and staggered entrance.
+- Pause the animation from the sidebar or use macOS Reduce Motion. The
+  illustration stops updating when the window is inactive.
+
+## 1.0 Beta 1 · 2026-12-17 · local preview
+
+- New Apple silicon menu bar app with guided sign-in, account access, signature
+  previews, background sync settings and optional MCP registration.
+- Browse and search cached mail, open messages without marking them read,
+  fetch formatted copies and preview or save attachments.
+- Review a saved draft with rich text and embedded images. Approve once, decline
+  or edit. The worker rechecks the mailbox and draft after approval, and other
+  chats can keep working during review.
+- Optional verified 1.0 beta updates. The stable Homebrew channel stays separate.
+
 ## 0.8.0 · 2026-12-16
 
 Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.

@@ -1244,3 +1244,19 @@ incomplete recipient and file metadata, and duplicate submission protection.
 There was no live submission. In an authorized delivery test, check how
 Sent Items represents Bcc, parent indices and attachment IDs. Unexpected
 differences must remain unconfirmed and must never trigger a resend.
+
+## Desktop beta approval and cache integration · December 17, 2026
+
+The desktop bridge uses the existing encrypted cache and live provider. No
+new protocol fields were inferred. The native approval path holds an exact
+draft snapshot in memory, closes the provider, releases the serialized worker
+and waits for a decision on a private local socket. After approval it reopens
+the account, checks permissions, compares the complete record and uses the
+existing guarded submission and Sent Items verification.
+
+Synthetic tests exercised read-state preservation, an audience change,
+permission revocation, replay protection, timeout, disconnect, blocked remote
+images and one verified submission. An isolated packaged worker accepted the
+native app and rejected a plain interpreter on the approval channel. No real
+mail was fetched or sent for the desktop beta. A future authorized self-send
+can compare Outlook's rendering of a saved signature against the WebKit preview.

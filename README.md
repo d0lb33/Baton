@@ -1,16 +1,63 @@
-# Exchange Mail MCP
+# Exchange Mail for Mac
 
-Connect Claude Desktop, Claude Code or Codex to Microsoft 365 mail.
-Search messages, work with drafts and manage multiple mailboxes from a
-single local server. Mailbox access starts read-only. Sending requires
-separate approval for every message.
+Use Outlook mail with Claude Desktop, Claude Code and Codex. The menu bar
+app brings together your cached mail, background sync, account permissions
+and send approvals. Search a mailbox, draft a formatted reply or save an
+attachment from your AI app. You review each outgoing message before it sends.
 
-This independent, experimental client uses the Outlook Hx service channel.
-It has been tested on one Microsoft 365 account. Other tenants, policies
-and service changes can affect compatibility. Use only an application
-registration and accounts you are authorized to use.
+**[Download Exchange Mail for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.0.0/ExchangeMail-1.0.0-arm64.zip)** · [Latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
 
-## Install on an Apple Silicon Mac
+## Install on a Mac
+
+Use macOS 14 or later on Apple silicon. The signed, notarized app includes
+the CLI, MCP server and runtime. It works with Outlook closed.
+
+1. Download the ZIP above, unzip it and drag **Exchange Mail** to Applications.
+   Open it there. Look for the envelope in your menu bar.
+2. Select an existing profile or enter your authorized Microsoft application
+   ID and follow the device sign-in prompt. Keep the sign-in code private.
+3. Choose what agents can access. Start with read access, then enable drafts,
+   mail management, attachment downloads or send requests as needed.
+4. Set a signature and choose which folders to sync. Select Claude Desktop,
+   Claude Code or Codex, then reopen the selected apps once.
+5. Ask your agent, “List my Outlook accounts and show the five newest Inbox
+   messages without marking them as read.”
+
+Prefer Homebrew? Install the same app with these commands, then open the
+envelope and follow setup. Use just one installation method.
+
+```sh
+brew install --cask d0lb33/mail/exchange-mail-app
+open -a "Exchange Mail"
+```
+
+### Already using the Homebrew CLI?
+
+Keep the CLI installed. Finish pending approvals, quit the AI apps you want
+to connect, then install and open Exchange Mail. On **Upgrade from Homebrew**,
+review your connections and sync jobs and click **Upgrade selected**. Reopen
+your AI apps once. Standard `outlook` connections keep their names and access.
+A valid login, cached mail and signatures carry over. [Migration details](native/README.md#upgrade-from-homebrew)
+
+To stay terminal-only, run `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+This updates the CLI without installing the Mac app.
+
+### Updates
+
+Open **General & updates** from the menu bar. **Stable** is the default.
+Enable **Automatically install updates when idle** for daily checks, or click
+**Check for updates** yourself. Choose **Beta** to include previews. Both
+channels use the same app and settings. Returning to Stable waits for the
+next newer official release.
+
+### Compatibility
+
+This independent client uses the experimental Outlook Hx service channel.
+Testing has been limited to one Microsoft 365 account. Tenant policies and
+service changes can affect compatibility. Use only accounts and application
+registrations you are authorized to use.
+
+## Install the CLI
 
 Use macOS Sonoma or newer and [Homebrew](https://brew.sh/). Quit the
 apps you plan to connect. Review the [formula](https://github.com/d0lb33/homebrew-mail/blob/main/Formula/exchange-mail.rb)
@@ -95,30 +142,12 @@ Restart the apps after registration. Ask for `list_accounts`, then
 clients. See [local storage](#sessions-and-local-data) and the
 [release guide](RELEASING.md).
 
-### Switch from a local preview
-
-If you installed from a local development tap, the public version starts
-at 0.1.0. Homebrew will not treat that as a normal upgrade. Quit your MCP
-apps and run `brew info exchange-mail` to confirm which formula is installed.
-Uninstall the preview formula, then install the public one.
-
-```sh
-brew uninstall exchange-mail
-brew install d0lb33/mail/exchange-mail
-exchange-mail --version
-```
-
-Keep your existing state directory and Keychain entries. If your apps use
-the Homebrew `opt` launcher, reopen them and ask to list accounts. Repeating
-registration is unnecessary.
-
 ## Extending the CLI and MCP server
 
 The [research log](capture/HX.md) and [original review](capture/HX-REVIEW.md)
 are public. Keep account information, raw traffic, mailbox data, device identifiers
 and signing material out of issues, pull requests and commits. See the
-[GitHub release guide](RELEASING.md#github-actions-releases) for the stable CLI
-and desktop beta channels.
+[GitHub release guide](RELEASING.md#github-actions-releases) for stable and beta releases.
 
 Start with [AGENTS.md](AGENTS.md) for the development workflow. The
 [Hx protocol map](capture/PROTOCOL.md) connects wire operations to code,

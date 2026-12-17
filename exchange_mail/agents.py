@@ -7,6 +7,7 @@ import sys
 import tempfile
 
 from . import MailError, downloads, profiles
+from .installation import desktop_bin
 
 HOSTS = ("codex", "claude-code", "claude-desktop")
 
@@ -28,7 +29,9 @@ def configuration(account, *, hx_session="live", offline=None, access="read", al
     command, options = (str(launcher), []) if launcher.is_file() else (
         sys.executable, ["-I", "-m", "exchange_mail.mcp_relay"])
     homebrew = Path(sys.prefix) / "homebrew-install"
-    if homebrew.is_file():
+    if desktop_bin():
+        command, options = str(desktop_bin() / "exchange-mail-mcp"), []
+    elif homebrew.is_file():
         command, options = homebrew.read_text().strip(), []
     if offline:
         options.append("--hx" if offline == "snapshot" else "--hx-cache")
@@ -43,7 +46,7 @@ def configuration(account, *, hx_session="live", offline=None, access="read", al
         options.append("--allow-" + access)
     if allow_send:
         options.append("--allow-send")
-    if allow_send or confirmation == "macos":
+    if allow_send or confirmation in ("macos", "desktop"):
         options.extend(["--confirmation", confirmation])
     if download_dir:
         options.extend(["--download-dir", str(download_dir.expanduser().resolve())])

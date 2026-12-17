@@ -1,0 +1,87 @@
+"""Smoke-test the packaged app and real sockets in a disposable profile. No account required."""
+import asyncio
+import os
+import sys
+from pathlib import Path
+import subprocess
+import tempfile
+from unittest.mock import patch
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from exchange_mail import desktop_update as updates, __version__
+
+OUT = Path(__file__).resolve().parents[1] / "dist/desktop"
+
+
+async def check(app, env):
+    resources = app / "Contents/Resources"
+    params = StdioServerParameters(command=str(resources / "bin/exchange-mail-mcp"),
+                                   args=["--hx-session","live","--confirmation","desktop"], env=env)
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        result = await client.initialize()
+        assert result.serverInfo.version == __version__
+        tools = {t.name for t in (await client.list_tools()).tools}
+        assert {"send_draft", "read_message", "list_accounts", "sync_now"} <= tools
+        settings = await client.call_tool("manage_permissions", {})
+        assert settings.isError and settings.structuredContent["error"] == "desktop_required"
+        accounts = await client.call_tool("list_accounts", {})
+        assert accounts.structuredContent["result"]["accounts"] == []
+        print("Fresh MCP catalog:", len(tools), "tools, no accounts")
+        subprocess.run([app / "Contents/MacOS/ExchangeMail", "--self-test", "--check-channel"],
+                       env=env, timeout=25, check=True)
+        worker = app / "Contents/Helpers/Exchange Mail"
+        assert not (resources / "python/bin/python3.13").exists()
+        for flags in (["-c", "pass"], ["-m", "os"], ["-I", "-m", "runpy"]):
+            assert subprocess.run([worker, *flags], env=env).returncode == 64
+        # Probe the installed socket as an unrelated interpreter, using its launcher path.
+        bootstrap = f"import sys; sys.prefix={str(resources.resolve() / 'python')!r}; sys.path.insert(0,sys.prefix+'/lib/python3.13/site-packages'); "
+        python = sys.executable
+        subprocess.run([python, "-I", "-B", "-c", bootstrap + """
+from exchange_mail import service
+from importlib.metadata import entry_points
+
+assert next(iter(entry_points(group='exchange_mail.hx',name='live'))).load()
+with service.open_socket() as sock:
+    sock.sendall(service.packet(dict(op='review-ui')))
+    assert not sock.recv(12), 'An interpreter must not have native approval access'
+"""], env=env, check=True)
+    subprocess.run([sys.executable,"-I","-B","-c",
+                    bootstrap + "from exchange_mail import service; service.manage('stop')"], env=env, timeout=30, check=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="desktop test ") as temp:
+        root = Path(temp)
+        env = {**os.environ, "EXCHANGE_MAIL_STATE_DIR":str(root / "mail"), "EXCHANGE_MAIL_UPDATE_CHECK":"0"}
+        app = root / updates.NAME
+        app.mkdir()
+        (app / "old").touch()
+        data = (OUT / updates.archive(__version__)).read_bytes()
+        key = (OUT / updates.NAME / "Contents/Resources/update.pub").read_bytes()
+        manifest = (OUT / "manifest.json").read_bytes()
+        # Simulate an older build and the two GitHub assets. Exercise verification,
+        # archive extraction, health checks and the atomic bundle exchange on disk.
+        with patch.object(updates, "layout", return_value=(app,key)), patch.object(updates, "__version__", "0.9.0"), \
+                patch.object(updates, "fetch") as fetch, patch.object(updates, "reopen") as reopen:
+            track = updates.channel(__version__)
+            # Exercise this archive in isolation. Unit tests cover competing feeds.
+            def download(url, maximum):
+                if url == updates.STABLE_FEED or url == updates.BETA_FEED:
+                    return manifest
+                assert url == f"{updates.BASE}/v{__version__}/{updates.archive(__version__)}"
+                return data
+            fetch.side_effect = download
+            with patch.object(updates, "allowed", return_value=(track,)):
+                info = updates.run(dict(op="check-update",channel=track))
+                assert info["available"]
+                result = updates.run(dict(op="install-update",channel=track,expected=info["version"]))
+            updates.install(app, Path(result["stage"]), key, track)
+            reopen.assert_called_once_with(app)
+        print("Verified desktop manifest, archive, preflight and atomic installation")
+        asyncio.run(check(app, env))
+
+
+if __name__ == "__main__":
+    main()

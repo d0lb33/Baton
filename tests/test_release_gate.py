@@ -9,9 +9,9 @@ release = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/rele
 
 class ReleaseGate(unittest.TestCase):
     def test_publish_annotated_beta(self):
-        tag = "v1.0.0b6"
+        tag = "v1.1.0b6"
         sha = "a" * 40
-        refs = f"other refs/tags/{tag}\n{sha} refs/tags/{tag}^{{}}\n{sha} refs/heads/desktop-beta-1.0\n"
+        refs = f"other refs/tags/{tag}\n{sha} refs/tags/{tag}^{{}}\n{sha} refs/heads/main\n"
         with patch("sys.argv", ["release", "publish", tag]), patch("builtins.print"), \
                 patch("subprocess.check_output", side_effect=[refs, sha]), patch("subprocess.run") as submit:
             release()
@@ -19,8 +19,8 @@ class ReleaseGate(unittest.TestCase):
             self.assertIn("revision=" + sha, submit.call_args.args[0])
 
     def test_historical_check(self):
-        with patch("sys.argv", ["release", "check", "v0.8.0"]), patch("builtins.print"), \
-                patch("subprocess.check_output", return_value="a refs/tags/v0.8.0\nb refs/heads/main"), \
+        with patch("sys.argv", ["release", "check", "v1.0.0"]), patch("builtins.print"), \
+                patch("subprocess.check_output", return_value="a refs/tags/v1.0.0\nb refs/heads/main"), \
                 patch("subprocess.run") as submit:
             release()
             self.assertIn("mode=check", submit.call_args.args[0])

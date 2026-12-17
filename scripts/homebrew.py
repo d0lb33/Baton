@@ -143,6 +143,8 @@ def local_tap(out, recipe):
 
 
 def main():
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", VERSION):
+        raise SystemExit("The stable tap excludes prereleases. Use python -m scripts.build_desktop.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--local", action="store_true", help="generate a local Git tap for this Mac")
     parser.add_argument("--revision", type=int, default=0, help="Homebrew revision for the same public version")

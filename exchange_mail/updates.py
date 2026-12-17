@@ -103,7 +103,7 @@ def _local(result):
 def check():
     """Cache failures too. Share one check across host processes and accounts."""
     result = {"installed": __version__, "status": "unavailable"}
-    if os.environ.get("EXCHANGE_MAIL_UPDATE_CHECK", "1") != "1":
+    if not _version(__version__) or os.environ.get("EXCHANGE_MAIL_UPDATE_CHECK", "1") != "1":
         return dict(result, status="disabled")
     try:
         if local_source().is_file():

@@ -7,18 +7,18 @@ export UV_PYTHON_INSTALL_DIR="$EXCHANGE_MAIL_BUILD_HOME/.local/share/uv/python"
 : "${DEVELOPER_ID_P12_B64:?}" "${P12_PASSWORD:?}" "${APPLE_ID:?}" "${NOTARY_PASSWORD:?}" "${BETA_PUBLISHER_B64:?}"
 tmp=$(mktemp -d "$RUNNER_TEMP/mail.XXXXXXXX")
 chain="$tmp/signing.keychain-db"
-key=dist/.beta-signing/publisher.ed25519
+key=dist/.desktop-signing/publisher.ed25519
 cleanup() {
   security delete-keychain "$chain" >/dev/null 2>&1 || true
   rm -f "$tmp/id.p12" "$key"
 }
 trap cleanup EXIT
-mkdir -p dist/.beta-signing
+mkdir -p dist/.desktop-signing
 printf %s "$BETA_PUBLISHER_B64" | base64 -D > "$key"
 unset BETA_PUBLISHER_B64
 .venv/bin/python - <<'PY'
 import hashlib
-from scripts.build_beta import keypair
+from scripts.build_desktop import keypair
 if hashlib.sha256(keypair().public_key().public_bytes_raw()).hexdigest() != '082c56e34230a4c52f006869f8ed572bf65fa2d8228a6d30e6d8385e00629a94':
     raise SystemExit('Incorrect publisher key')
 PY
@@ -43,5 +43,6 @@ fi
 xcrun notarytool store-credentials exchange-mail-beta --apple-id "$APPLE_ID" --team-id "$team" --password "$NOTARY_PASSWORD"
 unset NOTARY_PASSWORD APPLE_ID
 umask 022
-.venv/bin/python -m scripts.notarize_beta --identity "$identity" --notes "Exchange Mail Beta. See the release notes on GitHub."
-.venv/bin/python -m scripts.test_beta
+notes=$(.venv/bin/python -c 'from pathlib import Path; print(Path("CHANGELOG.md").read_text().split("\n## ", 2)[1].partition("\n")[2].strip()[:2000])')
+.venv/bin/python -m scripts.notarize_desktop --identity "$identity" --notes "$notes"
+.venv/bin/python -m scripts.test_desktop

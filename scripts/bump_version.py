@@ -2,19 +2,20 @@
 import argparse
 from pathlib import Path
 import re
+import runpy
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+
+order = runpy.run_path(str(ROOT / "exchange_mail/versions.py"))["order"]
 
 
 def bump(version):
     files = [ROOT / each for each in ("exchange_mail/__init__.py", "pyproject.toml",
                                        "hx_live_provider/pyproject.toml", "uv.lock")]
     original = {path: path.read_text() for path in files}
-    current = re.search(r'^__version__ = "([0-9.]+)"$', original[files[0]], re.M)[1]
-    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", version):
-        raise SystemExit("Expected MAJOR.MINOR.PATCH")
-    if tuple(map(int, version.split("."))) <= tuple(map(int, current.split("."))):
+    current = re.search(r'^__version__ = "([0-9.b]+)"$', original[files[0]], re.M)[1]
+    if order(version) <= order(current):
         raise SystemExit("Choose a newer version")
     replacements = {}
     for path, field in zip(files, ("__version__", "version", "version")):
