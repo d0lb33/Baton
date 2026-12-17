@@ -67,13 +67,14 @@ jobs:
           CHANNEL: ${{ steps.version.outputs.channel }}
         run: |
           set -euo pipefail
-          export UV_PYTHON_INSTALL_DIR="$HOME/.local/share/uv/python"
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
           uv python install --no-bin 3.13.12
           uv sync --python 3.13.12 --all-packages --locked
           .venv/bin/python -m unittest discover -s tests -q
           .venv/bin/python -m scripts.check_hx_map
           if [[ "$CHANNEL" == beta ]]; then
-            .venv/bin/python -m scripts.build_beta --no-dmg
+            # Distinguish our build paths from /Users/runner strings in upstream wheels.
+            HOME="$RUNNER_TEMP/mail-build-home" .venv/bin/python -m scripts.build_beta --no-dmg
             .venv/bin/python -m scripts.test_beta
           else
             uv run --python 3.13.12 scripts/homebrew.py
@@ -104,7 +105,7 @@ jobs:
           enable-cache: false
       - working-directory: source
         run: |
-          export UV_PYTHON_INSTALL_DIR="$HOME/.local/share/uv/python"
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
           uv python install --no-bin 3.13.12
           uv sync --python 3.13.12 --all-packages --locked
       - name: Sign and notarize the Mac beta

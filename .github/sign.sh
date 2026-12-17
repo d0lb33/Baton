@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-export UV_PYTHON_INSTALL_DIR="$HOME/.local/share/uv/python"
+export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/mail-build-home/.local/share/uv/python"
 : "${DEVELOPER_ID_P12_B64:?}" "${P12_PASSWORD:?}" "${APPLE_ID:?}" "${NOTARY_PASSWORD:?}" "${BETA_PUBLISHER_B64:?}"
 tmp=$(mktemp -d "$RUNNER_TEMP/mail.XXXXXXXX")
 chain="$tmp/signing.keychain-db"
@@ -37,5 +37,5 @@ team=$(security find-identity -v -p codesigning "$chain" | sed -En 's/.*"Develop
 xcrun notarytool store-credentials exchange-mail-beta --apple-id "$APPLE_ID" --team-id "$team" --password "$NOTARY_PASSWORD"
 unset NOTARY_PASSWORD APPLE_ID
 umask 022
-.venv/bin/python -m scripts.notarize_beta --identity "$identity" --notes "Exchange Mail Beta. See the release notes on GitHub."
+HOME="$RUNNER_TEMP/mail-build-home" .venv/bin/python -m scripts.notarize_beta --identity "$identity" --notes "Exchange Mail Beta. See the release notes on GitHub."
 .venv/bin/python -m scripts.test_beta
