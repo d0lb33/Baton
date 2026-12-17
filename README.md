@@ -1,8 +1,17 @@
 # Baton for Mac · 1.1 beta
 
-Baton is the new name for Exchange Mail. This development branch adds
-**Gmail, Yahoo Mail and Ymail** alongside Outlook. The stable 1.0
-download below still uses the Exchange Mail name and supports Outlook only.
+Baton is the new name for Exchange Mail. **Baton 1.1 Beta 1** adds Gmail,
+Yahoo Mail and Ymail alongside Outlook.
+
+**Already using Exchange Mail?** Open **General & updates**, choose **Beta**
+and click **Check for updates**. Your existing Outlook profile and agent
+registrations carry over. New mailboxes start private. Switching back to
+Stable waits for a newer stable release.
+
+**New to Baton?** [Download the beta for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.1.0b1/ExchangeMail-1.1.0b1-arm64.zip),
+unzip it and move **Exchange Mail.app** to Applications. It opens as Baton.
+Select **Beta** in **General & updates** to keep receiving previews.
+[Exchange Mail 1.0](#exchange-mail-10-for-mac) remains the stable Outlook release.
 
 ## Try Gmail in the beta
 
@@ -196,7 +205,12 @@ app brings together your cached mail, background sync, account permissions
 and send approvals. Search a mailbox, draft a formatted reply or save an
 attachment from your AI app. You review each outgoing message before it sends.
 
-**[Download Exchange Mail for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.0.0/ExchangeMail-1.0.0-arm64.zip)** · [Latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
+**[Download Exchange Mail for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/download/v1.0.3/ExchangeMail-1.0.3-arm64.zip)** · [Latest release](https://github.com/d0lb33/exchange-mail-mcp/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
+
+Open the envelope to browse Inbox, Drafts, Sent Items, Flagged and your
+folders. Select a message for a formatted reading pane. **Compose**, **Reply**
+and **Reply All** save unsent drafts. Open **Drafts** and choose **Review &
+send** to approve one exact message. [Mail and send review](native/README.md#mail-and-send-review)
 
 ## Install on a Mac
 
@@ -240,6 +254,10 @@ Enable **Automatically install updates when idle** for daily checks, or click
 **Check for updates** yourself. Choose **Beta** to include previews. Both
 channels use the same app and settings. Returning to Stable waits for the
 next newer official release.
+
+Updates come from GitHub Releases. Starting with 1.0.1 the app, CLI and MCP
+server use GitHub’s repository ID to find the current project name. No GitHub
+account or update settings change is needed.
 
 ### Compatibility
 

@@ -17,13 +17,10 @@ import requests
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from . import MailError, __version__
+from . import MailError, __version__, github_release
 from .installation import desktop_bin
 from .versions import channel, order
 
-BASE = "https://github.com/d0lb33/exchange-mail-mcp/releases/download"
-STABLE_FEED = "https://github.com/d0lb33/exchange-mail-mcp/releases/latest/download/manifest.json"
-BETA_FEED = BASE + "/desktop-preview/manifest.json"
 NAME = "Exchange Mail.app"
 ID = "com.d0lb33.exchange-mail"
 MAX = 160 * 1024 * 1024
@@ -58,11 +55,23 @@ def verify(raw, key, selection="stable"):
     return payload
 
 
+def release_root():
+    try:
+        repository = github_release.resolve()
+    except requests.HTTPError as exc:
+        # Shared networks can hit GitHub's anonymous API limit. Only signed app
+        # updates can use the original web route, never unsigned CLI notices.
+        if exc.response is None or exc.response.status_code not in (403, 429):
+            raise
+        repository = github_release.ORIGINAL
+    return f"https://github.com/{repository}/releases"
+
+
 def fetch(url, maximum):
     with requests.Session() as session:
         session.trust_env = False
         with session.get(url, timeout=(5, 25), stream=True) as response:
-            if response.status_code == 404 and url == BETA_FEED:
+            if response.status_code == 404 and url.endswith("/download/desktop-preview/manifest.json"):
                 return None
             response.raise_for_status()
             result = bytearray()
@@ -114,9 +123,12 @@ def run(request):
     app, key = layout()
     try:
         selection = request.get("channel", "stable")
+        tracks = allowed(selection)
+        root = release_root()
         candidates = []
-        for kind in allowed(selection):
-            raw = fetch(STABLE_FEED if kind == "stable" else BETA_FEED, 32768)
+        for kind in tracks:
+            feed = "latest/download" if kind == "stable" else "download/desktop-preview"
+            raw = fetch(f"{root}/{feed}/manifest.json", 32768)
             if raw is None and kind == "beta":
                 continue  # No previews published yet.
             payload = verify(raw, key, kind)
@@ -136,7 +148,7 @@ def run(request):
             raise MailError("The update changed. Check again before installing.")
         if not os.access(app.parent, os.W_OK) or "/AppTranslocation/" in str(app):
             raise MailError("Move the app to a writable Applications folder and reopen it.")
-        data = fetch(f"{BASE}/v{version}/{archive(version)}", MAX)
+        data = fetch(f"{root}/download/v{version}/{archive(version)}", MAX)
         folder = stage(app, raw, data, payload, key)
         return dict(staged=True, stage=str(folder))
     except requests.RequestException:

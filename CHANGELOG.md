@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.1.0b1 · In development
+## 1.1.0b1 · 2026-12-17
+
+**Baton 1.1 Beta 1** adds Gmail and Yahoo alongside Outlook in the three-pane Mac app, CLI and MCP server. To update from Exchange Mail, open **General & updates**, select **Beta** and click **Check for updates**. New mailboxes start private.
 
 - Exchange Mail becomes Baton. Existing app paths, update channels, Microsoft profiles and MCP registrations carry forward.
 - Connect Gmail with an app password. Search with Gmail operators, open live conversations and keep the same email reference across labels.
@@ -9,6 +11,33 @@
 - Save and edit rich drafts, threaded replies and reply-all messages with attachments and signatures. Recheck recipients and draft revision before sending.
 - Search across folders or offline. Read by profile-bound reference, download files and manage read state, stars, supported keywords, folders and moves to Trash.
 - Listen with IMAP IDLE, check for missed changes, and resume encrypted mailbox history downloads. Background sync is opt-in.
+
+## 1.0.3 · 2026-12-17
+
+- Browse Inbox, Drafts, Sent Items and Flagged from a new sidebar. Find folders by name or path. The message list and reader fill the window.
+- Compose, reply, reply all and edit drafts. Review recipients, links, attachments and text before confirming a single send.
+- Open a message to load its formatted copy automatically. Remote images stay blocked until you opt in for that message.
+- See categories and flags, change labels, flag messages and mark them read or unread. Older cached messages may need a refresh to show flags.
+
+## 1.0.2 · 2026-12-17
+
+Fixes a recurring setup warning when the Mac app loads sync status or saved
+signatures. Accents, emoji and other Unicode text now work in the bundled
+helper, including when it checks existing Claude Code settings.
+
+If you saw the warning after upgrading from the Homebrew CLI, update and
+reopen Exchange Mail. Keep your current account and review your existing
+settings before making changes. No new sign-in is needed for this fix.
+
+## 1.0.1 · 2026-12-17
+
+Exchange Mail can now find its GitHub releases after a repository rename.
+The Mac app checks the signed Stable and Beta feeds at the current location.
+The CLI and MCP server use the same lookup for update notices.
+
+No sign-in, account migration or configuration changes are needed. In the Mac
+app, open **General & updates** and choose **Check for updates**. For the
+standalone CLI, run `brew update && brew upgrade d0lb33/mail/exchange-mail`.
 
 ## 1.0.0 · 2026-12-17
 

@@ -16,7 +16,7 @@ send requests. In **General & updates**, enable automatic updates and leave
 Keep the CLI installed. Finish any pending approvals and quit the AI apps
 you want to connect. Review **Upgrade from Homebrew** on first launch and
 choose **Upgrade selected**. Reopen those apps once. Your existing `outlook`
-connections keep their names and permissions. [Mac setup and migration](https://github.com/d0lb33/exchange-mail-mcp/blob/main/native/README.md)
+connections keep their names and permissions. [Mac setup and migration](https://github.com/@REPO@/blob/main/native/README.md)
 
 ## Terminal only
 
@@ -29,4 +29,4 @@ exchange-mail setup
 
 To update an existing CLI, run `brew update && brew upgrade d0lb33/mail/exchange-mail`.
 This keeps your setup and does not install the desktop app.
-[CLI and MCP guide](https://github.com/d0lb33/exchange-mail-mcp#install-the-cli)
+[CLI and MCP guide](https://github.com/@REPO@#install-the-cli)

@@ -10,7 +10,7 @@ CLI = {"search": "search_mail", "list": "list_messages", "inbox": "list_messages
 DETAIL = ("minimal", "compact", "full")
 FIELDS = ("local_id", "subject", "from", "from_name", "received", "sent", "preview", "match",
           "folder", "folder_path", "folder_id", "is_read", "is_replied", "has_attachments",
-          "categories", "body_cached", "conversation_id", "email_id", "item_type",
+          "categories", "is_flagged", "flagged", "body_cached", "conversation_id", "email_id", "item_type",
           "gmail_message_id", "gmail_thread_id", "gmail_labels")
 
 
@@ -81,7 +81,7 @@ def _message(row, tool, detail, fields, paths):
         return {k: v for k, v in row.items() if k not in drop}
     match = row.get("match", {})
     if detail == "compact":
-        keep.update(("from", "from_name", "folder", "match"))
+        keep.update(("from", "from_name", "folder", "match", "is_flagged"))
         if "reply_context" in row:
             keep.add("is_replied")
         if tool != "search_mail":

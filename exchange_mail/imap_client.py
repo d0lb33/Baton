@@ -57,6 +57,8 @@ def _folder(row, identity):
 
 
 def _with_reference(msg, account):
+    if "flagged" in msg:
+        msg["is_flagged"] = msg["flagged"]
     # Derive the reference on output, including after moves or folder renames.
     if msg.get("gmail_message_id"):
         msg["email_id"] = gmail.reference(account, msg["gmail_message_id"])

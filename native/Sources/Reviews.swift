@@ -76,7 +76,7 @@ struct DraftEditor: View {
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             Text("Edit unsent draft").font(.title.bold())
-            Hint("The send request was declined. Saving replaces the authored section with plain text. Quoted history and recipients stay in place. Ask the agent to request a new approval.")
+            Hint(item.flag("manual") ? "Saving replaces the authored section with plain text. Recipients and quoted replies stay in place." : "The send request was declined. Saving replaces the authored section with plain text. Quoted history and recipients stay in place. Ask the agent to request a new approval.")
             TextField("Subject",text:$subject).textFieldStyle(.roundedBorder)
             TextEditor(text:$bodyText).padding(8).background(Color.paper)
             if !error.isEmpty { Hint(error) }
@@ -87,10 +87,14 @@ struct DraftEditor: View {
                     saving = true
                     Task {
                         do {
-                            _ = try await Bridge.request("edit",["account":item.text("account"),"identity":item.text("identity"),
+                            let result = try await Bridge.request("edit",["account":item.text("account"),"identity":item.text("identity"),
                                 "revision":item.text("revision"),"local_id":item.int("local_id"),"expected_subject":item.text("subject"),
                                 "subject":subject,"body":bodyText,"quote":item.flag("quote")])
-                            m.notice = "Draft saved. A new send request is required."
+                            if item.flag("manual"), item.text("identity") == m.identity {
+                                let saved = result.int("local_id")
+                                m.openFolder("drafts",reveal:saved > 0 ? saved : item.int("local_id"))
+                                m.notice = "Draft saved."
+                            } else { m.notice = "Draft saved. A new send request is required." }
                             m.edit = nil
                         } catch { self.error = error.localizedDescription; saving = false }
                     }

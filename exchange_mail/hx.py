@@ -219,7 +219,7 @@ _SUMMARY = {"21.27": "key", "0.51": "subject", "0.52": "preview", "0.53": "ticks
             "1.6": "header_change", "17.54": "body_change",
             "21.39": "conversation", "2.51": "sent_ticks", "0.54": "modified_ticks",
             "1.7": "unread_count", "1.18": "has_attachments", "1.19": "is_replied",
-            "1.23": "has_draft",
+            "1.23": "has_draft", "46.49/78.35": "flag_status",
             "1.21/0.8": "folder_class", "1.21/21.27": "parent",
             "0.63/0.58/0.36": "from_name", "0.63/0.58/0.59": "from", "64.18": "kind"}
 _ADDRESSES = {"1.52": "to", "1.54": "cc", "1.55": "bcc", "2.56": "reply_to", "2.55": "sender"}
@@ -259,6 +259,11 @@ def _message(fields):
             msg[name] = fields[name]
     if fields.get("unread_count") in (0, 1):
         msg["is_read"] = fields["unread_count"] == 0
+    # The same follow-up status as the 2.32 write. Omitted/other
+    # states (including a completed task) aren't evidence of a clear.
+    status = fields.get("flag_status")
+    if type(status) is int and status in (0, 2):
+        msg["is_flagged"] = status == 2
     for name in ("has_attachments", "is_replied", "has_draft"):
         if type(fields.get(name)) is int and fields[name] in (0, 1):
             msg[name] = fields[name] == 1

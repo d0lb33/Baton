@@ -181,12 +181,17 @@ class GmailActions(unittest.TestCase):
     def test_unstar_in_starred_and_shared_read_state(self):
         self.client.change_property(self.local, flagged=True)
         view = self.client.list_messages("starred")[0]
+        self.assertTrue(view["is_flagged"])
+        hit, = self.client.cache.search(flagged_only=True)
+        self.assertEqual(hit["email_id"], view["email_id"])
         self.client.mark_read(view["local_id"], is_read=True)
         self.assertTrue(self.client.cache.read(self.local)["is_read"])
         done = self.client.change_property(view["local_id"], flagged=False)
         self.assertFalse(done["flagged"])
         self.assertEqual(done["previous_local_id"], view["local_id"])
         self.assertFalse(self.client.cache.read(self.local)["flagged"])
+        self.assertFalse(self.client.cache.read(self.local)["is_flagged"])
+        self.assertEqual(self.client.cache.search(flagged_only=True), [])
         self.assertFalse(self.client.cache.list_messages("starred", limit=5))
 
     def test_archive_removes_only_inbox_and_preserves_stable_id(self):

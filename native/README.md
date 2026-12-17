@@ -8,7 +8,7 @@
    - For Yahoo, Ymail or Rocketmail, create an app password in Yahoo Account Security.
 3. Choose **Keep private and continue** to use the mailbox yourself. To share, choose read, draft or management access. Enable requests to send and disk export separately. Each send needs your approval. Revoke this in **Accounts → Stop sharing…**.
 4. Choose signatures for new mail and replies. Under **Background sync**, select on demand, Inbox or Inbox plus additional folders. Automatic sync can download bodies and attachments while the app is closed.
-5. In **Cached mail**, select **Refresh Inbox** to load the newest 20 summaries. Select a message and choose **Fetch message** to cache the text without marking it read. Select an attachment to fetch it. Search here covers downloaded content. For live search use the CLI or MCP for [Gmail](../README.md#try-gmail-in-the-beta) or [Yahoo](../README.md#try-yahoo-in-the-beta).
+5. In **Mail**, select **Inbox** and use the toolbar refresh button to sync recent messages. Open a message to load the formatted copy without marking it read. Select an attachment to fetch it. Search here covers downloaded content. For live search use the CLI or MCP for [Gmail](../README.md#try-gmail-in-the-beta) or [Yahoo](../README.md#try-yahoo-in-the-beta).
 
 The app stores the login encrypted with a Keychain-protected key. **Sign in again…** accepts a replacement app password for the same address and keeps sharing settings. When reviewing a send request, editing creates a replacement draft and requires fresh approval. If the server delays notifications, Baton also checks for changes periodically. The app keeps the existing bundle path and MCP registration name for upgrades.
 
@@ -43,7 +43,7 @@ If you already installed the ZIP, use the app’s updater.
 
 When the app first opens an existing profile, macOS may ask **Exchange Mail** for access to `exchange-mail` and `exchange-mail.cache`. These protect your login and local cache. The separate Homebrew CLI can still appear as Python. Deny unexpected requests.
 
-Click the menu bar envelope to check sync, switch accounts or review a send request. Click **Unread in Inbox** or **Drafts** to open that list in the local cache. **Browse cached mail** resets the filters. The envelope briefly moves when a new approval arrives.
+Click the menu bar envelope to check sync, switch accounts or review a send request. Click **Unread in Inbox** or **Drafts** to jump to that list. **Browse cached mail** resets the filters. The envelope briefly moves when a new approval arrives.
 
 Move the pointer to tilt the envelope in setup or steer the paper plane in the menu. The circular pause button in either view pauses animation in both for this session. Both follow macOS Reduce Motion. To revisit onboarding, choose **General & updates → Run setup again**.
 
@@ -65,8 +65,15 @@ For a clean evaluation with a fresh profile, run the app executable with a dedic
 
 ## Mail and send review
 
-- Browse folders, filter unread messages, or press Command-F to search cached messages using the [local search syntax](../README.md#live-outlook-search-and-sync). Search is scoped to one profile and the selected folder, in pages of 50. Counts refer to the cache. Missing bodies and folders can make local results incomplete.
-- Opening a cached message leaves read state alone. **Fetch message** and **Load formatted copy** explicitly contact Exchange. The cache stores text. The formatted view uses freshly read HTML in memory. Click an attachment to preview supported images, PDFs or text, or save a copy. The app fetches uncached files on request and limits previews and exports to 32 MiB per file. The CLI can handle larger downloads.
+- Select **Inbox**, **Drafts**, **Sent Items**, **Flagged** or **All Mail**. Find nested folders by name or path. The refresh arrows beside **Folders** load the directory from the selected provider. The toolbar refreshes recent messages for a specific folder, or reloads local results in aggregate views. Sidebar counts use the cache.
+- Press Command-F to search all cached mail, or use the search box within one folder. For Outlook use [local search syntax](../README.md#live-outlook-search-and-sync). Gmail and Yahoo cached search matches literal text. The cache can omit older or unsynced mail. **Drafts** opens a recent Outlook window of up to 100 items. Choose **Cached** for older local copies, which can include stale drafts.
+- Selecting a message shows cached text while the app requests a fresh formatted copy. Opening a message leaves read state unchanged. Remote images are blocked by default. **Load remote images** permits up to 40 eligible HTTPS images for the displayed message. Loading can tell image hosts your IP address and that you opened the mail. Reopening or refreshing resets that choice. Agent approvals always block remote images.
+- Click a file to preview images, PDFs or text, or save it. Uncached files are downloaded on request. App previews and exports are limited to 32 MiB per file.
+- Use the tag, envelope and flag buttons in the reader to change categories, read state or follow-up flags. **Flagged** filters the local cache. Refresh older folders to obtain flag data. Missing state stays unknown.
+- **Compose** (Command-N), **Reply** and **Reply All** save Markdown drafts with your configured signature. Check the proposed audience before saving replies. Select a draft for **Edit** (plain text) or **Review & send**. Add missing recipients to existing drafts in your provider’s app. The app loads the latest revision, opens a separate Mac confirmation with addresses, files, links and text, then checks the draft again. Choose **Send once** only after review. Check Sent Items if the result is uncertain. Manual actions in the app are separate from permissions granted to AI agents.
+
+### Requests from AI apps
+
 - A send request opens a time-limited item in **Approvals**. A notification or the envelope badge leads to the saved draft. Review the sender, recipients, Bcc, links, attachments and body. Client names are supplied by the requesting host. They are labels, not proof of identity.
 - The formatted preview uses WebKit with scripts and network loads blocked. It reconstructs supported email HTML and inline styles. Small embedded images can render. Remote images, unsupported CSS and differences in Outlook renderers can change the appearance. Check the Text view and link list as well.
 - **Reject** retains the draft. **Edit draft** declines the request first and lets you save a plain-text replacement for the authored section. For rich edits, ask the agent to revise the draft or use Outlook. Any edit requires a new review. **Send once** asks for explicit confirmation, reopens the selected profile, checks permissions, compares the saved draft and attempts submission once. Check the requesting host for the result. Never retry a send with an uncertain outcome.

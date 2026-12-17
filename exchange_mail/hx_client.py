@@ -532,7 +532,7 @@ class HxClient:
                 **({"signature": footer.slot} if footer else {}), **(groups if addressed else {})}
 
     def reply(self, identifier, *, reply_all=False, body=None, request_id=None, quote=True, body_format="plain",
-              signature="auto"):
+              signature="auto", expected_plan=None):
         """Preview an audience or save a native unsent reply bound to the exact parent."""
         preview = body is None and request_id is None
         self.require_tool("preview_reply" if preview else "create_reply_draft")
@@ -542,6 +542,8 @@ class HxClient:
         raw_parent, original = self._read_record(identifier)
         parent = self._key(original["local_id"])
         plan = drafts.plan(original, self.own_addresses, reply_all)
+        if expected_plan is not None and plan != expected_plan:
+            raise MailError("Reply recipients or thread changed. Start a new reply.", code="draft_conflict")
         if preview:
             return plan
         body = compose.normalized(body)

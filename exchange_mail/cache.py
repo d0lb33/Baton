@@ -165,6 +165,11 @@ class Mailbox:
             previous = json.loads(old["summary"])
             unchanged = msg.get("change_key") and msg["change_key"] == previous.get("change_key")
             if self.account.startswith(HX_ACCOUNT_PREFIX):
+                if (reuse_body and unchanged and "is_flagged" not in msg
+                        and msg.get("folder_id") and msg["folder_id"] == previous.get("folder_id")
+                        and type(previous.get("is_flagged")) is bool):
+                    summary["is_flagged"] = previous["is_flagged"]
+                    msg = dict(msg, is_flagged=previous["is_flagged"])
                 # A search snippet can omit even a nonempty category list.
                 # Reuse labels only with matching message version and parent.
                 if (reuse_body and unchanged and msg.get("categories") is None
@@ -382,7 +387,8 @@ class Mailbox:
 
     def search(self, query="", *, folder="all", sender=None, has_attachments=False,
                limit=20, offset=0, conversation_id=None, unread_only=False, local_ids=None, exclude_ids=None,
-               outlook=False, subject="", received_after="", received_before="", time_zone="local"):
+               outlook=False, subject="", received_after="", received_before="", time_zone="local",
+               flagged_only=False):
         """Literal, case-insensitive cache search. Returns only summaries."""
         if not 1 <= limit <= 1000 or offset < 0:
             raise MailError("Use a limit of 1–1000 and a nonnegative offset.", code="invalid_page")
@@ -391,6 +397,11 @@ class Mailbox:
         sql = """SELECT id,summary,length(json_extract(details,'$.body')) AS body_length
                  FROM messages WHERE account=?"""
         args = [self.account]
+        if flagged_only:
+            # IMAP profiles already persist the protocol flag under 'flagged'.
+            key = "$.flagged" if self.account.startswith("imap-account:") else "$.is_flagged"
+            sql += " AND json_type(summary,?)='true'"
+            args.append(key)
         low, high = hx_search.bounds(received_after, received_before, time_zone)
         for op, boundary in ((">=", low), ("<", high)):
             if boundary:

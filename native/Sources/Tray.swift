@@ -109,7 +109,7 @@ struct Tray: View {
 
     private var summary: some View {
         HStack(spacing:0) {
-            counter(m.isIMAP ? "Cached unread" : "Unread in Inbox","unread",.unread)
+            counter("Unread in Inbox","unread",.unread)
             Rectangle().fill(.white.opacity(0.24)).frame(width:1,height:38)
             counter("Drafts","drafts",.drafts)
             Spacer(minLength:60)
@@ -134,7 +134,7 @@ struct Tray: View {
                 .background(.white.opacity(highlighted ? 0.13 : 0),in:RoundedRectangle(cornerRadius:11))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .help((m.isIMAP ? "Show " : "Show cached ") + label.lowercased())
+            .help("Show cached " + label.lowercased())
             .onHover { entered in highlight(key,entered) }
     }
 

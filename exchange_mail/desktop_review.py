@@ -12,6 +12,7 @@ import re
 import socket
 import sys
 import time
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import anyio
@@ -28,14 +29,30 @@ def enabled():
     return _active.get() is not None
 
 
+def _remote_image(source):
+    """Only ordinary HTTPS image URLs. Never fetch a sender's URL in the helper."""
+    if len(source) > 4096 or not source.isascii() or not source.isprintable() or "\\" in source:
+        return False
+    try:
+        url = urlsplit(source)
+        host = url.hostname or ""
+        return (url.scheme == "https" and url.username is None and url.port in (None, 443)
+                and not host.endswith((".local", ".localhost", ".internal", ".home.arpa"))
+                and bool(re.fullmatch(r"(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}", host)))
+    except ValueError:
+        return False
+
+
 class Preview(HTMLParser):
-    """Rebuild a passive fragment. No remote URLs, IDs, links, scripting or CSS loads."""
-    def __init__(self, images):
+    """Rebuild a passive fragment. Remote images are only offered to the mail reader."""
+    def __init__(self, images, offer_images=False):
         super().__init__()
         self.images = images
         self.result = []
         self.hidden = []
         self.blocked = 0
+        self.offer_images = offer_images
+        self.remote = {}
         self.remaining = 4 * 1024 * 1024
 
     def handle_starttag(self, tag, attrs):
@@ -50,12 +67,15 @@ class Preview(HTMLParser):
         if tag == "img":
             source = props.get("src") or ""
             image = self.images.get(source[4:]) if source.lower().startswith("cid:") else None
-            if not image or len(image) > self.remaining:
+            if self.offer_images and len(self.remote) < 40 and _remote_image(source):
+                self.remote[len(self.result)] = escape(source, quote=True)
+            elif not image or len(image) > self.remaining:
                 self.blocked += 1
                 self.result.append('<span>[Image blocked · ' + escape(props.get("alt") or "no label") + ']</span>')
                 return
-            self.remaining -= len(image)
-            output.append(' src="' + image + '"')
+            else:
+                self.remaining -= len(image)
+                output.append(' src="' + image + '"')
         for key, value in props.items():
             if not value or key in ("href", "src"):
                 continue
@@ -95,11 +115,19 @@ def data_uri(data):
     return None
 
 
-def preview(html, images=None):
-    parser = Preview(images or {})
+def preview(html, images=None, *, offer_images=False):
+    parser = Preview(images or {}, offer_images)
     parser.feed(html)
     parser.close()
-    return dict(html="".join(parser.result), blocked=parser.blocked)
+    result = dict(html="".join('<span>[Remote image]</span>' if i in parser.remote else part
+                               for i, part in enumerate(parser.result)),
+                  blocked=parser.blocked + len(parser.remote))
+    if parser.remote:
+        # Use parser-owned positions, never replacement markers supplied by mail.
+        for index, url in parser.remote.items():
+            parser.result[index] = parser.result[index].replace("<img", f'<img src="{url}"', 1)
+        result.update(image_html="".join(parser.result), remote_count=len(parser.remote))
+    return result
 
 
 def inline_images(raw, download):

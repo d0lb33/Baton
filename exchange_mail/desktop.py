@@ -7,8 +7,8 @@ import json
 import sys
 
 from . import MailError, agents, auth, managed, profiles, service, signatures, storage
-from . import background, desktop_migration, desktop_review, sync_settings
-from . import imap_account, mail_provider
+from . import background, compose, desktop_migration, desktop_review, hx_categories, sync_settings
+from . import imap_account, imap_delivery, mail_provider
 from .imap_client import ImapMailbox
 from .cache import Mailbox, connect
 from .hx_session import open_session
@@ -124,12 +124,70 @@ def mailbox(identity, op, data):
     with closing(connect()) as db:
         box = Mailbox(db, identity)
         if op == "folders":
+            if data.get("live") is True:
+                with open_session(db, "live", expected_account=identity, required_tool="list_folders",
+                                  folder="all") as client:
+                    return {"folders": client.folders()}
             return {"folders": box.folders()}
+        if op == "refresh-folder":
+            folder = data["folder"]
+            if folder in ("all", "unknown"):
+                raise MailError("Select one folder to sync.")
+            with open_session(db, "live", expected_account=identity, required_tool="list_messages",
+                              folder=folder, window=100) as client:
+                page = client.list_messages(folder, limit=100)
+                return {"ids": [r["local_id"] for r in page]}
+        if op == "category-colors":
+            with open_session(db, "live", expected_account=identity, required_tool="list_categories") as client:
+                return {"colors": {c.name: c.public()["color"] for c in hx_categories.fetch(client)}}
         if op == "search":
             rows = box.search(data["query"], folder=data["folder"], limit=51, offset=data["offset"],
-                              unread_only=data.get("unread", False), outlook=True)
+                              unread_only=data.get("unread", False), flagged_only=data.get("flagged") is True,
+                              local_ids=data.get("window"), outlook=True)
             return {"messages": rows[:50], "more": len(rows) > 50}
+        if op == "compose":
+            with open_session(db, "live", expected_account=identity, required_tool="create_draft",
+                              initialize=False) as client:
+                return client.draft(data["subject"], data["body"], request_id=data["request_id"],
+                                    to=data["to"], cc=data["cc"], bcc=data["bcc"], body_format="markdown")
         local = data["local_id"]
+        if type(local) is not int or local < 1:
+            raise MailError("Select a message.")
+        if op in ("reply-plan", "reply"):
+            tool = "preview_reply" if op == "reply-plan" else "create_reply_draft"
+            with open_session(db, "live", expected_account=identity, required_tool=tool) as client:
+                if op == "reply-plan":
+                    return client.reply(local, reply_all=data["reply_all"])
+                if not isinstance(data.get("plan"), dict):
+                    raise MailError("Preview the reply first.")
+                return client.reply(local, reply_all=data["reply_all"], body=data["body"],
+                                    request_id=data["request_id"], body_format="markdown", expected_plan=data["plan"])
+        if op == "send":
+            revision = data.get("revision")
+            if not isinstance(revision, str) or not revision:
+                raise MailError("Refresh the draft before sending.", code="send_conflict")
+            # The JSON caller cannot supply approval. The shared send path opens
+            # a separate local confirmation and revalidates after the decision.
+            with open_session(db, "live", expected_account=identity, required_tool="send_draft",
+                              allow_submit=True) as client:
+                return client.send_draft(local_id=local, expected_revision=revision, local_only=True)
+        if op == "mark":
+            with open_session(db, "live", expected_account=identity, required_tool="set_read_state") as client:
+                return client.mark_read(local, is_read=data["is_read"])
+        if op == "flag":
+            with open_session(db, "live", expected_account=identity, required_tool="set_flag") as client:
+                client.change_property(local, flagged=data["flagged"])
+                try:
+                    verified = client.read(local).get("is_flagged") is data["flagged"]
+                except MailError:
+                    verified = False
+                if not verified:
+                    raise MailError("Flag change not confirmed. Check Outlook before trying again.",
+                                    code="property_unconfirmed")
+                return {"is_flagged": data["flagged"]}
+        if op == "category":
+            with open_session(db, "live", expected_account=identity, required_tool="set_category") as client:
+                return client.change_property(local, category=data["category"], add=data["add"])
         if op == "read":
             return box.read(local)
         if op == "file":
@@ -150,8 +208,7 @@ def mailbox(identity, op, data):
         if op == "fetch":
             with open_session(db, "live", expected_account=identity, required_tool="read_message") as client:
                 raw, msg = client._read_record(local)
-                return {**msg, **desktop_review.preview(raw.get("html") or "",
-                                                       desktop_review.inline_images(raw, client._download))}
+                return _reader(raw, msg, client._download)
         if op == "edit":
             with open_session(db, "live", expected_account=identity, required_tool="update_draft") as client:
                 client.update_draft(local, expected_subject=data["expected_subject"],
@@ -161,22 +218,106 @@ def mailbox(identity, op, data):
     raise MailError("Unrecognized mailbox action.")
 
 
+def _reader(raw, msg, download):
+    """Both providers offer opt-in remote images only in the passive reader."""
+    markup = raw.get("html") or ""
+    images = desktop_review.inline_images(raw, download) if "cid:" in markup.lower() else {}
+    if msg.get("draft_revision"):
+        msg = dict(msg, intro=msg["body"].partition(compose.SEPARATOR)[0],
+                   quote=compose.SEPARATOR in msg["body"])
+    return {**msg, **desktop_review.preview(markup, images, offer_images=True)}
+
+
+def _imap_colors(box):
+    # IMAP supplies names but no shared palette. Offer only writable Gmail
+    # user labels or ordinary Yahoo keywords observed in this mailbox.
+    if box.provider == "gmail":
+        from .imap_actions import _gmail_custom
+        names = []
+        for row in box.folders():
+            if row["special_use"] or not row["selectable"] or len(row["path"]) > 255:
+                continue
+            try:
+                _gmail_custom(row["path"])
+            except MailError:
+                continue
+            names.append(row["path"])
+    else:
+        names = [r[0] for r in box.db.execute("""
+            SELECT DISTINCT label.value FROM messages AS m, json_each(m.summary, '$.categories') AS label
+            WHERE m.account=? AND label.type='text'
+        """, (box.account,))]
+    return {"colors": {name: "gray" for name in names}}
+
+
 def imap_mailbox(identity, op, data):
     """Polling the tray and browsing cached messages must never open a network connection."""
+    from .imap_drafts import ImapDrafts
+
+    if op == "compose":
+        return mail_provider.imap_call(identity, "create_draft", dict(
+            subject=data["subject"], body=data["body"], request_id=data["request_id"],
+            to=data["to"], cc=data["cc"], bcc=data["bcc"], body_format="markdown"), access="drafts")["result"]
+    if op not in ("folders", "refresh-folder", "category-colors", "search"):
+        local = data["local_id"]
+        if type(local) is not int or local < 1:
+            raise MailError("Select a message.")
+    if op == "send":
+        revision = data.get("revision")
+        if not isinstance(revision, str) or not revision:
+            raise MailError("Refresh the draft before sending.", code="send_conflict")
+        # Only the separate local dialog can approve. SMTP rechecks the live
+        # revision, audience and exact content after that decision.
+        return mail_provider.imap_call(identity, "send_draft", dict(local_id=local, expected_revision=revision),
+                                       access="drafts", send=True, confirmation="macos")["result"]
+    if op == "edit":
+        return mail_provider.imap_call(identity, "update_draft", dict(
+            local_id=local, expected_subject=data["expected_subject"],
+            expected_revision=data["revision"], subject=data["subject"], body=data["body"],
+            preserve_quote=data["quote"] is True), access="drafts")["result"]
+    if op == "reply-plan":
+        return mail_provider.imap_call(identity, "preview_reply", dict(
+            local_id=local, reply_all=data["reply_all"]))["result"]
+    if op == "reply":
+        if not isinstance(data.get("plan"), dict):
+            raise MailError("Preview the reply first.")
+        with imap_delivery.writer(), closing(connect()) as db, mail_provider.open_imap(db, identity) as client:
+            return ImapDrafts(client, managed.current()[1]).reply(
+                local, reply_all=data["reply_all"], body=data["body"], request_id=data["request_id"],
+                body_format="markdown", expected_plan=data["plan"])
+    if op in ("mark", "flag", "category"):
+        name, fields = {"mark": ("set_read_state", ("is_read",)), "flag": ("set_flag", ("flagged",)),
+                        "category": ("set_category", ("category", "add"))}[op]
+        args = dict(local_id=local, **{key: data[key] for key in fields})
+        result = mail_provider.imap_call(identity, name, args, access="writes")["result"]
+        if op == "flag":
+            result = dict(result, is_flagged=result["flagged"])
+        return result
     with closing(connect()) as db:
         box = ImapMailbox(db, identity, provider=imap_account.provider_name())
         if op == "folders":
+            if data.get("live") is True:
+                with mail_provider.open_imap(db, identity) as client:
+                    return {"folders": client.folders()}
             return {"folders": box.folders()}
+        if op == "refresh-folder":
+            if data["folder"] in ("all", "unknown"):
+                raise MailError("Select one folder to sync.")
+            with mail_provider.open_imap(db, identity) as client:
+                return {"ids": [r["local_id"] for r in client.list_messages(data["folder"], limit=100)]}
+        if op == "category-colors":
+            return _imap_colors(box)
         if op == "search":
             if data["folder"] != "all" and not box.folders():
                 return dict(messages=[], more=False)
             rows = box.search(data["query"], folder=data["folder"], limit=51, offset=data["offset"],
-                              unread_only=data.get("unread", False))
+                              unread_only=data.get("unread", False), flagged_only=data.get("flagged") is True,
+                              local_ids=data.get("window"))
             return dict(messages=rows[:50], more=len(rows) > 50)
         if op == "read":
-            return box.read(data["local_id"])
+            return box.read(local)
         if op == "file":
-            local, key = data["local_id"], data["file"]
+            key = data["file"]
             if data.get("fetch") is True:
                 with mail_provider.open_imap(db, identity) as client:
                     content = client.download(local, key)
@@ -184,17 +325,10 @@ def imap_mailbox(identity, op, data):
                 content = box.download(local, key)
             return dict(bytes=base64.b64encode(content).decode())
         if op == "fetch":
-            from .imap_drafts import ImapDrafts
             with mail_provider.open_imap(db, identity) as client:
                 preview = ImapDrafts(client, managed.current()[1])
-                raw = preview.formatted(data["local_id"])
-                return {**box.read(data["local_id"]), **desktop_review.preview(
-                    raw["html"], desktop_review.inline_images(raw, preview._download))}
-        if op == "edit":
-            return mail_provider.imap_call(identity, "update_draft", dict(
-                local_id=data["local_id"], expected_subject=data["expected_subject"],
-                expected_revision=data["revision"], subject=data["subject"], body=data["body"],
-                preserve_quote=data["quote"] is True), access="drafts")["result"]
+                raw = preview.formatted(local)
+                return _reader(raw, box.read(local), preview._download)
     raise MailError("Unsupported IMAP mailbox action.", code="tool_unavailable")
 
 
@@ -286,16 +420,29 @@ def dispatch(data):
         return mailbox(identity, op, data)
 
 
+_READ_FAILURES = {
+    "status": "Could not load local sync status. Refresh Sync & storage.",
+    "storage": "Could not calculate local storage usage. Refresh Sync & storage.",
+    "signatures": "Could not load saved signatures. Reopen Signatures before making changes.",
+    "preview": "Could not display the signature preview. Check the text and logo.",
+}
+
+
 def main():
+    request = None
     try:
-        request = json.load(sys.stdin)
+        # Keep the Swift JSON bridge independent of the text stream locale.
+        request = json.load(sys.stdin.buffer)
         with redirect_stdout(io.StringIO()):
             response = dispatch(request)
-        print(json.dumps(response, ensure_ascii=False))
+        print(json.dumps(response))
     except MailError as exc:
         print(json.dumps(exc.as_dict()))
     except Exception:
-        print(json.dumps(dict(error="desktop_error", message="Could not complete this action. Check the account and try again.")))
+        op = request.get("op") if isinstance(request, dict) else None
+        message = _READ_FAILURES.get(op) if isinstance(op, str) else None
+        print(json.dumps(dict(error="desktop_error", message=message or
+                              "Could not confirm this action. Check the result before trying again.")))
 
 
 if __name__ == "__main__":

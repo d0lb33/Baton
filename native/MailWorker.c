@@ -65,6 +65,13 @@ int main(int argc, char **argv) {
     strcpy(dir, "/../Resources/python");
     if (!realpath(path, home) || !trusted(exe)) return 70;
 
+    // The isolated interpreter otherwise defaults to the C locale. Swift
+    // sends UTF-8 JSON, and host configuration files may contain Unicode too.
+    PyPreConfig preconfig;
+    PyPreConfig_InitIsolatedConfig(&preconfig);
+    preconfig.utf8_mode = 1;
+    check(Py_PreInitialize(&preconfig));
+
     PyConfig config;
     PyConfig_InitIsolatedConfig(&config);
     config.write_bytecode = 0;

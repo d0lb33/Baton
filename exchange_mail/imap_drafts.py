@@ -203,13 +203,15 @@ class ImapDrafts:
         return self.reply(local_id, reply_all=reply_all)
 
     def reply(self, identifier, *, reply_all=False, body=None, request_id=None, quote=True,
-              body_format="plain", signature="auto", attachments=()):
+              body_format="plain", signature="auto", attachments=(), expected_plan=None):
         if type(reply_all) is not bool or type(quote) is not bool:
             raise MailError("Invalid reply options.", code="invalid_draft")
         parent = self.client.read(identifier)
         parent_id = _message_id(parent)
         plan = drafts.plan(parent, [self.address], reply_all)
         plan["subject"] = plan["subject"].strip()
+        if expected_plan is not None and plan != expected_plan:
+            raise MailError("The reply changed. Preview the recipients again.", code="draft_conflict")
         if body is None and request_id is None:
             return plan
         if not isinstance(body, str) or not body.strip():
