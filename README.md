@@ -1,4 +1,64 @@
-# Exchange Mail for Mac
+# Baton for Mac · 1.1 beta
+
+Baton is the new name for Exchange Mail. This development branch adds
+**read-only Yahoo Mail and Ymail** alongside Outlook. The stable 1.0
+download below still uses the Exchange Mail name and supports Outlook only.
+
+## Try Yahoo in the beta
+
+In [Baton for Mac](native/README.md#yahoo-mail-in-the-11-beta), choose
+**Yahoo Mail** during setup. Use a separate named profile such as
+`personal`. Generate an app password for Baton in Yahoo Account Security
+and enter it only in the app or the hidden local CLI prompt. Keep your
+regular password, app password and login codes out of chat.
+
+For a source checkout on macOS, run these commands from the repository root.
+Use your Yahoo, Ymail or Rocketmail address in place of the example.
+
+```sh
+uv sync --all-packages --locked
+./mail yahoo test --email name@ymail.com
+```
+
+The test opens Inbox read-only and saves nothing. To keep a private login
+on this Mac, connect the profile, then use the same account for every call.
+
+```sh
+./mail --account personal yahoo connect --email name@ymail.com
+./mail --account personal folders
+./mail --account personal inbox --limit 5
+./mail --account personal search --folder inbox --unread 'receipt'
+./mail --account personal --offline search 'receipt'
+```
+
+Use the returned message numbers with `read`, `attachments` and `download`.
+The CLI and app can save selected files. The multi-account MCP server can
+read attachment contents in pages. It cannot export Yahoo files to disk.
+Live searches use literal text in one folder. Use `--from`, `--subject`
+and `--unread` for filters. Offline results cover only cached content.
+A full read is limited to 24 MiB including the encoded attachments.
+
+**Sharing is optional.** A connected Yahoo profile is private until you
+choose **Share read-only access** in Baton or confirm
+`./mail --account personal yahoo share` locally. All managed AI apps then
+have read access, including attachment contents. Ask an agent to call
+`list_accounts` and use the tools advertised for that profile. Pair each
+`local_id` with its account. Yahoo currently has on-demand reads only.
+Drafts, sending, message changes and background sync remain Outlook features.
+
+Use `./mail --account personal yahoo unshare` to revoke managed access.
+This keeps the encrypted login and cache. To rotate the app password, run
+`./mail --account personal yahoo reconnect --email name@ymail.com` with
+the original address. Reconnecting preserves the account and sharing settings.
+
+The beta includes `baton` and `baton-mcp` entry points. Existing
+`exchange-mail` commands, the `outlook` registration, local state directory
+and the `Exchange Mail.app` bundle path are preserved for upgrades. A separate
+Git worktree still uses the same local state by default. To isolate development
+from an installed copy, set `EXCHANGE_MAIL_STATE_DIR` to a dedicated absolute
+directory outside the checkout for every beta process.
+
+## Exchange Mail 1.0 for Mac
 
 Use Outlook mail with Claude Desktop, Claude Code and Codex. The menu bar
 app brings together your cached mail, background sync, account permissions

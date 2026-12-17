@@ -53,7 +53,8 @@ struct SetupRail: View {
     let reduced: Bool
     let toggle: (() -> Void)?
     let height: CGFloat
-    private let names = ["Mailbox","Agent access","Signature","Background sync","Connected apps","Finish"]
+    let names: [String]
+    let position: Int
     private let pitch: CGFloat = 46
 
     var body: some View {
@@ -61,8 +62,8 @@ struct SetupRail: View {
             HStack(spacing:12) {
                 Mark(size:36)
                 VStack(alignment:.leading,spacing:3) {
-                    Text("Exchange Mail").font(.title3.bold())
-                    Text("MAC BETA   /   1.0").font(.caption2.bold()).tracking(1.4).opacity(0.75)
+                    Text("Baton").font(.title3.bold())
+                    Text(AppBuild.label.uppercased()).font(.caption2.bold()).tracking(1.4).opacity(0.75)
                 }
             }.padding(.horizontal,32).padding(.top,50)
             LetterScene(step:step, pointer:pointer, reduced:reduced)
@@ -72,32 +73,32 @@ struct SetupRail: View {
                 ForEach(names.indices,id:\.self) { i in
                     HStack(spacing:14) {
                         ZStack {
-                            Circle().fill(i <= step ? .white : Color(red:0.1,green:0.34,blue:0.4))
-                            if i < step {
+                            Circle().fill(i <= position ? .white : Color(red:0.1,green:0.34,blue:0.4))
+                            if i < position {
                                 Image(systemName:"checkmark").font(.caption.bold()).foregroundStyle(Color.sea)
                                     .transition(.scale(scale:0.1).combined(with:.opacity))
                             } else {
-                                Text("\(i+1)").font(.callout.bold()).foregroundStyle(i == step ? Color.sea : .white)
+                                Text("\(i+1)").font(.callout.bold()).foregroundStyle(i == position ? Color.sea : .white)
                             }
-                        }.frame(width:26,height:26).scaleEffect(i == step ? 1.1 : 1)
-                        Text(names[i]).fontWeight(i == step ? .semibold : .regular)
-                            .opacity(i == step ? 1 : 0.76)
+                        }.frame(width:26,height:26).scaleEffect(i == position ? 1.1 : 1)
+                        Text(names[i]).fontWeight(i == position ? .semibold : .regular)
+                            .opacity(i == position ? 1 : 0.76)
                     }.frame(height:pitch)
                         .accessibilityElement(children:.ignore)
-                        .accessibilityLabel(names[i] + (i == step ? ", current" : i < step ? ", complete" : ""))
+                        .accessibilityLabel(names[i] + (i == position ? ", current" : i < position ? ", complete" : ""))
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
             .background(alignment:.topLeading) {
                 ZStack(alignment:.topLeading) {
-                    Capsule().fill(.white.opacity(0.18)).frame(width:2,height:pitch * 5)
-                    Capsule().fill(.mint).frame(width:2,height:pitch * CGFloat(step))
+                    Capsule().fill(.white.opacity(0.18)).frame(width:2,height:pitch * CGFloat(names.count-1))
+                    Capsule().fill(.mint).frame(width:2,height:pitch * CGFloat(position))
                     Circle().stroke(.mint.opacity(0.78),lineWidth:1.5)
-                        .frame(width:36,height:36).offset(x:-17,y:pitch * CGFloat(step)-18)
+                        .frame(width:36,height:36).offset(x:-17,y:pitch * CGFloat(position)-18)
                 }.offset(x:12,y:pitch/2)
             }
             .background(alignment:.top) {
                 RoundedRectangle(cornerRadius:13).fill(.white.opacity(0.105))
-                    .frame(height:pitch-2).padding(.horizontal,-15).offset(y:pitch * CGFloat(step)+1)
+                    .frame(height:pitch-2).padding(.horizontal,-15).offset(y:pitch * CGFloat(position)+1)
             }
             .animation(reduced ? nil : .spring(duration:0.46,bounce:0.18),value:step)
             .padding(.horizontal,38)

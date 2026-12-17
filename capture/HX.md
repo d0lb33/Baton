@@ -1260,3 +1260,12 @@ images and one verified submission. An isolated packaged worker accepted the
 native app and rejected a plain interpreter on the approval channel. No real
 mail was fetched or sent for the desktop beta. A future authorized self-send
 can compare Outlook's rendering of a saved signature against the WebKit preview.
+
+## 2026-12-17 · Baton 1.1 provider separation
+
+A live Yahoo app-password test authenticated directly over IMAP and opened
+Inbox read-only. It saved no credential and fetched no messages. This test
+establishes no claim about how Outlook itself connects to Yahoo. A synthetic
+IMAP peer exercises folder discovery, paging, reads, attachments and literal
+search. No Hx wire changes were made. The next live check is an opt-in,
+read-only comparison of folder and message counts and unchanged read flags.

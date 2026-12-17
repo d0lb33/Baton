@@ -1,10 +1,11 @@
 [project]
 name = "exchange-mail"
-version = "1.0.0"
+version = "1.1.0b1"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = [
     "msal>=1.31,<2",
+    "certifi>=2024.2.2",
     "requests>=2.32,<3",
     "mcp>=1.30,<2",
     "anyio>=4,<5",
@@ -15,6 +16,8 @@ dependencies = [
 ]
 
 [project.scripts]
+baton = "mail_cli:entrypoint"
+baton-mcp = "exchange_mail.mcp_relay:main"
 exchange-mail = "mail_cli:entrypoint"
 exchange-mail-mcp = "exchange_mail.mcp_relay:main"
 

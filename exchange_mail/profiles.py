@@ -23,7 +23,7 @@ def inventory():
     if root.is_dir() and not root.is_symlink():
         names.extend(sorted(p.name for p in root.iterdir()
                             if _NAME.fullmatch(p.name) and p.name != DEFAULT and not p.name.endswith(".")
-                            and not p.is_symlink() and (p / "session.json").is_file()))
+                            and not p.is_symlink() and any((p / file).is_file() for file in ("session.json", "yahoo.json"))))
     return names
 
 

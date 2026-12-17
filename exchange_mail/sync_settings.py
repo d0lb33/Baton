@@ -212,6 +212,8 @@ def describe(identity):
 
 
 def review(identity):
+    if identity.startswith("imap-account:"):
+        raise MailError("Background sync is unavailable for Yahoo.", code="tool_unavailable")
     from .agents import _ask
     try:
         current, address = managed.current()

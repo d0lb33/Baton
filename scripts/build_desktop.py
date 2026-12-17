@@ -17,7 +17,10 @@ from exchange_mail import __version__ as VERSION, desktop_update as channel
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "dist/desktop"
 CACHE = OUT / "runtime"
+# The 1.0 updater and existing agent registrations depend on the bundle path,
+# identifier and main executable. Change only the display name and private helper.
 APP = OUT / channel.NAME
+PRODUCT = "Baton"
 SOURCE = ROOT / "native"
 # Keep the managed Python prefix separate from the macOS Keychain home.
 BUILD_HOME = Path(os.environ.get("EXCHANGE_MAIL_BUILD_HOME", Path.home()))
@@ -86,7 +89,7 @@ for key, value in build_time_vars.items():
     (destination / "desktop-install").touch()
     helpers = resources.parent / "Helpers"
     helpers.mkdir()
-    worker = helpers / "Exchange Mail"
+    worker = helpers / PRODUCT
     info = work / "worker.plist"
     info.write_bytes(plistlib.dumps(dict(CFBundleIdentifier=channel.ID + ".worker",
         CFBundleName=worker.name, CFBundleDisplayName=worker.name, CFBundleExecutable=worker.name,
@@ -97,9 +100,10 @@ for key, value in build_time_vars.items():
         "-Wl,-sectcreate,__TEXT,__info_plist," + str(info), "-o", worker)
     run("codesign", "--force", "--sign", "-", worker)
     (resources / "bin").mkdir()
-    for name, module in [("exchange-mail", "mail_cli"), ("exchange-mail-mcp", "exchange_mail.mcp_relay")]:
+    for name, module in [("exchange-mail", "mail_cli"), ("exchange-mail-mcp", "exchange_mail.mcp_relay"),
+                         ("baton", "mail_cli"), ("baton-mcp", "exchange_mail.mcp_relay")]:
         script = resources / "bin" / name
-        script.write_text('#!/bin/sh\nexec "${0%/*}/../../Helpers/Exchange Mail" -I -B -m ' + module + ' "$@"\n')
+        script.write_text('#!/bin/sh\nexec "${0%/*}/../../Helpers/' + worker.name + '" -I -B -m ' + module + ' "$@"\n')
         script.chmod(0o755)
 
 
@@ -111,11 +115,12 @@ def build(work, public, destination=APP):
     executables.mkdir(parents=True)
     resources.mkdir()
     (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
-        CFBundleIdentifier=channel.ID, CFBundleName="Exchange Mail", CFBundleExecutable="ExchangeMail",
+        CFBundleIdentifier=channel.ID, CFBundleName=PRODUCT, CFBundleDisplayName=PRODUCT,
+        CFBundleExecutable="ExchangeMail",
         CFBundlePackageType="APPL", CFBundleIconFile="Mail", CFBundleShortVersionString=VERSION.split("b")[0],
         CFBundleVersion=VERSION, EMVersion=VERSION, LSUIElement=True, LSMinimumSystemVersion="14.0",
         NSHighResolutionCapable=True, NSPrincipalClass="NSApplication",
-        NSHumanReadableCopyright="Exchange Mail")))
+        NSHumanReadableCopyright=PRODUCT)))
     (resources / "update.pub").write_bytes(public)
     shutil.copy2(ROOT / "LICENSE", resources / "LICENSE")
     iconset = work / "Mail.iconset"
@@ -157,7 +162,7 @@ def package(work, key, notes, dmg):
         run("ditto", APP, image / channel.NAME)
         (image / "Applications").symlink_to("/Applications")
         dest = OUT / zipfile.with_suffix(".dmg").name
-        run("hdiutil", "create", "-volname", "Exchange Mail", "-format", "UDZO", "-srcfolder",
+        run("hdiutil", "create", "-volname", PRODUCT, "-format", "UDZO", "-srcfolder",
             image, work / dest.name)
         run("hdiutil", "verify", work / dest.name)
         os.replace(work / dest.name, dest)

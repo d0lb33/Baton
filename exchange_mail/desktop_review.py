@@ -136,7 +136,7 @@ class Ready(Exception):
 def check(client, local, raw, draft, sender, details):
     transaction = _active.get()
     if transaction is None:
-        raise MailError("Open Exchange Mail for send approval.", code="send_review_required")
+        raise MailError("Open Baton for send approval.", code="send_review_required")
     snapshot = (profiles.active, client.cache.account, local, sender, raw, draft)
     if transaction:
         if transaction[0].snapshot != snapshot:
@@ -226,13 +226,13 @@ class Queue:
 
     def settings(self, page, account):
         if self.writer is None or self.writer.is_closing():
-            raise MailError("Open Exchange Mail to review settings.", code="desktop_required")
+            raise MailError("Open Baton to review settings.", code="desktop_required")
         self.writer.write(service.packet(dict(event="settings", page=page, account=account)))
 
     async def ask(self, payload, host):
         writer = self.writer
         if writer is None or writer.is_closing() or len(self.pending) >= 10:
-            raise MailError("Open Exchange Mail and check Approvals. Nothing sent.", code="send_review_required")
+            raise MailError("Open Baton and check Approvals. Nothing sent.", code="send_review_required")
         key = uuid4().hex
         future = asyncio.get_running_loop().create_future()
         deadline = time.monotonic() + TIMEOUT

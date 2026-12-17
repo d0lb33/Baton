@@ -1,4 +1,15 @@
-# Exchange Mail for Mac
+# Baton for Mac
+
+## Yahoo Mail in the 1.1 beta
+
+1. In **Accounts**, select **Add mailbox…**, then **Add another mailbox** if prompted. Choose **Yahoo Mail**.
+2. Choose a new profile name and enter your Yahoo, Ymail or Rocketmail address. Create an app password in Yahoo Account Security. Enter it only in the secure field and select **Connect Yahoo Mail**.
+3. Choose **Keep private and continue** to use the mailbox yourself. **Share read-only access** allows all managed agents to read messages and attachment contents. Revoke this in **Accounts → Stop sharing…**.
+4. In **Cached mail**, select **Refresh Inbox** to load the newest 20 summaries. Select a message and choose **Fetch message** to cache the text without marking it read. Select an attachment to fetch it. Search here covers downloaded content. For a live search use [the CLI or MCP](../README.md#try-yahoo-in-the-beta).
+
+The app stores the login encrypted with a Keychain-protected key. **Sign in again…** accepts a replacement app password for the same address and keeps sharing settings. Yahoo has no background sync or outgoing mail in this beta. The app keeps the existing bundle path and MCP registration name for upgrades.
+
+## Exchange Mail 1.0
 
 Exchange Mail runs in the menu bar on Apple silicon and macOS 14 or later.
 It includes the CLI, MCP server and Python runtime. Outlook can stay closed.

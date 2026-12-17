@@ -12,7 +12,7 @@ struct HomebrewUpgrade: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduced
     let plan: Row
     @State private var excluded = Set<String>()
-    @State private var automatic = true
+    @State private var automatic = UserDefaults.standard.object(forKey:"automaticUpdates") as? Bool ?? true
     private var rows: [Row] { plan.rows("items") }
     private var selected: [Row] { rows.filter { !excluded.contains($0.text("name")) } }
     private var reduced: Bool { systemReduced || m.motionPaused }
@@ -29,7 +29,7 @@ struct HomebrewUpgrade: View {
         GeometryReader { geo in
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:18) {
-                    HStack(spacing:12) { Mark(size:36); Text("Exchange Mail").font(.title3.bold()) }
+                    HStack(spacing:12) { Mark(size:36); Text("Baton").font(.title3.bold()) }
                     Spacer()
                     LetterScene(step:4,pointer:m.setupPointer,reduced:reduced)
                         .frame(height:min(275,geo.size.height*0.39)).allowsHitTesting(false)
@@ -59,7 +59,7 @@ struct HomebrewUpgrade: View {
                             Hint("Use your existing mail and settings in the menu bar app. Your Homebrew CLI stays installed.")
                             Banner()
                             Card {
-                                Text("Move to Exchange Mail").font(.headline)
+                                Text("Move to Baton").font(.headline)
                                 ForEach(rows.indices,id:\.self) { i in
                                     let name = rows[i].text("name")
                                     Toggle(isOn:Binding(get:{ !excluded.contains(name) },set:{ on in
@@ -69,10 +69,10 @@ struct HomebrewUpgrade: View {
                                     }
                                 }
                                 Divider()
-                                Toggle("Automatically install stable updates when idle",isOn:$automatic)
+                                Toggle(m.updateChannel == "beta" ? "Automatically install beta and stable updates when idle" : "Automatically install stable updates when idle",isOn:$automatic)
                             }.modifier(SetupEntrance(reduced:reduced,index:1,backwards:false))
                             if selected.contains(where:{ !$0.text("name").hasPrefix("sync:") }) {
-                                Hint("Quit selected AI apps first. Reopen them after upgrading. Their outlook connection keeps its permissions. Review sends here in the menu bar.")
+                                Hint("Quit selected AI apps first. Reopen them after upgrading. Their “outlook” connection keeps its permissions. Review sends here in the menu bar.")
                             }
                             if selected.contains(where:{ $0.text("name").hasPrefix("sync:") }) {
                                 Hint("Selected sync jobs restart with the same folders, history and attachment settings.")
@@ -101,7 +101,6 @@ struct HomebrewUpgrade: View {
         let items = selected
         m.perform("Moving settings…") {
             let result = try await Bridge.request("upgrade-apply", ["items":items])
-            m.updateChannel = "stable"
             m.auto = automatic
             m.upgradePlan = nil
             if m.accounts.contains(where:{ !$0.text("identity").isEmpty }) { m.finish() }

@@ -1,0 +1,167 @@
+"""Read-only IMAP operations shared by the CLI and MCP account dispatcher."""
+from copy import deepcopy
+
+from . import MailError, bulk, result_view
+from .imap_client import ImapMailbox
+from .hx_tools import _body_page, tool_catalog, validate_arguments
+
+SUPPORTED_TOOLS = frozenset({
+    "list_folders", "list_messages", "read_message", "read_messages",
+    "list_attachments", "read_attachment", "search_mail",
+})
+
+
+def _schemas():
+    # Retain the same paging bounds, ID validation and result controls as Exchange.
+    catalog, _ = tool_catalog(live=True, cached=False, allow_writes=False, allow_send=False,
+                              supports_search=True, supports=lambda *roots: True)
+    schemas = {name: result_view.descriptor(dict(name=name, **deepcopy(catalog[name])))["inputSchema"]
+               for name in SUPPORTED_TOOLS}
+    for name in ("list_folders", "list_messages", "read_message", "read_messages"):
+        schemas[name]["properties"]["source"].update(default="auto", enum=["auto", "live", "local"],
+                                                     pattern="^(auto|live|local)$")
+    for name in ("list_attachments", "read_attachment"):
+        schemas[name]["properties"]["source"] = deepcopy(schemas["read_message"]["properties"]["source"])
+    schemas["read_attachment"]["properties"]["attachment_id"].update(
+        maxLength=74, pattern=r"^imap-file:[0-9a-f]{64}$")
+    for name, keys in {
+        "read_message": ("email_id", "include_links"),
+        "read_messages": ("include_links",),
+        "search_mail": ("deep", "auto_page", "has_attachments", "received_after",
+                        "received_before", "include_categories", "time_zone"),
+    }.items():
+        for key in keys:
+            schemas[name]["properties"].pop(key, None)
+    schemas["read_message"].pop("oneOf", None)
+    schemas["read_message"]["required"] = ["local_id"]
+    return schemas
+
+
+_SCHEMAS = _schemas()
+
+
+def catalog():
+    """Describe the account-specific subset without opening a session."""
+    return [dict(name=name, inputSchema=deepcopy(schema)) for name, schema in sorted(_SCHEMAS.items())]
+
+
+def validate(name, arguments):
+    """Validate before opening an IMAP connection. Never reinterpret writes as reads."""
+    if not isinstance(name, str) or name not in SUPPORTED_TOOLS:
+        raise MailError("Tool unavailable for this IMAP account.", code="tool_unavailable")
+    # Some MCP hosts insert the neutral defaults of Exchange-only filters.
+    if isinstance(arguments, dict):
+        arguments = dict(arguments)
+        neutral = {}
+        if name in ("list_messages", "search_mail"):
+            neutral["include_replies"] = False
+        if name in ("read_message", "read_messages"):
+            neutral["include_links"] = False
+        if name == "search_mail":
+            neutral.update(deep=False, auto_page=False, has_attachments=False, received_after="",
+                           received_before="", include_categories=False, time_zone="local")
+        for key, default in neutral.items():
+            value = arguments.get(key)
+            if type(value) is type(default) and value == default:
+                del arguments[key]
+    args = validate_arguments(_SCHEMAS[name], arguments)
+    if "folder" in args and not args["folder"].strip():
+        raise MailError("Select a folder from list_folders.", code="invalid_folder")
+    if name == "search_mail":
+        if args["source"] != "local" and args["folder"].strip().casefold() == "all":
+            raise MailError("Specify one IMAP folder, e.g. inbox, or use source=local for cached mail.",
+                            code="invalid_folder")
+    return args
+
+
+def _page(client, name, args, local):
+    limit, offset = args["limit"], args["offset"]
+    filters = {k: args[k] for k in ("query", "sender", "subject", "unread_only") if k in args}
+    method = client.search if name == "search_mail" else client.list_messages
+    rows = method(folder=args["folder"], offset=offset, limit=limit + 1 if local else limit, **filters)
+    if local:
+        next_offset = offset + limit if len(rows) > limit else None
+        rows = rows[:limit]
+    else:
+        next_offset = client.next_offset
+    reasons = ["local_cache_only"] if local else []
+    if next_offset is not None:
+        reasons.append("more_pages")
+    coverage = dict(returned=len(rows), has_more=next_offset is not None, next_offset=next_offset,
+                    partial=bool(reasons), complete=not reasons, incomplete_reasons=reasons,
+                    local_only=local, folder=args["folder"])
+    if not local:
+        coverage["total_count"] = client.total_count
+    if name == "search_mail":
+        coverage["query_mode"] = "literal"
+    return rows, coverage
+
+
+def _read(client, local_id, args):
+    row = dict(client.read(local_id))
+    _body_page(row, dict(args, include_links=False), args.get("offset", 0))
+    return row
+
+
+def _batch(client, args, check_cancelled):
+    stopped = False
+    for local_id in args["local_ids"]:
+        if stopped:
+            yield dict(local_id=local_id, error="skipped", message="Stopped after a read error.")
+            continue
+        if check_cancelled:
+            check_cancelled()
+        try:
+            yield _read(client, local_id, args)
+        except MailError as exc:
+            stopped = exc.code not in bulk.ITEM_ERRORS | {"imap_stale_reference", "message_too_large", "invalid_message"}
+            yield dict(local_id=local_id, **exc.as_dict())
+
+
+def call(client, name, arguments, *, check_cancelled=None):
+    """Return the standard source/result envelope, with explicit cache coverage."""
+    return execute(client, name, validate(name, arguments), check_cancelled=check_cancelled)
+
+
+def execute(client, name, args, *, check_cancelled=None):
+    """Dispatch arguments already checked by validate before opening the session."""
+    local = args.get("source") == "local"
+    if isinstance(client, ImapMailbox):
+        if not local:
+            raise MailError("This request requires an IMAP connection.", code="offline_required")
+    elif local:
+        client = client.cache
+
+    coverage = dict(partial=True, local_only=True) if local else {}
+    if name == "list_folders":
+        result = client.folders()
+        coverage.update(folders=len(result), partial=local)
+    elif name in ("list_messages", "search_mail"):
+        result, coverage = _page(client, name, args, local)
+    elif name == "read_message":
+        result = _read(client, args["local_id"], args)
+    elif name == "read_messages":
+        result = list(_batch(client, args, check_cancelled))
+    elif name == "list_attachments":
+        result = client.attachments(args["local_id"])
+    elif name == "read_attachment":
+        result = client.read_attachment(args["local_id"], args["attachment_id"],
+                                        offset=args["offset"], limit=args["limit"])
+    else:
+        raise MailError("Tool unavailable for this IMAP account.", code="tool_unavailable")
+    if "detail" in args:
+        paths = None
+        if name in ("list_messages", "search_mail") and (args["detail"] == "full" or
+                                                        "folder_path" in args.get("fields", ())):
+            paths = (client if local else client.cache).folder_paths()
+        projected = result_view.project(name, result, args["detail"], args.get("fields"), paths)
+        if name == "list_folders":
+            # IMAP hierarchy containers can appear in LIST but cannot be selected.
+            for folder, row in zip(result, projected):
+                if "selectable" in folder:
+                    row["selectable"] = folder["selectable"]
+        result = projected
+    response = dict(source="imap-cache" if local else "imap", result=result)
+    if coverage:
+        response["coverage"] = coverage
+    return response

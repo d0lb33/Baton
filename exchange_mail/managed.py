@@ -8,7 +8,7 @@ import shlex
 import subprocess
 import sys
 
-from . import MailError, auth, profiles, storage
+from . import MailError, auth, imap_account, profiles, storage
 from .cache import hx_account
 
 ACCESS = ("read", "drafts", "writes")
@@ -53,6 +53,8 @@ def _editing():
 def share(label, identity, names, access, send, downloads, *, reviewed=None):
     label = profiles.normalize(label)
     names = [name for name in aliases(names) if name != label]
+    if identity.startswith("imap-account:") and (access != "read" or send or downloads):
+        raise MailError("Yahoo currently supports read-only access.", code="tool_unavailable")
     if access not in ACCESS or (send and access == "read"):
         raise MailError("Invalid account access.", code="invalid_arguments")
     with _editing() as data:
@@ -80,6 +82,9 @@ def disconnect(label):
 
 
 def current():
+    if imap_account.configured():
+        record = imap_account.load()
+        return record["identity"], record["email"]
     settings = auth.session()
     account = settings["account"]
     addresses = profiles.mailbox_addresses(account, settings=settings)
@@ -98,6 +103,8 @@ def accounts(bridge=None, selector=None):
             continue
         row = dict(account=label, aliases=record["aliases"], address=None, status="sign_in_required",
                    access="none", send=False, downloads=False)
+        if record.get("identity", "").startswith("imap-account:"):
+            row["provider"] = "yahoo"
         rows.append(row)
         try:
             with profiles.select(label):
@@ -111,6 +118,10 @@ def accounts(bridge=None, selector=None):
             record["identity"] = bridge.account if bridge is not None else identity
         if record["identity"] != identity:
             row["status"] = "account_changed"
+            continue
+        if identity.startswith("imap-account:"):
+            row.update(provider="yahoo", identity=identity, address=address, status="connected",
+                       access="read", send=False, downloads=False)
             continue
         row.update(identity=identity, address=address, status="connected",
                    access=record["access"], send=record["send"], downloads=record["downloads"])
@@ -215,7 +226,7 @@ def permissions(selector=None):
     if not rows:
         print("No connected mailboxes. Run exchange-mail setup or ask your agent to add one.")
         return
-    print("Exchange Mail · Mailbox permissions\nChanges apply to this mailbox across all connected apps.")
+    print("Baton · Mailbox permissions\nChanges apply to this mailbox across all connected apps.")
     if selector is None:
         choices = {}
         for i, row in enumerate(rows, 1):
@@ -233,6 +244,9 @@ def permissions(selector=None):
     if row["status"] != "connected":
         raise MailError("Reconnect the mailbox before changing permissions.", code="login_required")
     label = row["account"]
+    if row.get("provider") == "yahoo":
+        print(f"Yahoo is read-only. To stop sharing use --account {label} yahoo unshare.")
+        return
     print(f"Reviewing {label} · {row['address'] or 'address unavailable'}")
     print("Current  " + _summary(row["access"], row["send"], row["downloads"]))
     access, send, downloads = _choose_permissions(row)
@@ -256,7 +270,7 @@ def review(action, suggested, login):
     label = profiles.active
     records = settings()
     previous = records.get(label)
-    print(f"Exchange Mail · {action} · {label}")
+    print(f"Baton · {action} · {label}")
     print("Changes apply to this mailbox across all connected multi-account apps for this Mac user.")
     if action == "disconnect":
         if _ask("Disconnect from those apps and stop automatic sync? CLI login, cache and pinned servers stay in place. [y/N]",

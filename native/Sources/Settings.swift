@@ -4,16 +4,16 @@ import UniformTypeIdentifiers
 struct Preferences: View {
     @EnvironmentObject var m: Model
     var body: some View {
-        Toggle("Open Exchange Mail at login", isOn:Binding(get:{m.loginItem},set:{m.loginAtStart($0)}))
+        Toggle("Open Baton at login", isOn:Binding(get:{m.loginItem},set:{m.loginAtStart($0)}))
         Picker("Update channel", selection:$m.updateChannel) {
             Text("Stable").tag("stable")
             Text("Beta").tag("beta")
         }.pickerStyle(.segmented).disabled(m.updating)
         Hint(m.updateChannel == "stable"
-             ? (m.version.contains("b") ? "You’ll receive the next stable release newer than this beta. Your installed version won’t be downgraded." : "Only stable releases will be offered.")
-             : "Includes early builds that may have bugs, plus stable releases. You can return to Stable at any time.")
+             ? (AppBuild.isBeta ? "This beta stays installed until a newer stable release is available." : "Only stable releases will be offered.")
+             : "Get stable releases and preview builds. Previews may contain bugs.")
         Toggle("Automatically install updates when idle",isOn:$m.auto)
-        Hint(m.auto ? "Checks daily while Exchange Mail is running. The app reopens after updating." : "Check for updates manually in General & updates.")
+        Hint(m.auto ? "Checks daily while Baton is running. The app reopens after updating." : "Check for updates manually in General & updates.")
     }
 }
 struct Updates: View {
@@ -23,8 +23,8 @@ struct Updates: View {
             HStack(spacing:14) {
                 Mark(size:52)
                 VStack(alignment:.leading,spacing:4) {
-                    Text("Exchange Mail").font(.title2.bold())
-                    Hint(m.version + "  •  Apple silicon")
+                    Text("Baton").font(.title2.bold())
+                    Hint(AppBuild.label + "  •  Apple silicon")
                 }
             }
             Divider()
@@ -38,12 +38,12 @@ struct Updates: View {
                     Primary("Update and reopen") { m.check(true) }
                 }
                 if m.updating { ProgressView().controlSize(.small) }
-            }.disabled(m.updating || !m.reviews.isEmpty)
-            if !m.reviews.isEmpty { Hint("Resolve pending approvals before updating.") }
+            }.disabled(m.updating || !m.reviews.isEmpty || !m.settingsRequest.isEmpty || !m.busy.isEmpty)
+            if !m.reviews.isEmpty || !m.settingsRequest.isEmpty { Hint("Review pending requests before updating.") }
         }
         Card {
             Text("Privacy & access").font(.headline)
-            Hint("Exchange Mail uses the same Keychain, encrypted mail cache and account preferences as the CLI. Opening a cached message does not mark it read. Remote images are blocked.")
+            Hint("Baton uses the same Keychain, encrypted mail cache and account preferences as the CLI. Opening a cached message does not mark it read. Remote images are blocked.")
             Button("Run setup again…") { m.perform("Checking Homebrew…") { try await m.reviewUpgrade(); m.step = 0; m.setup = true } }
         }
     }
@@ -77,7 +77,7 @@ struct Hosts: View {
                     Text(state.capitalized).foregroundStyle(.secondary)
                 }
             }
-            Hint("Adds the outlook connection. Restart selected apps once. For existing Homebrew connections, choose Run setup again in General & updates.")
+            Hint("Baton registers as “outlook” in your AI apps. Restart selected apps once. For existing Homebrew connections, choose Run setup again in General & updates.")
         }.task {
             do { rows = try await Bridge.request("hosts").rows("hosts") }
             catch { m.error = error.localizedDescription }
@@ -154,7 +154,7 @@ struct Sync: View {
                     }
                 }
                 Toggle("Cache attachment contents automatically",isOn:$files)
-                Hint("Starts a login job that runs even when Exchange Mail is closed. Large folders and attachments can use significant storage and network data.")
+                Hint("Starts a login job that runs even when Baton is closed. Large folders and attachments can use significant storage and network data.")
             } else { Hint("Only fetch mail when requested. Existing cached mail stays available.") }
             Hint("Saving replaces this account’s sync job across all installations. Reducing history does not erase cached mail.")
         }.task {

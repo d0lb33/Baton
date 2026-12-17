@@ -23,7 +23,7 @@ struct Problem: LocalizedError {
     init(_ reason: String) { errorDescription = reason }
 }
 enum Bridge {
-    static let runtime = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Exchange Mail")
+    static let runtime = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Baton")
     static func run(_ op: String, _ values: Row = [:], prompt: ((String) -> Void)? = nil) throws -> Row {
         #if DEBUG
         if CommandLine.arguments.contains("--snapshot") { return sample(op) }
@@ -52,7 +52,7 @@ enum Bridge {
         p.waitUntilExit()
         guard p.terminationStatus == 0,
               let row = (try? JSONSerialization.jsonObject(with: result)) as? Row else {
-            throw Problem("The mail helper stopped unexpectedly. Check Outlook before repeating any changes.")
+            throw Problem("The Baton helper stopped unexpectedly. Check your mailbox before repeating any changes.")
         }
         if row["error"] != nil { throw Problem(row.text("message", "The mail helper could not finish.")) }
         return row

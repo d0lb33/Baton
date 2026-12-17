@@ -26,30 +26,37 @@ struct Wizard: View {
     @EnvironmentObject var m: Model
     @Environment(\.accessibilityReduceMotion) private var systemReduced
     private var reduced: Bool { systemReduced || m.motionPaused }
-    let titles = ["Connect Outlook","Choose what agents can do","Make drafts yours","Choose what stays on this Mac","Connect your AI apps","Your mailbox is ready"]
+    @State private var newYahoo = false
+    private var yahoo: Bool { m.step == 0 ? newYahoo : m.isYahoo }
+    private var steps: [Int] { yahoo ? [0,1,4,5] : Array(0...5) }
+    private var position: Int { steps.firstIndex(of:m.step) ?? 0 }
+    private let names = ["Mailbox","Agent access","Signature","Background sync","Connected apps","Finish"]
+    let titles = ["Connect your mailbox","Choose what agents can do","Make drafts yours","Choose what stays on this Mac","Connect your AI apps","Your mailbox is ready"]
     let hints = [
-        "Use an existing profile or sign in with Microsoft. Your password stays with Microsoft.",
+        "Choose an existing mailbox or connect a new one. New profiles start private.",
         "Choose the permissions shared by managed MCP clients. You can change them at any time.",
         "Set separate defaults for new messages and replies. Agents can use them automatically.",
         "Browse mail offline and search locally. You control how much history to keep available.",
-        "Pick where to register the Outlook MCP server. Each app can reach all shared accounts.",
+        "Choose which apps can use Baton’s MCP server. Each app can reach all shared accounts.",
         "Look for the envelope in your menu bar to browse cached mail, check sync and review send requests."]
     var body: some View {
         GeometryReader { bounds in
             HStack(spacing:0) {
                 SetupRail(step:m.step, pointer:m.setupPointer, reduced:reduced,
-                          toggle:systemReduced ? nil : { m.motionPaused.toggle() },height:bounds.size.height)
+                          toggle:systemReduced ? nil : { m.motionPaused.toggle() },height:bounds.size.height,
+                          names:steps.map { names[$0] }, position:position)
                 VStack(spacing:0) {
                     ScrollView {
                         page(step:m.step, backwards:m.lastStep > m.step)
                     }.id(m.step)
                     Divider()
                     HStack {
-                        if m.step > 0 { Button("Back") { m.step -= 1; m.error = ""; m.notice = "" } }
+                        if m.step > 0 { Button("Back") { m.step = steps[max(0,position - 1)]; newYahoo = m.isYahoo; m.error = ""; m.notice = "" } }
                         else if !m.accounts.isEmpty { Button("Use existing settings") { m.finish() } }
                         Spacer()
                         if m.step > 0 && m.step < 5 {
-                            Button("Keep current settings and continue") { m.next() }.buttonStyle(.link)
+                            Button(m.isYahoo && m.step == 1 && m.selected.text("status") == "private"
+                                   ? "Keep private and continue" : "Keep current settings and continue") { m.next() }.buttonStyle(.link)
                         }
                     }.padding(.horizontal,30).frame(height:62).disabled(!m.busy.isEmpty)
                 }
@@ -64,16 +71,16 @@ struct Wizard: View {
 
     private func page(step:Int, backwards:Bool) -> some View {
         VStack(alignment:.leading,spacing:20) {
-            Text("STEP \(step+1) OF 6").font(.caption.bold()).tracking(1.6).foregroundStyle(Color.teal)
+            Text("STEP \(position+1) OF \(steps.count)").font(.caption.bold()).tracking(1.6).foregroundStyle(Color.teal)
                 .modifier(SetupEntrance(reduced:reduced,index:0,backwards:backwards))
             Text(titles[step]).font(.system(size:30,weight:.bold,design:.rounded))
                 .modifier(SetupEntrance(reduced:reduced,index:1,backwards:backwards))
-            Hint(hints[step]).modifier(SetupEntrance(reduced:reduced,index:2,backwards:backwards))
+            Hint(yahoo && step == 5 ? "Use the menu bar envelope to browse cached mail and refresh your Yahoo Inbox." : hints[step]).modifier(SetupEntrance(reduced:reduced,index:2,backwards:backwards))
             Banner()
             if !m.code.isEmpty { Card { SignInCode() } }
             VStack(alignment:.leading,spacing:20) {
                 switch step {
-                case 0: Login()
+                case 0: Login(yahoo:$newYahoo)
                 case 1: Access()
                 case 2: Signatures()
                 case 3: Sync()
@@ -86,7 +93,7 @@ struct Wizard: View {
     }
 }
 extension Model {
-    func next() { step += 1; error = ""; notice = "" }
+    func next() { step = isYahoo && step == 1 ? 4 : step + 1; error = ""; notice = "" }
     func finish() {
         UserDefaults.standard.set(true, forKey:"setupComplete")
         setup = false; step = 0; show(.mail)
@@ -116,6 +123,8 @@ struct SignInCode: View {
 }
 struct Login: View {
     @EnvironmentObject var m: Model
+    @Binding var yahoo: Bool
+    @State private var reconnect: Row?
     @State var label = "work"
     @State var client = ""
     @State var tenant = ""
@@ -136,27 +145,39 @@ struct Login: View {
                         Spacer()
                         if !row.text("identity").isEmpty {
                             Button("Use account") { m.select(row.text("account")); m.next() }
+                        } else if row.text("provider") == "yahoo" {
+                            Button("Sign in") { reconnect = row; yahoo = true; adding = false }
                         } else { Button("Sign in") { signIn(row.text("account"), true) } }
                     }
                 }
-                Button("Add another mailbox") { adding = true }.buttonStyle(.link)
+                Button("Add another mailbox") { reconnect = nil; adding = true }.buttonStyle(.link)
             }
         }
-        if m.accounts.isEmpty || adding {
-            Card {
-                Text("Microsoft 365").font(.headline)
-                LabeledContent("Profile name") { TextField("work",text:$label).frame(maxWidth:260) }
-                LabeledContent("Application (client) ID") { TextField("UUID from your administrator",text:$client).frame(maxWidth:300) }
-                DisclosureGroup("Sign-in options") {
-                    TextField("Directory ID (optional)", text:$tenant)
-                    Toggle("Sign in with a device code",isOn:$device)
-                }
-                Hint("Use a permitted public client ID for Outlook. Never enter a password, secret or token here. A new named profile stays private until you share it.")
-                Primary("Sign in with Microsoft") { signIn(label.clean.lowercased(), false) }
-                    .disabled(client.clean.isEmpty || label.clean.isEmpty || label.clean.lowercased() == "default")
-                if label.clean.lowercased() == "default" { Hint("The default profile is reserved for the CLI. Choose another name.") }
-            }.textFieldStyle(.roundedBorder)
+        if let reconnect {
+            YahooLogin(reconnect:reconnect).id(reconnect.text("account"))
+        } else if m.accounts.isEmpty || adding {
+            Picker("Mail provider",selection:$yahoo) {
+                Text("Microsoft 365").tag(false)
+                Text("Yahoo Mail").tag(true)
+            }.pickerStyle(.segmented)
+            if yahoo { YahooLogin() }
+            else { microsoft }
         }
+    }
+    private var microsoft: some View {
+        Card {
+            Text("Microsoft 365").font(.headline)
+            LabeledContent("Profile name") { TextField("work",text:$label).frame(maxWidth:260) }
+            LabeledContent("Application (client) ID") { TextField("UUID from your administrator",text:$client).frame(maxWidth:300) }
+            DisclosureGroup("Sign-in options") {
+                TextField("Directory ID (optional)", text:$tenant)
+                Toggle("Sign in with a device code",isOn:$device)
+            }
+            Hint("Use a permitted public client ID for Outlook. Never enter a password, secret or token here. A new named profile stays private until you share it.")
+            Primary("Sign in with Microsoft") { signIn(label.clean.lowercased(), false) }
+                .disabled(client.clean.isEmpty || label.clean.isEmpty || label.clean.lowercased() == "default")
+            if label.clean.lowercased() == "default" { Hint("The default profile is reserved for the CLI. Choose another name.") }
+        }.textFieldStyle(.roundedBorder)
     }
     func signIn(_ name: String, _ reconnect: Bool) {
         m.perform("Waiting for Microsoft…") {
@@ -173,20 +194,25 @@ struct Finish: View {
         Card {
             Label(m.address, systemImage:"checkmark.circle.fill").font(.headline).foregroundStyle(Color.teal)
             LabeledContent("Agent access",value:m.selected.text("access","none").capitalized)
-            LabeledContent("Send requests",value:m.selected.flag("send") ? "Approval required" : "Off")
-            LabeledContent("Background sync",value:m.health)
+            if m.isYahoo {
+                Hint("Refresh Inbox to cache the latest 20 summaries. Background sync, drafts and sending are unavailable for Yahoo in this beta.")
+            } else {
+                LabeledContent("Send requests",value:m.selected.flag("send") ? "Approval required" : "Off")
+                LabeledContent("Background sync",value:m.health)
+            }
             Divider()
             Preferences()
         }
         HStack {
             Primary("Open cached mail") { m.finish() }
-            Button("Sync Inbox now") { m.sync("sync-now") }
+            Button(m.isYahoo ? "Refresh Inbox" : "Sync Inbox now") { m.sync("sync-now") }
         }
     }
 }
 struct Accounts: View {
     @EnvironmentObject var m: Model
     @State var disconnect = false
+    @State private var reconnect = false
     var body: some View {
         Card {
             ForEach(m.accounts.indices,id:\.self) { i in
@@ -206,16 +232,26 @@ struct Accounts: View {
             HStack {
                 Primary("Add mailbox…") { m.step = 0; m.setup = true }
                 if !m.label.isEmpty {
-                    Button("Sign in again…") { m.perform("Waiting for Microsoft…") {
-                        _ = try await Bridge.request("login", ["account":m.label,"device":true,"reconnect":true]) { m.code = $0 }
-                        try await m.reload()
-                        m.notice = "Sign-in complete."
-                    } }
-                    Button("Stop sharing…",role:.destructive) { disconnect = true }
+                    if m.isYahoo {
+                        Button(reconnect ? "Cancel sign-in" : "Sign in again…") { reconnect.toggle() }
+                    } else {
+                        Button("Sign in again…") { m.perform("Waiting for Microsoft…") {
+                            _ = try await Bridge.request("login", ["account":m.label,"device":true,"reconnect":true]) { m.code = $0 }
+                            try await m.reload()
+                            m.notice = "Sign-in complete."
+                        } }
+                    }
+                    if !m.isYahoo || m.selected.text("status") != "private" {
+                        Button("Stop sharing…",role:.destructive) { disconnect = true }
+                    }
                 }
             }
             if !m.code.isEmpty { SignInCode() }
-            Hint("Stop sharing revokes access through managed MCP connections. It keeps your local sign-in, cache, background sync and any separately pinned CLI connections.")
+            if m.isYahoo {
+                Hint("Yahoo Mail is read only. Refresh the Inbox manually from Cached mail. Stopping sharing keeps this mailbox and encrypted cache on your Mac.")
+            } else {
+                Hint("Stop sharing revokes access through managed MCP connections. It keeps your local sign-in, cache, background sync and any separately pinned CLI connections.")
+            }
             Button("Reload account settings") {
                 m.perform("Refreshing accounts…") { try await m.reload() }
             }.buttonStyle(.link)
@@ -227,6 +263,9 @@ struct Accounts: View {
                 }
             }
         }
+        if m.isYahoo && reconnect {
+            YahooLogin(reconnect:m.selected) { reconnect = false }.id(m.label)
+        }
     }
 }
 struct Access: View {
@@ -236,6 +275,10 @@ struct Access: View {
     @State var downloads = false
     @State var aliases = ""
     var body: some View {
+        if m.isYahoo { YahooAccess() }
+        else { microsoftAccess }
+    }
+    @ViewBuilder private var microsoftAccess: some View {
         Card {
             Text(m.address).font(.headline)
             if m.selected.text("status") == "account_changed" {

@@ -14,6 +14,12 @@ The [Mac app](../native/README.md) uses the existing provider operations.
 Its local review channel changes the approval handoff for `send_draft`.
 It does not add an Hx command. Keep device policy and sign-in in the provider.
 
+Baton routes Yahoo accounts separately through [mail_provider.py](../exchange_mail/mail_provider.py),
+[imap_tools.py](../exchange_mail/imap_tools.py) and [imap_client.py](../exchange_mail/imap_client.py).
+Yahoo operations do not use Hx or add Hx command numbers. For offline
+tests see `tests/test_imap_client.py`, `tests/test_imap_tools.py` and
+`tests/test_yahoo.py`.
+
 ## Request path
 
 All MCP sessions use [the shared worker](../exchange_mail/mcp_worker.py).

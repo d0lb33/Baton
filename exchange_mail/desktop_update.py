@@ -127,10 +127,10 @@ def run(request):
         version = payload["version"]
         if newest <= order(__version__):
             status = ("Waiting for a newer stable release." if selection == "stable" and channel(__version__) == "beta"
-                      else "Exchange Mail is up to date.")
+                      else "Baton is up to date.")
             return dict(available=False, status=status)
         if request["op"] == "check-update":
-            return dict(available=True, version=version, status=f"Exchange Mail {version} is available.",
+            return dict(available=True, version=version, status=f"Baton {version} is available.",
                         notes=payload["notes"])
         if request["op"] != "install-update" or version != request["expected"]:
             raise MailError("The update changed. Check again before installing.")

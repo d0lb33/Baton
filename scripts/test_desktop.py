@@ -1,6 +1,7 @@
 """Smoke-test the packaged app and real sockets in a disposable profile. No account required."""
 import asyncio
 import os
+import plistlib
 import sys
 from pathlib import Path
 import subprocess
@@ -17,6 +18,10 @@ OUT = Path(__file__).resolve().parents[1] / "dist/desktop"
 
 async def check(app, env):
     resources = app / "Contents/Resources"
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Baton"
+    assert app.name == "Exchange Mail.app" and info["CFBundleIdentifier"] == "com.d0lb33.exchange-mail"
+    assert info["CFBundleExecutable"] == "ExchangeMail" and info["EMVersion"] == __version__
     params = StdioServerParameters(command=str(resources / "bin/exchange-mail-mcp"),
                                    args=["--hx-session","live","--confirmation","desktop"], env=env)
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
@@ -31,7 +36,7 @@ async def check(app, env):
         print("Fresh MCP catalog:", len(tools), "tools, no accounts")
         subprocess.run([app / "Contents/MacOS/ExchangeMail", "--self-test", "--check-channel"],
                        env=env, timeout=25, check=True)
-        worker = app / "Contents/Helpers/Exchange Mail"
+        worker = app / "Contents/Helpers/Baton"
         assert not (resources / "python/bin/python3.13").exists()
         for flags in (["-c", "pass"], ["-m", "os"], ["-I", "-m", "runpy"]):
             assert subprocess.run([worker, *flags], env=env).returncode == 64

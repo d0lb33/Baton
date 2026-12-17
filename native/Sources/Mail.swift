@@ -55,21 +55,29 @@ struct MailView: View {
     @State var error = ""
     @FocusState var searching:Bool
     init(shortcut:Model.MailShortcut) {
-        _folder = State(initialValue:shortcut == .unread ? "inbox" : shortcut == .drafts ? "drafts" : "all")
+        _folder = State(initialValue:(shortcut == .unread || shortcut == .inbox) ? "inbox" : shortcut == .drafts ? "drafts" : "all")
         _unread = State(initialValue:shortcut == .unread)
+    }
+    private func pickerValue(_ row: Row) -> String {
+        if m.isYahoo && row.text("folder") == "inbox" { return "inbox" }
+        return row.text("folder_id", row.text("folder"))
     }
     var queryKey: String { "\(folder)|\(query)|\(unread)|\(offset)|\(m.refreshID)" }
     var body: some View {
         VStack(spacing:0) {
             HStack(spacing:14) {
                 Text("Cached mail").font(.title2.bold())
+                if m.isYahoo { Label("Read only",systemImage:"lock").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 HStack {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search cached mail",text:$query).textFieldStyle(.plain).focused($searching)
                     if !query.isEmpty { Button { query = "" } label: {Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain) }
                 }.padding(9).frame(maxWidth:340).background(.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
-                Button { m.sync("sync-now") } label: { Image(systemName:"arrow.clockwise") }.disabled(!m.busy.isEmpty).help("Sync Inbox now")
+                Button { m.sync("sync-now") } label: {
+                    if m.isYahoo { Label("Refresh Inbox",systemImage:"arrow.clockwise") }
+                    else { Image(systemName:"arrow.clockwise") }
+                }.disabled(!m.busy.isEmpty).help(m.isYahoo ? "Cache the 20 latest Inbox summaries" : "Sync Inbox now")
             }.padding(.horizontal,20).padding(.bottom,14)
             Divider()
             HStack(spacing:0) {
@@ -78,13 +86,14 @@ struct MailView: View {
                         Picker("Folder",selection:$folder) {
                             Text("All folders").tag("all")
                             if ["inbox","drafts"].contains(folder) &&
-                               !folders.contains(where: { $0.text("folder_id",$0.text("folder")) == folder }) {
+                               !folders.contains(where: { pickerValue($0) == folder }) {
                                 Text(folder.capitalized).tag(folder)
                             }
                             ForEach(folders.indices,id:\.self) { i in
                                 let f = folders[i]
                                 let name = f.text("path",f.text("display_name",f.text("folder").capitalized))
-                                Text("\(name) (\(f.int("messages")))").tag(f.text("folder_id",f.text("folder")))
+                                Text("\(name) (\(f.int("messages")))").tag(pickerValue(f))
+                                    .disabled(m.isYahoo && !f.flag("selectable"))
                             }
                         }.labelsHidden()
                         Toggle("Unread",isOn:$unread).toggleStyle(.button)
@@ -93,7 +102,9 @@ struct MailView: View {
                     if !error.isEmpty { Hint(error).padding(); Spacer() }
                     else if messages.isEmpty {
                         ContentUnavailableView(loading ? "Searching…" : "No cached mail",systemImage:"tray",
-                            description:Text(query.isEmpty ? "Sync Inbox or adjust the history window in Sync & storage." : "Try another term or folder."))
+                            description:Text(!query.isEmpty ? "Try another term or folder." : m.isYahoo
+                                ? "Refresh Inbox to cache the latest 20 summaries on this Mac."
+                                : "Sync Inbox or adjust the history window in Sync & storage."))
                     } else {
                         List(selection:$selection) {
                             ForEach(messages.indices,id:\.self) { i in
@@ -163,6 +174,11 @@ struct Reader: View {
     @State var notice = ""
     @State var file: Attachment?
     @State var plain = false
+    private var hasBody: Bool { row["body"] is String }
+    private var action: String {
+        if !hasBody { return "Fetch message" }
+        return !m.isYahoo && row.text("html").isEmpty ? "Load formatted copy" : "Refresh"
+    }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             Text(row.text("subject","(No subject)")).font(.title2.bold()).textSelection(.enabled).lineLimit(3)
@@ -181,7 +197,7 @@ struct Reader: View {
                 Text(mailDate(row)).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
-                Button(row["body"] == nil ? "Fetch message" : row.text("html").isEmpty ? "Load formatted copy" : "Refresh") { Task { await read(true) } }.disabled(loading)
+                Button(action) { Task { await read(true) } }.disabled(loading)
             }
             if !row.rows("attachments").isEmpty {
                 ScrollView(.horizontal) {
@@ -199,8 +215,8 @@ struct Reader: View {
             if !notice.isEmpty { Hint(notice) }
             Divider()
             if row.flag("truncated") || row.flag("partial") { Hint("This copy may be incomplete.") }
-            if row["body"] == nil { Hint("Only a summary is cached. Fetch the message to read the full text.") }
-            BodyPane(row:row,plain:$plain)
+            if !hasBody { Hint("Only a summary is cached. Fetch the message to read the full text.") }
+            BodyPane(row:m.isYahoo ? row.adding(["html":""]) : row,plain:$plain)
         }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .task { await read(false) }.sheet(item:$file) { item in FileView(file:item) }
     }
@@ -270,7 +286,7 @@ struct FileView: View {
                         do {
                             try file.data.write(to:url,options:.atomic)
                             let target = url as NSURL
-                            try target.setResourceValue(["LSQuarantineType":"LSQuarantineTypeEmailAttachment","LSQuarantineAgentName":"Exchange Mail"], forKey:.quarantinePropertiesKey)
+                            try target.setResourceValue(["LSQuarantineType":"LSQuarantineTypeEmailAttachment","LSQuarantineAgentName":"Baton"], forKey:.quarantinePropertiesKey)
                         } catch { self.error = error.localizedDescription }
                     }
                 }

@@ -41,7 +41,7 @@ import UserNotifications
         if bundle.path.contains("/AppTranslocation/") ||
             (try? bundle.resourceValues(forKeys:[.volumeIsReadOnlyKey]).volumeIsReadOnly) == true {
             let alert = NSAlert()
-            alert.messageText = "Move Exchange Mail to Applications"
+            alert.messageText = "Move Baton to Applications"
             alert.informativeText = "Drag the app to Applications or your own Applications folder, then open that copy. Agent connections and sync jobs need a permanent path."
             alert.addButton(withTitle:"Show in Finder")
             alert.addButton(withTitle:"Quit")
@@ -54,7 +54,7 @@ import UserNotifications
         }
         let menu = NSMenu()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle:"Quit Exchange Mail", action:#selector(NSApplication.terminate(_:)), keyEquivalent:"q")
+        appMenu.addItem(withTitle:"Quit Baton", action:#selector(NSApplication.terminate(_:)), keyEquivalent:"q")
         menu.addItem(withTitle:"", action:nil, keyEquivalent:"").submenu = appMenu
         let edit = NSMenu(title:"Edit")
         for (name, action, key) in [("Undo","undo:","z"),("Redo","redo:","Z"),("Cut","cut:","x"),
@@ -91,7 +91,7 @@ import UserNotifications
     func badge() {
         let count = model.reviews.count + (model.settingsRequest.isEmpty ? 0 : 1)
         let icon = count > 0 ? "envelope.badge.fill" : (model.trayOpen ? "envelope.open" : "envelope")
-        item.button?.image = NSImage(systemSymbolName:icon, accessibilityDescription:"Exchange Mail")
+        item.button?.image = NSImage(systemSymbolName:icon, accessibilityDescription:"Baton")
         if count > previousRequests && !motionOff, let button = item.button {
             // One small nod when a request arrives. The hit area stays put.
             button.wantsLayer = true
@@ -102,7 +102,7 @@ import UserNotifications
         }
         previousRequests = count
         item.button?.title = count > 0 ? " \(count)" : ""
-        item.button?.toolTip = count > 0 ? "Requests awaiting review" : "Exchange Mail"
+        item.button?.toolTip = count > 0 ? "Requests awaiting review" : "Baton"
     }
     @objc func findMail() { if !model.setup { model.openMail(.all, search:true) } }
     @objc func preferences() { if !model.setup { model.show(.updates) } }
@@ -129,7 +129,7 @@ import UserNotifications
             let w = NSWindow(contentRect:NSRect(x:0,y:0,width:1130,height:760),
                              styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],
                              backing:.buffered, defer:false)
-            w.title = "Exchange Mail"
+            w.title = "Baton"
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
@@ -224,8 +224,8 @@ struct Root: View {
         HStack(spacing:0) {
             if m.setup, let plan = m.upgradePlan { HomebrewUpgrade(plan:plan) } else if m.setup { Wizard() } else {
                 VStack(alignment:.leading,spacing:5) {
-                    HStack { Mark(); Text("Exchange Mail").font(.headline) }.padding(.bottom,16)
-                    ForEach(Page.allCases, id:\.self) { item in
+                    HStack { Mark(); Text("Baton").font(.headline) }.padding(.bottom,16)
+                    ForEach(Page.allCases.filter(m.supports), id:\.self) { item in
                         if item == .accounts { Text("SETTINGS").font(.caption2.bold()).foregroundStyle(.secondary).padding(.top,20).padding(.bottom,4) }
                         Button {
                             if item == .mail { m.openMail(.all) } else { m.show(item) }
@@ -255,7 +255,7 @@ struct Root: View {
                                 Text(m.page.rawValue).font(.largeTitle.bold())
                                 if m.identity.isEmpty && ![Page.accounts,.updates,.agents].contains(m.page) {
                                     Text("Connect a mailbox to continue.").foregroundStyle(.secondary)
-                                    Button("Connect Outlook…") { m.step = 0; m.setup = true }
+                                    Button("Connect a mailbox…") { m.step = 0; m.setup = true }
                                 } else {
                                     SettingsPage(page:m.page).id(m.label + m.page.rawValue)
                                 }

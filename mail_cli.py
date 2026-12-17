@@ -1,4 +1,4 @@
-"""List, read and cache Exchange mail, download attachments and save unsent drafts."""
+"""Baton · Read Exchange and Yahoo mail, search the cache and manage Outlook drafts."""
 import argparse
 import base64
 import json
@@ -37,7 +37,8 @@ BATCH_WRITES = {cmd: batch for batch, single in bulk.TOOLS.items()
 
 
 def cli():
-    parser = argparse.ArgumentParser(prog="./mail", description=__doc__, allow_abbrev=False,
+    alias = Path(sys.argv[0]).name == "baton"
+    parser = argparse.ArgumentParser(prog="baton" if alias else "./mail", description=__doc__, allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Outlook examples (live Hx by default)
   ./mail setup
@@ -55,15 +56,24 @@ def cli():
   ./mail --hx-cache folders
   ./mail daemon start --push-only
 
+Yahoo examples (read-only)
+  ./mail yahoo test --email name@ymail.com
+  ./mail --account personal yahoo connect --email name@ymail.com
+  ./mail --account personal inbox --limit 5
+  ./mail --account personal search --folder inbox 'receipt'
+  ./mail --account personal yahoo share
+
 Reads preserve unread status. Use --json before the command for structured output.""")
-    parser.add_argument("--version", action="version", version=f"exchange-mail {__version__}")
+    if alias:
+        parser.epilog = parser.epilog.replace("./mail ", "baton ")
+    parser.add_argument("--version", action="version", version=("Baton " if alias else "exchange-mail ") + __version__)
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--account", metavar="NAME", default=profiles.DEFAULT,
                         help="select a named login (default preserves the original session)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--hx", dest="hx_mode", action="store_true",
                       help="use the offline Hx snapshot, transfers or draft preview")
-    mode.add_argument("--hx-cache", "--offline", action="store_true", help="read the signed-in account's cached Hx mail offline")
+    mode.add_argument("--hx-cache", "--offline", action="store_true", help="read the selected account's cached mail offline")
     mode.add_argument("--hx-session", metavar="NAME", help="use an installed authorized Hx session provider")
     mode.add_argument("--outlook", dest="hx_session", action="store_const", const="live",
                       help="use the live Outlook Hx provider (default)")
@@ -75,6 +85,9 @@ Reads preserve unread status. Use --json before the command for structured outpu
     commands.add_parser("doctor", help="check MCP versions, clients and background sync health")
     commands.add_parser("check-update", help="check the local Homebrew tap or the daily GitHub release cache")
     commands.add_parser("accounts", help="list saved login labels without opening mail")
+    yahoo = commands.add_parser("yahoo", help="test, connect or share a read-only Yahoo mailbox")
+    yahoo.add_argument("action", choices=("test", "connect", "reconnect", "share", "unshare"))
+    yahoo.add_argument("--email", help="Yahoo or Ymail address")
     settings = commands.add_parser("sync-settings", help="review background sync and history for one mailbox")
     settings.add_argument("mailbox", nargs="?", help="connected mailbox label, alias or address")
     worker = commands.add_parser("sync-worker", help="internal login job for a configured mailbox")
@@ -118,9 +131,9 @@ Reads preserve unread status. Use --json before the command for structured outpu
     thread.add_argument("id", type=int, help="local Hx message number")
     thread.add_argument("--limit", type=int, default=20)
     thread.add_argument("--offset", type=int, default=0)
-    commands.add_parser("tools", help="show Hx tool schemas with --json and an Hx mode")
-    call = commands.add_parser("call", allow_abbrev=False, help="invoke a tool in an Hx mode with --json and JSON on stdin")
-    call.add_argument("name", help="tool name from the selected Hx mode")
+    commands.add_parser("tools", help="show available tool schemas with --json")
+    call = commands.add_parser("call", allow_abbrev=False, help="invoke a mailbox tool with --json and JSON on stdin")
+    call.add_argument("name", help="tool name for the selected account")
     call.add_argument("--confirm", action="store_true", help="confirm a delete tool with preview=false")
     load = commands.add_parser("import", help="replace offline snapshot with mail from a .flows file")
     load.add_argument("file", type=Path)
@@ -130,8 +143,8 @@ Reads preserve unread status. Use --json before the command for structured outpu
     transfers = commands.add_parser("transfers", help="list complete cached Hx transfers")
     transfers.add_argument("--limit", type=int, default=20)
     transfers.add_argument("--offset", type=int, default=0)
-    search = commands.add_parser("search", help="query Outlook in live Hx mode or search offline mail")
-    search.add_argument("query", nargs="?", default="", help="Outlook query or offline literal text")
+    search = commands.add_parser("search", help="search Outlook, a Yahoo folder or cached mail")
+    search.add_argument("query", nargs="?", default="", help="Outlook query or literal text for Yahoo")
     search.add_argument("--source", choices=("auto", "local", "server"),
                         help="auto (default) combines cached and Outlook results, local stays offline")
     search.add_argument("--deep", action="store_true", help="verify more candidates with up to 32 body reads")
@@ -199,7 +212,7 @@ Reads preserve unread status. Use --json before the command for structured outpu
     batch.add_argument("--limit", type=int, default=2048, help="characters per body (1–4096)")
     attachments = commands.add_parser("attachments", help="list attachment metadata and availability")
     attachments.add_argument("id", type=int, help="local message number")
-    part = commands.add_parser("read-attachment", help="read cached Hx bytes with --json and no disk export")
+    part = commands.add_parser("read-attachment", help="read an attachment page with --json and no disk export")
     part.add_argument("id", type=int, help="local message number")
     part.add_argument("attachment_id", help="attachment id from --json --hx attachments")
     part.add_argument("--offset", type=int, default=0, help="starting byte offset")
@@ -389,7 +402,7 @@ def export_files(args, attachments, download, *, cached_only=False, prefetch=Non
     attachments = downloads.select(attachments, attachment_id=args.attachment_id,
                                    index=args.index, include_inline=not args.skip_inline)
     if cached_only and any(a.get("cached") is False for a in attachments):
-        raise MailError("Missing Hx file content. Use read to check which attachments are cached.",
+        raise MailError("Missing cached file content. Use read to check which attachments are cached.",
                         code="attachment_not_cached")
     if prefetch:
         prefetch(args.id, [a["id"] for a in attachments])
@@ -1126,7 +1139,81 @@ def signature_command(args):
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
+def imap_command(args):
+    from exchange_mail import imap_account, imap_tools, mail_provider
+    if args.hx_session or args.allow_writes or args.allow_send:
+        raise MailError("Use a read-only command without Exchange flags.", code="invalid_mode")
+    validate_session_mode(args)
+    command = args.command
+    fields = {}
+    tool = {"status": "mail_status", "read": "read_message", "read-attachment": "read_attachment",
+            "attachments": "list_attachments", **result_view.CLI}.get(command)
+    if command == "call":
+        tool = args.name
+        fields = tool_arguments()
+    elif command in ("inbox", "list", "drafts", "search"):
+        fields.update(folder=args.folder, limit=args.limit, offset=args.offset)
+        if command == "search":
+            if (args.deep or args.include_categories or args.has_attachments or args.after
+                    or args.before or args.time_zone != "local"):
+                raise MailError("Yahoo supports a literal query, --folder, --from, --subject and --unread.",
+                                code="invalid_arguments")
+            fields.update(query=args.query, sender=args.sender or "", subject=args.subject, unread_only=args.unread)
+            if args.source:
+                fields["source"] = args.source
+            if args.fields:
+                fields["fields"] = args.fields
+    elif command in ("read", "read-many", "attachments", "read-attachment"):
+        if getattr(args, "links", False):
+            raise MailError("Yahoo link extraction is unavailable.", code="invalid_arguments")
+        if command == "read-many":
+            fields.update(local_ids=args.ids, limit=args.limit)
+        else:
+            fields.update(local_id=args.id)
+            if command == "read-attachment":
+                fields.update(attachment_id=args.attachment_id, offset=args.offset, limit=args.limit)
+            if command == "read":
+                fields["limit"] = 65536
+    if command in result_view.CLI:
+        fields["detail"] = args.detail or ("compact" if args.json and command == "search" else "full")
+    if args.hx_cache and tool != "mail_status":
+        if not isinstance(fields, dict) or fields.get("source", "local") != "local":
+            raise MailError("Offline reads require a local source.", code="invalid_mode")
+        fields["source"] = "local"
+    identity = imap_account.load()["identity"]
+    if command == "tools":
+        response = dict(source="local", result=imap_tools.catalog())
+    elif command == "download":
+        with closing(mail_provider.connect()) as db, mail_provider.open_imap(
+                db, identity, local=args.hx_cache) as client:
+            files = client.attachments(args.id)
+            paths = export_files(args, files, client.download, cached_only=args.hx_cache,
+                                 prefetch=None if args.hx_cache else client.cache_files)
+            response = dict(source="imap-cache" if args.hx_cache else "imap", result=paths)
+    else:
+        response = mail_provider.imap_call(identity, tool, fields)
+    result = response["result"]
+    if args.json:
+        print(json.dumps(dict(response, account=profiles.active), ensure_ascii=False, separators=(",", ":")))
+    else:
+        show(command, result["cache"] if command == "status" else result)
+        if response.get("coverage", {}).get("local_only"):
+            print("[Local cache · downloaded mail only]", file=sys.stderr)
+        more = response.get("coverage", {}).get("next_offset")
+        if more is not None:
+            print(f"[More results with --offset {more}]", file=sys.stderr)
+        if command == "read" and result.get("next_offset") is not None:
+            print("[Truncated. Use the read_message tool to page through the body.]", file=sys.stderr)
+    if tool == "read_messages" and any("error" in row for row in result):
+        raise SystemExit(1)
+
+
 def run(args):
+    from exchange_mail import imap_account
+    if args.command == "yahoo":
+        return imap_account.command(args)
+    if imap_account.configured():
+        return imap_command(args)
     if args.command == "signature":
         return signature_command(args)
     if args.command == "manage":

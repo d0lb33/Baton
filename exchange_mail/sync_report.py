@@ -119,7 +119,7 @@ def display(report, now):
     if config["mode"] == "on_demand" and worker.get("running"):
         mode = "Manual · " + ("with bodies" if worker.get("bodies") else "summaries only")
     attachments = "Automatic (encrypted cache)" if config.get("attachments") else "On demand"
-    lines = ["Exchange Mail · Background Sync", ""]
+    lines = ["Baton · Background Sync", ""]
 
     def line(label, value):
         lines.append(f"  {label:<16}  {value}")

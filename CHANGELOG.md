@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0b1 · In development
+
+- Exchange Mail becomes Baton. Existing app paths, update channels, Microsoft profiles and MCP registrations carry forward.
+- Connect a private Yahoo or Ymail account in the Mac app or CLI. Share read-only access explicitly and revoke it per account.
+- Browse folders, refresh Inbox on demand, search one server folder or the encrypted local cache, read messages individually or in batches and inspect attachments. Yahoo mail stays read only.
+
 ## 1.0.0 · 2026-12-17
 
 Exchange Mail for Mac is now available as a signed and notarized menu bar app.

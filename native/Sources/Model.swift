@@ -2,6 +2,13 @@ import SwiftUI
 import UserNotifications
 import ServiceManagement
 
+// The installed build and the user's preferred update channel can differ.
+enum AppBuild {
+    private static let version = Bundle.main.infoDictionary?["EMVersion"] as? String ?? "Development"
+    static let isBeta = version.contains("b")
+    static let label = version.replacingOccurrences(of:"b", with:" Beta ")
+}
+
 enum Page: String, CaseIterable {
     case mail = "Cached mail", reviews = "Approvals", accounts = "Accounts", access = "Agent access"
     case signatures = "Signatures", sync = "Sync & storage", agents = "Connected apps", updates = "General & updates"
@@ -31,7 +38,7 @@ enum Page: String, CaseIterable {
     let trayPointer = SetupPointer()
     @Published var trayOpen = false
     @Published var syncingInbox = false
-    enum MailShortcut { case all, unread, drafts }
+    enum MailShortcut { case all, inbox, unread, drafts }
     private(set) var mailShortcut = MailShortcut.all
     @Published var mailNavigation = UUID()
     @Published var motionPaused = false
@@ -60,10 +67,15 @@ enum Page: String, CaseIterable {
     var refreshPending = false
     var selected: Row { accounts.first { $0.text("account") == label } ?? [:] }
     var identity: String { selected.text("identity") }
+    var isYahoo: Bool { selected.text("provider") == "yahoo" }
+    func supports(_ destination: Page) -> Bool {
+        !isYahoo || (destination != .sync && destination != .signatures)
+    }
     var target: Row { ["account":label, "identity":identity] }
     var address: String { selected.text("address", label.isEmpty ? "No account" : label) }
     var health: String {
         if identity.isEmpty { return "Sign in required" }
+        if isYahoo { return "Yahoo · Read only" }
         if report.flag("paused") { return "Paused" }
         let state = report.row("health").text("state")
         if state == "healthy" { return report.row("worker").text("mode") == "streaming" ? "Live sync" : "Connected" }
@@ -91,10 +103,9 @@ enum Page: String, CaseIterable {
             updateStatus = ""
         }
     }
-    var version: String { Bundle.main.infoDictionary?["EMVersion"] as? String ?? "Development" }
     func show(_ destination: Page, search: Bool = false) {
         if setup && (destination == .reviews || destination == .updates) { setup = false }
-        page = destination
+        page = supports(destination) ? destination : .mail
         error = ""; notice = ""; focusSearch = search
         openWindow()
     }
@@ -122,6 +133,8 @@ enum Page: String, CaseIterable {
     func select(_ value: String) {
         mailShortcut = .all
         label = value
+        if !supports(page) { page = .mail }
+        if setup && isYahoo && (step == 2 || step == 3) { step = 1 }
         UserDefaults.standard.set(value, forKey:"selected")
         report = [:]; notice = ""; error = ""; refreshID = UUID()
         Task { await refresh() }
@@ -164,6 +177,7 @@ enum Page: String, CaseIterable {
         }
     }
     func sync(_ op: String) {
+        guard !isYahoo || op == "sync-now" else { return }
         let args = target
         perform(op == "sync-now" ? "Refreshing Inbox…" : "Changing sync…") {
             self.syncingInbox = op == "sync-now"

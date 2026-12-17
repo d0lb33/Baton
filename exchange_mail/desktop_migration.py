@@ -91,7 +91,7 @@ class Change:
 
 def _scan():
     if not desktop_bin():
-        raise MailError("Open the installed Exchange Mail app to migrate.")
+        raise MailError("Open the installed Baton app to migrate.")
     _, entry = agents.configuration("default", confirmation="desktop")
     changes, skipped = {}, []
     for host, path in agents._paths().items():

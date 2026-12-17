@@ -41,7 +41,7 @@ def prepare(identity, key):
         for path in sorted(resources.rglob("*")):
             if path.is_file() and not path.is_symlink() and path.suffix in {".so", ".dylib"}:
                 sign(path, identity)
-        sign(app / "Contents/Helpers/Exchange Mail", identity)
+        sign(app / "Contents/Helpers" / desktop.PRODUCT, identity)
         sign(app, identity)
         desktop.run("codesign", "--verify", "--deep", "--strict", app)
         desktop.channel.test(app)
@@ -51,7 +51,7 @@ def prepare(identity, key):
         desktop.run("ditto", app, image / NAME)
         (image / "Applications").symlink_to("/Applications")
         dmg = candidate / DMG.name
-        desktop.run("hdiutil", "create", "-volname", "Exchange Mail", "-format", "UDZO",
+        desktop.run("hdiutil", "create", "-volname", desktop.PRODUCT, "-format", "UDZO",
                  "-srcfolder", image, dmg)
         sign(dmg, identity, runtime=False)
         desktop.run("hdiutil", "verify", dmg)

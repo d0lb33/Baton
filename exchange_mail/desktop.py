@@ -8,6 +8,8 @@ import sys
 
 from . import MailError, agents, auth, managed, profiles, service, signatures, storage
 from . import background, desktop_migration, desktop_review, sync_settings
+from . import imap_account, mail_provider
+from .imap_client import ImapMailbox
 from .cache import Mailbox, connect
 from .hx_session import open_session
 
@@ -21,6 +23,8 @@ def inventory():
             continue
         with profiles.select(label):
             row = dict(account=label, status="sign_in_required", access="none")
+            if imap_account.configured():
+                row["provider"] = "yahoo"
             try:
                 identity, address = managed.current()
                 status = "account_changed" if label in shared else "private"
@@ -143,6 +147,43 @@ def mailbox(identity, op, data):
     raise MailError("Unrecognized mailbox action.")
 
 
+def yahoo_mailbox(identity, op, data):
+    """Polling the tray and browsing cached messages must never open a network connection."""
+    with closing(connect()) as db:
+        box = ImapMailbox(db, identity)
+        if op in ("status", "storage"):
+            total, unread = db.execute("""
+                SELECT count(*), sum(json_type(summary, '$.is_read')='false')
+                FROM messages WHERE account=? AND json_extract(summary, '$.folder')='inbox'
+            """, (identity,)).fetchone()
+            return dict(inbox=total, unread=unread or 0, settings={"mode": "on_demand"}, cache=box.status())
+        if op == "folders":
+            return {"folders": box.folders()}
+        if op == "search":
+            if data["folder"] != "all" and not box.folders():
+                return dict(messages=[], more=False)
+            rows = box.search(data["query"], folder=data["folder"], limit=51, offset=data["offset"],
+                              unread_only=data.get("unread", False))
+            return dict(messages=rows[:50], more=len(rows) > 50)
+        if op == "read":
+            return box.read(data["local_id"])
+        if op == "file":
+            local, key = data["local_id"], data["file"]
+            if data.get("fetch") is True:
+                with mail_provider.open_imap(db, identity) as client:
+                    content = client.download(local, key)
+            else:
+                content = box.download(local, key)
+            return dict(bytes=base64.b64encode(content).decode())
+        if op in ("sync-now", "fetch"):
+            with mail_provider.open_imap(db, identity) as client:
+                if op == "fetch":
+                    return client.read(data["local_id"])
+                client.list_messages("inbox", limit=20)
+                return {}
+    raise MailError("Yahoo supports on-demand reads only.", code="tool_unavailable")
+
+
 def dispatch(data):
     op = data["op"]
     if op == "connect":
@@ -174,7 +215,11 @@ def dispatch(data):
         return desktop_update.run(data)
     label = profiles.normalize(data["account"])
     with profiles.select(label):
+        if op == "yahoo-login":
+            return imap_account.login(data["email"], data["password"], reconnect=data.get("reconnect") is True)
         if op == "login":
+            if imap_account.configured():
+                raise MailError("This profile belongs to Yahoo.", code="account_conflict")
             if label == profiles.DEFAULT and not auth.SESSION.exists():
                 raise MailError("Choose a new named profile. The default profile belongs to the CLI.")
             if auth.SESSION.exists() and not data.get("reconnect"):
@@ -207,6 +252,8 @@ def dispatch(data):
                           data["downloads"] is True, reviewed=record)
             return {}
 
+        if identity.startswith("imap-account:"):
+            return yahoo_mailbox(identity, op, data)
         if op in ("sync-settings", "pause", "resume", "sync-now", "status", "storage"):
             return sync_action(identity, op, data)
         if op == "signatures":
