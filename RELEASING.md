@@ -26,22 +26,22 @@ Create an annotated tag on that commit and push it. For example, on the
 beta branch with the next unused version prepared and committed.
 
 ```sh
-git tag -a v1.0.0b6 -m "Exchange Mail Beta 6"
-git push origin refs/tags/v1.0.0b6
-./scripts/release check v1.0.0b6
+git tag -a v1.0.0b7 -m "Exchange Mail Beta 7"
+git push origin refs/tags/v1.0.0b7
+./scripts/release check v1.0.0b7
 ```
 
 Review the build on GitHub. This next command approves publication of
 that exact release. It starts a new run which repeats verification.
 
 ```sh
-./scripts/release publish v1.0.0b6
+./scripts/release publish v1.0.0b7
 ```
 
 Use the same commands with a stable tag for a CLI release. The helper
 requires Python 3 and an authenticated GitHub CLI with workflow access.
 Alternatively select **Run workflow** on **main**, supply the tag and
-the full commit SHA from `git rev-parse 'v1.0.0b6^{commit}'`, and choose
+the full commit SHA from `git rev-parse 'v1.0.0b7^{commit}'`, and choose
 **check** or **publish**. Check mode accepts existing tags on the channel.
 Publication requires the current branch tip. Never reuse a released version.
 If a job stops after an upload, compare the published hashes, tap and feed
@@ -102,7 +102,7 @@ publishing path per version. Leave the stable formula unchanged for a beta.
 The Mac app uses an independent channel. Never replace the stable
 formula with a beta or mark a beta as GitHub Latest. The formula builder refuses prereleases.
 Use an Apple silicon Mac, Xcode, uv and a clean reviewed checkout. To prepare
-a later beta, run `.venv/bin/python scripts/bump_version.py 1.0.0b6` with the
+a later beta, run `.venv/bin/python scripts/bump_version.py 1.0.0b7` with the
 next unused number, then sync the locked environment.
 
 ```sh

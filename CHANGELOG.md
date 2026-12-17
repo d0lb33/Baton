@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0 Beta 6 · 2026-12-17 · public prerelease
+
+- GitHub Actions now builds, signs and notarizes the Mac app. Homebrew and
+  the signed in-app update feed use the same verified ZIP.
+- This release focuses on distribution. Mail features, profiles and permissions
+  are unchanged from Beta 5.
+
 ## 1.0 Beta 5 · 2026-12-17 · public prerelease
 
 - Keychain identifies the signed app and its bundled tools as **Exchange Mail Beta**.

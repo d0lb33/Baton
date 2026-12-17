@@ -1,4 +1,4 @@
-# Exchange Mail for Mac · 1.0 Beta 5
+# Exchange Mail for Mac · 1.0 Beta 6
 
 A menu bar app for Apple silicon Macs running macOS 14 or later. It bundles the CLI, MCP server, Hx provider and Python runtime. Outlook, a proxy, Homebrew and a separate Python install are unnecessary for users.
 
@@ -13,9 +13,9 @@ open -a "Exchange Mail Beta"
 
 If Homebrew requests trust, review the [cask](https://github.com/d0lb33/homebrew-mail/blob/main/Casks/exchange-mail-beta.rb) first. If you already installed a manual copy, use the in-app updater to avoid an Applications folder conflict.
 
-Alternatively, [download Beta 5 for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/tag/v1.0.0b5). Choose the ZIP for the app with its own stapled notarization ticket. The same ZIP powers Homebrew and in-app updates.
+Alternatively, [download Beta 6 for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/tag/v1.0.0b6). Choose the ZIP for the app with its own stapled notarization ticket. The same ZIP powers Homebrew and in-app updates.
 
-1. For a manual install, expand `ExchangeMail-1.0.0b5-arm64.zip` and drag **Exchange Mail Beta** to Applications. Use your own Applications folder if you cannot write to the system one.
+1. For a manual install, expand `ExchangeMail-1.0.0b6-arm64.zip` and drag **Exchange Mail Beta** to Applications. Use your own Applications folder if you cannot write to the system one.
 2. Open the installed copy. If you see **Upgrade from Homebrew**, follow the migration steps below. Otherwise continue with setup.
 3. Use a profile already on the Mac or choose a new name such as `work` and enter your authorized Microsoft public application ID. Device sign-in is the default. Follow Microsoft's prompt, using only the code shown by the app. Do not share the code in chat.
 4. Choose what to share. A new named profile stays private until you grant access. **Read mail** allows inspection. **Read and draft** adds drafts and replies. **Manage mail** includes moves, deletions, flags and categories. Saving attachments to disk and requesting sends have their own controls. Enable notifications if you want banners for send requests.
