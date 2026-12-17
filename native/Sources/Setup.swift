@@ -2,26 +2,6 @@ import SwiftUI
 import UserNotifications
 import UniformTypeIdentifiers
 
-struct Card<Content: View>: View {
-    let content: Content
-    init(@ViewBuilder _ content: () -> Content) { self.content = content() }
-    var body: some View {
-        VStack(alignment:.leading,spacing:15) { content }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
-            .background(Color.paper,in:RoundedRectangle(cornerRadius:15))
-            .overlay(RoundedRectangle(cornerRadius:15).stroke(.primary.opacity(0.08)))
-    }
-}
-struct Hint: View {
-    let text: String
-    init(_ text:String) { self.text = text }
-    var body: some View { Text(text).foregroundStyle(.secondary).lineSpacing(3).fixedSize(horizontal:false,vertical:true) }
-}
-struct Primary: View {
-    let title: String
-    let action: () -> Void
-    init(_ title:String, action:@escaping () -> Void) { self.title = title; self.action = action }
-    var body: some View { Button(title, action:action).buttonStyle(.borderedProminent).controlSize(.large) }
-}
 struct Wizard: View {
     @EnvironmentObject var m: Model
     @Environment(\.accessibilityReduceMotion) private var systemReduced
@@ -291,6 +271,13 @@ struct Access: View {
     @State var send = false
     @State var downloads = false
     @State var aliases = ""
+    private var manageDetail: String {
+        switch m.imapProvider {
+        case .gmail: return "Also move mail, move it to Trash, and change labels and flags."
+        case .yahoo: return "Also move mail, move it to Trash, and change keywords, flags and folders."
+        case nil: return "Also move and delete mail, and change categories, flags and folders."
+        }
+    }
     var body: some View {
         Card {
             Text(m.address).font(.headline)
@@ -300,18 +287,11 @@ struct Access: View {
             if m.selected.text("status") == "private" {
                 Hint("This profile is private. Skip this step to keep it out of managed MCP clients.")
             }
-            Picker("Access",selection:$level) {
-                Text("Read mail").tag("read"); Text("Read and draft").tag("drafts"); Text("Manage mail").tag("writes")
-            }.pickerStyle(.segmented).labelsHidden()
-            if level == "writes" {
-                switch m.imapProvider {
-                case .gmail: Hint("Includes drafts, moves, moving mail to Trash, labels and flags.")
-                case .yahoo: Hint("Includes drafts, moves, moving mail to Trash, supported keywords, flags and folders.")
-                case nil: Hint("Includes drafts, moves, deletions, categories, flags and folders.")
-                }
-            } else {
-                Hint(level == "drafts" ? "Agents can read, prepare replies, edit drafts and attach files." : "Agents can read mail, search and inspect attachments.")
-            }
+            ChoiceCards(choices:[
+                Choice(id:"read",title:"Read mail",detail:"Read mail, search and inspect attachments.",symbol:"eye"),
+                Choice(id:"drafts",title:"Read and draft",detail:"Also prepare replies, edit drafts and attach files.",symbol:"square.and.pencil"),
+                Choice(id:"writes",title:"Manage mail",detail:manageDetail,symbol:"tray.and.arrow.down"),
+            ],selection:$level)
             Divider()
             Toggle("Allow agents to save attachments to disk",isOn:$downloads)
             Toggle("Allow send requests with confirmation",isOn:$send)

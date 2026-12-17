@@ -124,6 +124,47 @@ class StyleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await call("clear_writing_style"), {"enabled": False})
         self.assertEqual(approvals, ["share_samples", "change_style", "change_style", "change_style"])
 
+    async def test_baton_reviews_samples_and_returns_edited_style(self):
+        bridge = mcp_server.AccountBridge(confirmation="desktop")
+        answers, payloads = [], []
+        reviews = Mock()
+        async def request(payload, host):
+            payloads.append(payload)
+            return answers.pop(0)
+        reviews.request = request
+        mac = self.enterContext(patch.object(send_confirmation, "_mac_dialog", return_value=True))
+        async with connected(mcp_server.create_server(bridge, reviews=reviews)) as client:
+            async def call(name, error=None, **kw):
+                response = await client.call_tool(name, dict(account="work", **kw))
+                self.assertEqual(response.isError, error is not None, response.content)
+                data = response.structuredContent
+                return data["error"] if error else data["result"]
+            tools = {t.name: t.description for t in (await client.list_tools()).tools}
+            self.assertIn("edited_in_baton", tools["set_writing_style"])
+            answers.append({"decision": "reject"})
+            with patch.object(style_learning, "analyze") as analyze:
+                self.assertEqual(await call("analyze_writing_style", "confirmation_declined"), "confirmation_declined")
+                analyze.assert_not_called()
+                answers.append({"decision": "approve"})
+                analyze.return_value = {"samples": [], "saved": False}
+                self.assertFalse((await call("analyze_writing_style"))["saved"])
+            self.assertEqual(payloads[-1]["kind"], "samples")
+            edited = dict(STYLE, guide="# Reply\nWarm and brief.")
+            answers.append({"decision": "approve", "edited": edited})
+            result = await call("set_writing_style", **STYLE)
+            self.assertTrue(result["edited_in_baton"])
+            self.assertEqual(payloads[-1]["kind"], "style")
+            self.assertEqual(payloads[-1]["proposed"], STYLE)
+            self.assertEqual(await call("get_writing_style"), edited)
+            answers.append({"decision": "approve", "edited": {"guide": "partial"}})
+            self.assertEqual(await call("set_writing_style", "invalid_style", summary="Changed"), "invalid_style")
+            answers.append({"decision": "send"})
+            self.assertEqual(await call("clear_writing_style", "confirmation_declined"), "confirmation_declined")
+            answers.append({"decision": "approve"})
+            self.assertEqual(await call("clear_writing_style"), {"enabled": False})
+            self.assertEqual(payloads[-1]["action"], "clear")
+        mac.assert_not_called()
+
     def test_decline_before_reading_or_saving(self):
         with patch.object(send_confirmation, "_mac_dialog", return_value=False), \
                 patch.object(style_learning, "analyze") as analyze:

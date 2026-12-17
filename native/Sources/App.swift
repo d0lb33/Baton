@@ -63,8 +63,11 @@ import UserNotifications
         }
         menu.addItem(withTitle:"", action:nil, keyEquivalent:"").submenu = edit
         let view = NSMenu(title:"Window")
+        view.addItem(withTitle:"Mail",action:#selector(showMail),keyEquivalent:"1").target = self
+        view.addItem(withTitle:"Approvals",action:#selector(showApprovals),keyEquivalent:"2").target = self
         view.addItem(withTitle:"Search mail",action:#selector(findMail),keyEquivalent:"f").target = self
-        view.addItem(withTitle:"Preferences",action:#selector(preferences),keyEquivalent:",").target = self
+        view.addItem(withTitle:"Settings…",action:#selector(preferences),keyEquivalent:",").target = self
+        view.addItem(.separator())
         view.addItem(withTitle:"Close window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         menu.addItem(withTitle:"", action:nil, keyEquivalent:"").submenu = view
         NSApp.mainMenu = menu
@@ -105,7 +108,13 @@ import UserNotifications
         item.button?.toolTip = count > 0 ? "Requests awaiting review" : "Baton"
     }
     @objc func findMail() { if !model.setup { model.openMail(.all, search:true) } }
-    @objc func preferences() { if !model.setup { model.show(.updates) } }
+    @objc func preferences() {
+        guard !model.setup else { return }
+        let last = UserDefaults.standard.string(forKey:"settingsPage").flatMap(Page.init(rawValue:)) ?? .accounts
+        model.show(model.supports(last) ? last : .accounts)
+    }
+    @objc func showMail() { if !model.setup { model.openFolder(model.mailFolder) } }
+    @objc func showApprovals() { if !model.setup { model.show(.reviews) } }
     private var motionOff: Bool {
         model.motionPaused || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
@@ -185,21 +194,36 @@ struct Identity: View {
     @EnvironmentObject var m: Model
     var body: some View {
         Menu {
-            ForEach(m.accounts.indices, id:\.self) { i in
-                let a = m.accounts[i]
-                Button(a.text("address",a.text("account"))) { m.select(a.text("account")) }
-            }
-            Divider()
-            Button("Manage accounts…") { m.show(.accounts) }
-        } label: {
-            HStack {
-                Image(systemName:"person.crop.circle.fill").font(.title2).foregroundStyle(.secondary)
-                VStack(alignment:.leading,spacing:3) {
-                    Text(m.address).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                    Text(m.health).font(.caption).foregroundStyle(m.report.row("health").flag("stale") ? Color.orange : .secondary)
+            Section("Mailboxes") {
+                ForEach(m.accounts.indices, id:\.self) { i in
+                    let a = m.accounts[i]
+                    Toggle(a.text("address",a.text("account")), isOn:Binding(get:{ a.text("account") == m.label },
+                                                                             set:{ if $0 { m.select(a.text("account")) } }))
                 }
             }
-        }.menuStyle(.borderlessButton).disabled(!m.busy.isEmpty).tint(.primary)
+            Divider()
+            Button("Add or manage mailboxes…") { m.show(.accounts) }
+        } label: {
+            HStack(spacing:9) {
+                Avatar(name:m.address, size:28)
+                    .overlay(alignment:.bottomTrailing) {
+                        Circle().fill(healthTint).frame(width:9,height:9)
+                            .overlay(Circle().stroke(Color.canvas,lineWidth:2))
+                    }
+                VStack(alignment:.leading,spacing:1) {
+                    Text(m.address).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    Text(m.health).font(.caption).foregroundStyle(m.report.row("health").flag("stale") ? Color.orange : .secondary).lineLimit(1)
+                }
+                Spacer(minLength:0)
+                Image(systemName:"chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }.padding(.horizontal,8).padding(.vertical,6).contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).disabled(!m.busy.isEmpty)
+            .help("Switch mailbox")
+    }
+    private var healthTint: Color {
+        if m.identity.isEmpty { return .orange }
+        if m.report.flag("paused") || m.report.row("health").flag("stale") { return .orange }
+        return .green
     }
 }
 struct Banner: View {
@@ -220,6 +244,7 @@ struct Banner: View {
 }
 struct Root: View {
     @EnvironmentObject var m: Model
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
     var body: some View {
         HStack(spacing:0) {
             if m.setup, let plan = m.upgradePlan { HomebrewUpgrade(plan:plan) } else if m.setup { Wizard() } else {
@@ -231,18 +256,27 @@ struct Root: View {
                     else if m.page == .mail && !m.identity.isEmpty { MailView(folder:m.mailFolder).id(m.label + m.mailNavigation.uuidString) }
                     else {
                         ScrollView {
-                            VStack(alignment:.leading,spacing:20) {
-                                Text(m.page.rawValue).font(.largeTitle.bold())
+                            VStack(alignment:.leading,spacing:22) {
+                                HStack(alignment:.center,spacing:12) {
+                                    PageHeader(symbol:m.page.icon,title:m.page.rawValue,subtitle:m.page.subtitle)
+                                    Spacer(minLength:8)
+                                    if m.page.perMailbox && !m.identity.isEmpty {
+                                        StatusPill(m.address,tint:.tide,symbol:"person.crop.circle").lineLimit(1)
+                                            .help("Settings on this page apply to \(m.address) only")
+                                    }
+                                }
                                 if m.identity.isEmpty && ![Page.accounts,.updates,.agents].contains(m.page) {
                                     Text("Connect a mailbox to continue.").foregroundStyle(.secondary)
                                     Button("Connect a mailbox…") { m.step = 0; m.setup = true }
                                 } else {
                                     SettingsPage(page:m.page).id(m.label + m.page.rawValue)
                                 }
-                            }.frame(maxWidth:670,alignment:.leading).padding(32).frame(maxWidth:.infinity)
-                        }
+                            }.frame(maxWidth:680,alignment:.leading).padding(.horizontal,32).padding(.top,14).padding(.bottom,32)
+                                .frame(maxWidth:.infinity)
+                        }.id(m.page).transition(.opacity.combined(with:.offset(y:8)))
                     }
                 }.padding(.top,30).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .animation(systemReduced || m.motionPaused ? nil : .easeOut(duration:0.22), value:m.page)
             }
         }.background(Color.canvas).ignoresSafeArea()
             .sheet(item:$m.composer) { draft in Composer(draft:draft).environmentObject(m) }

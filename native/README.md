@@ -11,7 +11,7 @@ to the Outlook default. Reconnecting keeps the saved client and directory IDs.
 
 ## Writing Style
 
-Choose a mailbox, then **Writing Style** from the settings menu.
+Choose a mailbox, then **Settings → Writing Style**.
 Use **Import…** to load a guide or **Learn my writing style** to ask a
 connected agent for a proposal. Importing changes only the editor until
 you save. The learning prompt copies only instructions, the account label
@@ -61,7 +61,7 @@ If you already installed the ZIP, use the app’s updater.
 
 When the app first opens an existing profile, macOS may ask **Baton** for access to `exchange-mail` and `exchange-mail.cache`. These protect your login and local cache. The separate Homebrew CLI can still appear as Python. Deny unexpected requests.
 
-Click the menu bar envelope to check sync, switch accounts or review a send request. Click **Unread in Inbox** or **Drafts** to jump to that list. **Browse cached mail** resets the filters. The envelope briefly moves when a new approval arrives.
+Click the menu bar envelope to check sync, switch accounts or open **Approvals**. Click **Unread in Inbox** or **Drafts** to jump to that list. **Browse cached mail** resets the filters. The envelope briefly moves when a new approval arrives.
 
 Move the pointer to tilt the envelope in setup or steer the paper plane in the menu. The circular pause button in either view pauses animation in both for this session. Both follow macOS Reduce Motion. To revisit onboarding, choose **General & updates → Run setup again**.
 
@@ -87,15 +87,18 @@ For a clean evaluation with a fresh profile, run the app executable with a dedic
 - Press Command-F to search all cached mail, or use the search box within one folder. For Outlook use [local search syntax](../README.md#live-outlook-search-and-sync). Gmail and Yahoo cached search matches literal text. The cache can omit older or unsynced mail. **Drafts** opens a recent Outlook window of up to 100 items. Choose **Cached** for older local copies, which can include stale drafts.
 - Selecting a message shows cached text while the app requests a fresh formatted copy. Opening a message leaves read state unchanged. Remote images are blocked by default. **Load remote images** permits up to 40 eligible HTTPS images for the displayed message. Loading can tell image hosts your IP address and that you opened the mail. Reopening or refreshing resets that choice. Agent approvals always block remote images.
 - Click a file to preview images, PDFs or text, or save it. Uncached files are downloaded on request. App previews and exports are limited to 32 MiB per file.
-- Use the tag, envelope and flag buttons in the reader to change categories, read state or follow-up flags. **Flagged** filters the local cache. Refresh older folders to obtain flag data. Missing state stays unknown.
-- **Compose** (Command-N), **Reply** and **Reply All** save Markdown drafts with your configured signature. Check the proposed audience before saving replies. Select a draft for **Edit** (plain text) or **Review & send**. Add missing recipients to existing drafts in your provider’s app. The app loads the latest revision, opens a separate Mac confirmation with addresses, files, links and text, then checks the draft again. Choose **Send once** only after review. Check Sent Items if the result is uncertain. Manual actions in the app are separate from permissions granted to AI agents.
+- Use the tag, envelope and flag buttons in the reader to change categories, read state or follow-up flags. **Settings** (Command-comma) replaces the folder list with the settings pages. **Mail** returns to the last folder. Command-1 opens mail and Command-2 opens **Approvals**. **Flagged** filters the local cache. Refresh older folders to obtain flag data. Missing state stays unknown.
+- **Compose** (Command-N), **Reply** and **Reply All** save Markdown drafts with your configured signature. Check the proposed audience before saving replies. Select a draft for **Edit** (plain text) or **Review & send**. Add missing recipients to existing drafts in your provider’s app. **Review & send** opens the draft in **Approvals** with addresses, files, links and the formatted preview. Edit it there or choose **Send**, then confirm. Baton checks the draft again before one submission attempt. Check Sent Items if the result is uncertain. Manual actions in the app are separate from permissions granted to AI agents.
 
 ### Requests from AI apps
 
-- A send request opens a time-limited item in **Approvals**. A notification or the envelope badge leads to the saved draft. Review the sender, recipients, Bcc, links, attachments and body. Client names are supplied by the requesting host. They are labels, not proof of identity.
+- Every request that needs your decision opens a time-limited item in **Approvals**: sending a draft, moving mail or folders to Deleted Items or Trash, deleting a category, saving or clearing a writing style, and sharing redacted Sent excerpts. A notification or the envelope badge leads there. Several waiting requests appear as tabs above the review. Client names are supplied by the requesting host. They are labels, not proof of identity.
+- For a send, review the sender, recipients, Bcc, links, attachments and body.
 - The formatted preview uses WebKit with scripts and network loads blocked. It reconstructs supported email HTML and inline styles. Small embedded images can render. Remote images, unsupported CSS and differences in Outlook renderers can change the appearance. Check the Text view and link list as well.
-- **Reject** retains the draft. **Edit draft** declines the request first and lets you save a plain-text replacement for the authored section. For rich edits, ask the agent to revise the draft or use Outlook. Any edit requires a new review. **Send once** asks for explicit confirmation, reopens the selected profile, checks permissions, compares the saved draft and attempts submission once. Check the requesting host for the result. Never retry a send with an uncertain outcome.
-- Closing the app, a dropped review connection or the 115-second deadline declines an outstanding prompt. The app must be running to approve. Deletion still uses the existing separate confirmation flow.
+- **Reject** retains the draft. **Edit** changes the subject and the authored text in place. **Save and preview** saves a replacement draft and shows it for review again, so you always approve the exact message. The quoted thread and attachments stay as they were. For rich edits, ask the agent to revise the draft or use your provider’s app. **Send** asks for explicit confirmation, reopens the selected profile, checks permissions, compares the saved draft and attempts submission once.
+- The requesting agent receives the result. If you edited the message, the result includes `edited_in_baton`, the final subject and text and the new draft reference, so the agent knows what was sent. Never retry a send with an uncertain outcome.
+- Deletion requests list the affected messages or folders. **Keep** cancels. Writing-style requests open the proposed guide in an editor. Saving an edited version tells the agent with `edited_in_baton`. Sent-sample requests show the account and period before anything is shared.
+- Closing the app, a dropped review connection or the 115-second deadline declines an outstanding request. The app must be running to approve. Connections registered with `--confirmation desktop` never fall back to a Mac dialog.
 
 ## Updates and removal
 

@@ -74,7 +74,12 @@ struct Hosts: View {
                         if on { selected.insert(host) } else { selected.remove(host) }
                     })).disabled(state == "registered" || state == "check configuration")
                     Spacer()
-                    Text(state.capitalized).foregroundStyle(.secondary)
+                    switch state {
+                    case "registered": StatusPill("Set up", tint:.green, symbol:"checkmark.circle.fill")
+                    case "check configuration": StatusPill("Check configuration", tint:.orange, symbol:"exclamationmark.triangle.fill")
+                    case "detected": StatusPill("Ready to connect", tint:.tide, symbol:"plus.circle")
+                    default: StatusPill(state == "not detected" ? "Not installed" : state.capitalized)
+                    }
                 }
             }
             Hint("Baton registers as “outlook” in your AI apps. Restart selected apps once. For existing Homebrew connections, choose Run setup again in General & updates.")
@@ -131,9 +136,11 @@ struct Sync: View {
         }
         Card {
             Text("Background sync").font(.headline)
-            Picker("Sync",selection:$mode) {
-                Text("On demand").tag("on_demand"); Text("Inbox").tag("inbox"); Text("Inbox + folders").tag("extended")
-            }.pickerStyle(.segmented).labelsHidden()
+            ChoiceCards(choices:[
+                Choice(id:"on_demand",title:"On demand",detail:"Fetch mail only when you or an agent asks.",symbol:"hand.tap"),
+                Choice(id:"inbox",title:"Inbox",detail:"Keep the Inbox current in the background.",symbol:"tray"),
+                Choice(id:"extended",title:"Inbox + folders",detail:"Also keep the folders you choose current.",symbol:"folder.badge.plus"),
+            ],selection:$mode)
             if mode == "extended" {
                 if m.imapProvider == .gmail {
                     Hint("Gmail labels appear as folders. A message with several labels can appear in more than one folder.")

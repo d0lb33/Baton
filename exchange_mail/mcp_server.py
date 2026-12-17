@@ -235,7 +235,7 @@ class MailBridge:
                     "account": None if self.offline == "snapshot" else profiles.active,
                     "access": self.access, "provider": None if self.offline else self.provider,
                     "send_confirmation": self.confirmation if "send_draft" in names else None,
-                    "delete_confirmation": ("auto" if self.confirmation == "desktop" else self.confirmation)
+                    "delete_confirmation": self.confirmation
                     if deletions.CONFIRMED_TOOLS.intersection(names) else None,
                     "cache": tools.cache.status(),
                     "downloads_enabled": "download_attachments" in names,
@@ -359,8 +359,12 @@ class MailBridge:
                     if exc.code not in ("message_not_found", "attachment_not_cached", "attachment_not_found"):
                         raise
         with self._mailbox(name, args) as tools:
-            confirm = partial(send_confirmation.approve_deletion, account=profiles.active,
-                              context=None if self.confirmation == "macos" else context)
+            if self.confirmation == "desktop":
+                confirm = partial(desktop_review.approve_deletion, account=profiles.active,
+                                  identity=tools.cache.account)
+            else:
+                confirm = partial(send_confirmation.approve_deletion, account=profiles.active,
+                                  context=None if self.confirmation == "macos" else context)
             result = tools.call_tool(name, args, check_cancelled=anyio.from_thread.check_cancelled if context else None,
                                      confirm_delete=confirm, cached_reads=cached_reads)
             if cached_reads:
@@ -509,13 +513,23 @@ class AccountBridge(MailBridge):
         if self.confirmation == "desktop":
             for tool in tools:
                 tool["description"] = tool["description"].replace("Terminal", "Baton")
+                if tool["name"] == "set_writing_style":
+                    tool["description"] += (" The user approves this in Baton and may edit it first: "
+                                            "check edited_in_baton in the result.")
+                elif tool["name"] in _REVIEWED:
+                    tool["description"] += " The user approves this in Baton."
         entries = [dict(name=k, **v) for k, v in schemas.items()]
         for entry in [_STATUS, *self._filter(entries, operations.issuperset({"13.31", "2.34"}),
                                              operations.issuperset({"1.62", "13.31"}))]:
             entry = deepcopy(entry)
             if entry["name"] == "send_draft" and self.confirmation == "desktop":
                 entry["description"] += (" Ask the user to review in Baton. The app must be open. "
+                                         "The user may edit the draft there first: when the result has "
+                                         "edited_in_baton, final_text is the complete draft they approved. "
+                                         "Errors can carry edited_in_baton too: use the new local_id. "
                                          "Never use another connection to bypass review.")
+            elif self.confirmation == "desktop" and entry["name"] in _REVIEWED:
+                entry["description"] += " The user approves this in Baton. The app must be open."
             schema = entry["inputSchema"]
             # Defaults that vary by provider are applied after selecting the account.
             if entry["name"] == "list_messages":
@@ -577,12 +591,15 @@ class AccountBridge(MailBridge):
     def _style(self, row, name, args, context):
         account = row["account"]
         identity = row["identity"]
+        desktop = self.confirmation == "desktop"
         prompt = context if self.confirmation == "auto" else None
         if name == "analyze_writing_style":
             if not row.get("address"):
                 raise MailError("Cannot verify this account's sender address.", code="account_required")
             window = style_learning.scope(**args)
-            if not send_confirmation.approve_samples(account, style_learning.review(window), context=prompt):
+            if desktop:
+                desktop_review.approve_samples(account, style_learning.review(window), identity=identity)
+            elif not send_confirmation.approve_samples(account, style_learning.review(window), context=prompt):
                 raise MailError("No samples shared.", code="confirmation_declined")
             self._verify_style_access(row, context)
             with profiles.select(account):
@@ -599,7 +616,13 @@ class AccountBridge(MailBridge):
             proposed = {}
         if proposed == previous:
             return writing_style.brief(previous)
-        if not send_confirmation.approve_style(account, args, context=prompt):
+        edited = False
+        if desktop:
+            # Baton shows the complete proposal and may return the person's edit of it.
+            final = desktop_review.approve_style(account, previous, proposed, args, identity=identity)
+            if final != proposed:
+                proposed, edited = writing_style.propose(None, **final), True
+        elif not send_confirmation.approve_style(account, args, context=prompt):
             raise MailError("Writing style unchanged.", code="confirmation_declined")
         self._verify_style_access(row, context)
         with profiles.select(account):
@@ -607,7 +630,11 @@ class AccountBridge(MailBridge):
                 writing_style.set_style(identity, expected=previous, **proposed)
             else:
                 writing_style.clear(identity, expected=previous)
-        return writing_style.brief(proposed)
+        result = writing_style.brief(proposed)
+        if edited:
+            result = dict(result, edited_in_baton=True, next_step=(
+                "The user edited this writing style before saving. Call get_writing_style for the final guide."))
+        return result
 
     def call(self, name, arguments, *, context=None):
         if name in _MANAGEMENT:
@@ -699,9 +726,14 @@ class AccountBridge(MailBridge):
                     if not now or any(row[k] != now.get(k) for k in ("identity", "access", "send", "downloads")):
                         raise MailError("Mailbox access changed. Review the account again.", code="account_changed")
                 def confirm(review):
-                    approved = send_confirmation.approve_deletion(
-                        review, account=label, context=None if self.confirmation == "macos" else context,
-                        provider=imap_providers.get(row["provider"]).title)
+                    title = imap_providers.get(row["provider"]).title
+                    if self.confirmation == "desktop":
+                        approved = desktop_review.approve_deletion(review, account=label, provider=title,
+                                                                   identity=row["identity"])
+                    else:
+                        approved = send_confirmation.approve_deletion(
+                            review, account=label, context=None if self.confirmation == "macos" else context,
+                            provider=title)
                     verify_access()
                     return approved
                 result = mail_provider.imap_call(
@@ -724,6 +756,10 @@ class AccountBridge(MailBridge):
             except auth.LoginRequired:
                 raise MailError(f"Use manage_account to reauthenticate {label}.", code="login_required") from None
         return dict(result, account=label)
+
+
+_REVIEWED = {"send_draft", *deletions.CONFIRMED_TOOLS, "set_writing_style", "clear_writing_style",
+             "analyze_writing_style"}
 
 
 def _result(data, *, error=False):
@@ -870,13 +906,60 @@ def create_server(bridge, *, limiter=None, releases=None, reviews=None):
             handler = partial(bridge.call, context=server.request_context) if name in (
                 "send_draft", "read_messages", "list_messages", "search_mail", "create_category", "set_category",
                 *_STYLE_TOOLS, *deletions.CONFIRMED_TOOLS, *bulk.TOOLS) else bridge.call
-            if name == "send_draft" and bridge.confirmation == "desktop":
+            if bridge.confirmation == "desktop" and name in _REVIEWED:
                 if reviews is None:
                     raise MailError("Desktop approval unavailable.", code="send_review_required")
                 params = server.request_context.session.client_params
-                host = getattr(getattr(params, "clientInfo", None), "name", "")
-                data = await desktop_review.dispatch(partial(_scoped, bridge, handler, name, arguments),
-                                                     limiter, reviews, host)
+                host = str(getattr(getattr(params, "clientInfo", None), "name", "") or "")
+                if host.strip().casefold() == "baton":
+                    # Baton labels the sends you start in Drafts. An agent cannot borrow that label.
+                    host = "Unnamed app"
+                edits, reviewed = [], []
+
+                async def revise(payload, answer):
+                    # Save the person's edit to the same draft. The new revision is reviewed again.
+                    subject, body = answer.get("subject"), answer.get("body")
+                    if not isinstance(subject, str) or not isinstance(body, str) or not isinstance(arguments, dict):
+                        raise MailError("Baton returned an incomplete edit. Nothing sent.", code="send_cancelled")
+                    change = dict(local_id=payload["local_id"], expected_subject=payload["subject"],
+                                  expected_revision=payload["revision"], subject=subject, body=body,
+                                  preserve_quote=payload["quote"] is True)
+                    if "account" in arguments:
+                        change["account"] = arguments["account"]
+                    saved = (await anyio.to_thread.run_sync(_scoped, bridge, handler, "update_draft", change,
+                                                            limiter=limiter))["result"]
+                    if saved.get("outcome") != "unchanged":
+                        edits.append(saved)
+                    # The rerun sends exactly the revision the person reviews next. Legacy
+                    # request fields describe the agent's original text, so drop them.
+                    for key in ("request_id", "to", "subject", "body", "body_format", "signature"):
+                        arguments.pop(key, None)
+                    arguments.update(local_id=saved["local_id"], expected_revision=saved["draft_revision"])
+                    return partial(_scoped, bridge, handler, name, arguments)
+
+                def edited(extra=None):
+                    final = reviewed[-1] if reviewed else {}
+                    shown = final.get("revision") == arguments.get("expected_revision")
+                    text = dict(final_subject=final.get("subject"), final_text=final.get("body")) if shown else {}
+                    return dict(extra or {}, edited_in_baton=True, **text, local_id=arguments.get("local_id"),
+                                draft_revision=arguments.get("expected_revision"),
+                                note=("The user edited this draft in Baton. final_text is the complete draft they "
+                                      "reviewed last. Use the new local_id and draft_revision." if shown else
+                                      "The user edited this draft in Baton. Read it with the new local_id "
+                                      "for the final text."))
+
+                try:
+                    data = await desktop_review.dispatch(partial(_scoped, bridge, handler, name, arguments),
+                                                         limiter, reviews, host,
+                                                         revise=revise if name == "send_draft" else None,
+                                                         reviewed=reviewed)
+                except MailError as exc:
+                    if not edits:
+                        raise
+                    # A decline or uncertain send after an edit still concerns the edited draft.
+                    return _result(dict(exc.as_dict(), **edited()), error=True)
+                if edits:
+                    data = dict(data, result=edited(data["result"]))
             else:
                 data = await anyio.to_thread.run_sync(_scoped, bridge, handler, name, arguments, limiter=limiter)
             if "desktop_page" in data and isinstance(bridge, AccountBridge) and bridge.confirmation == "desktop":

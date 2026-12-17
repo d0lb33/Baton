@@ -27,6 +27,15 @@ class MailActions(Fixture):
     def call(self, op, **data):
         return desktop.dispatch(dict(self.target, op=op, **data))
 
+    def reviewed(self, args, answer=None):
+        """Run one worker phase for a send started in Drafts."""
+        transaction = self.transaction if answer else []
+        if answer:
+            transaction[0].answer = answer
+        self.transaction = transaction
+        return desktop_review._phase(
+            transaction, lambda: desktop.reviewed("default", self.cache.account, "send", args))
+
     def test_confirm_exact_draft_and_sent_copy_once(self):
         copy = test_hx_writes.WriteTests.recipient_copy
         draft = copy()
@@ -35,26 +44,39 @@ class MailActions(Fixture):
         row = self.call("fetch", local_id=local)
         self.assertTrue(row["html"])
         args = dict(local_id=local, revision=row["draft_revision"])
-        self.peer.side_effect = [draft]
-        with self.assertRaises(MailError) as ex:
-            self.call("send", confirmed=True, **args)
+        declined = {"error": {"error": "send_cancelled", "message": "Declined in Baton."}}
+        self.session.reset_mock()
+        with patch.object(desktop, "_ask_worker", return_value=declined) as worker:
+            with self.assertRaises(MailError) as ex:
+                self.call("send", confirmed=True, **args)
         self.assertEqual(ex.exception.code, "send_cancelled")
-        self.assertIn("self@example.org", self.dialog.call_args.args[0]["body"])
+        self.assertEqual(worker.call_args.args[0], dict(op="send-review", account="default",
+                                                        identity=self.cache.account, **args))
+        self.session.assert_not_called()
+        # Phase one shows Baton the exact draft, then unwinds without sending.
+        self.peer.side_effect = [draft]
+        with self.assertRaises(desktop_review.Ready):
+            self.reviewed(args)
+        self.assertEqual(self.transaction[0].payload["sender"], "self@example.org")
+        self.assertEqual(self.transaction[0].payload["kind"], "send")
         self.assertTrue(self.session.call_args.kwargs["allow_submit"])
-        self.dialog.return_value = True
-        self.peer.side_effect = [draft, copy(destinations=("changed@example.org",))]
+        self.peer.side_effect = [copy(destinations=("changed@example.org",))]
         with self.assertRaises(MailError) as ex:
-            self.call("send", **args)
+            self.reviewed(args, {"decision": "send"})
         self.assertEqual(ex.exception.code, "send_conflict")
+        self.peer.side_effect = [draft]
+        with self.assertRaises(desktop_review.Ready):
+            self.reviewed(args)
         self.peer.side_effect = [draft, draft, hx.HEADER + element(1, 62, b""), copy(sent=True)]
-        self.assertEqual(self.call("send", **args)["outcome"], "sent_copy_confirmed")
+        self.assertEqual(self.reviewed(args, {"decision": "send"})["outcome"], "sent_copy_confirmed")
         self.assertEqual(self.cache.read(local)["folder"], "sentitems")
         self.peer.side_effect = [draft]
         with self.assertRaises(MailError) as ex:
-            self.call("send", **args)
+            self.reviewed(args)
         self.assertEqual(ex.exception.code, "send_already_attempted")
         operations = [next(hx._fields(c.args[0]))[0] for c in self.peer.call_args_list]
         self.assertEqual(operations.count("1.62"), 1)
+        self.dialog.assert_not_called()
 
     def test_send_requires_revision_and_correct_profile(self):
         with self.assertRaises(MailError):

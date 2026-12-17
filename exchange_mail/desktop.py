@@ -163,14 +163,7 @@ def mailbox(identity, op, data):
                 return client.reply(local, reply_all=data["reply_all"], body=data["body"],
                                     request_id=data["request_id"], body_format="markdown", expected_plan=data["plan"])
         if op == "send":
-            revision = data.get("revision")
-            if not isinstance(revision, str) or not revision:
-                raise MailError("Refresh the draft before sending.", code="send_conflict")
-            # The JSON caller cannot supply approval. The shared send path opens
-            # a separate local confirmation and revalidates after the decision.
-            with open_session(db, "live", expected_account=identity, required_tool="send_draft",
-                              allow_submit=True) as client:
-                return client.send_draft(local_id=local, expected_revision=revision, local_only=True)
+            return _send_in_baton(identity, local, data.get("revision"))
         if op == "mark":
             with open_session(db, "live", expected_account=identity, required_tool="set_read_state") as client:
                 return client.mark_read(local, is_read=data["is_read"])
@@ -218,6 +211,61 @@ def mailbox(identity, op, data):
     raise MailError("Unrecognized mailbox action.")
 
 
+def _send_in_baton(identity, local, revision):
+    """Show this draft in Approvals. The JSON caller cannot approve: only a decision on
+    Baton's verified review channel sends, after the worker rereads the draft."""
+    if not isinstance(revision, str) or not revision:
+        raise MailError("Refresh the draft before sending.", code="send_conflict")
+    reply = _ask_worker(dict(op="send-review", account=profiles.active, identity=identity,
+                             local_id=local, revision=revision))
+    if "error" in reply:
+        raise MailError(str(reply["error"].get("message", "Not sent.")), code=str(reply["error"].get("error")))
+    return reply["result"]
+
+
+def _ask_worker(request):
+    try:
+        service.ensure()
+        sock = service.open_socket()
+    except OSError:
+        raise MailError("Could not reach Baton's mail service. Nothing was sent.", code="service_unavailable") from None
+    try:
+        with sock:
+            # The worker answers after Baton's decision, a timeout or a disconnect.
+            sock.settimeout(None)
+            sock.sendall(service.packet(request))
+            with sock.makefile("rb") as stream:
+                reply = json.loads(stream.readline(64 * 1024 * 1024))
+        if not isinstance(reply, dict) or not isinstance(reply.get("result", reply.get("error")), dict):
+            raise ValueError
+    except (OSError, ValueError):
+        raise MailError("Lost contact with Baton's mail service. Check Sent Items before sending again.",
+                        code="send_uncertain") from None
+    return reply
+
+
+def reviewed(label, identity, op, data):
+    """Worker-only entry for a send started in Drafts. The JSON bridge has no route here."""
+    with profiles.select(profiles.normalize(label)):
+        if managed.current()[0] != identity:
+            raise MailError("Mailbox changed. Select the account again.", code="account_changed")
+        if identity.startswith("imap-account:"):
+            if op == "send":
+                return mail_provider.imap_call(
+                    identity, "send_draft", dict(local_id=data["local_id"], expected_revision=data["revision"]),
+                    access="drafts", send=True, confirmation="desktop")["result"]
+            return imap_mailbox(identity, "edit", data)
+        with closing(connect()) as db:
+            if op == "send":
+                with open_session(db, "live", expected_account=identity, required_tool="send_draft",
+                                  allow_submit=True) as client:
+                    return client.send_draft(local_id=data["local_id"], expected_revision=data["revision"])
+            with open_session(db, "live", expected_account=identity, required_tool="update_draft") as client:
+                return client.update_draft(data["local_id"], expected_subject=data["expected_subject"],
+                                           expected_revision=data["revision"], subject=data["subject"],
+                                           body=data["body"], preserve_quote=data["quote"] is True)
+
+
 def _reader(raw, msg, download):
     """Both providers offer opt-in remote images only in the passive reader."""
     markup = raw.get("html") or ""
@@ -263,13 +311,7 @@ def imap_mailbox(identity, op, data):
         if type(local) is not int or local < 1:
             raise MailError("Select a message.")
     if op == "send":
-        revision = data.get("revision")
-        if not isinstance(revision, str) or not revision:
-            raise MailError("Refresh the draft before sending.", code="send_conflict")
-        # Only the separate local dialog can approve. SMTP rechecks the live
-        # revision, audience and exact content after that decision.
-        return mail_provider.imap_call(identity, "send_draft", dict(local_id=local, expected_revision=revision),
-                                       access="drafts", send=True, confirmation="macos")["result"]
+        return _send_in_baton(identity, local, data.get("revision"))
     if op == "edit":
         return mail_provider.imap_call(identity, "update_draft", dict(
             local_id=local, expected_subject=data["expected_subject"],

@@ -102,9 +102,10 @@ func sample(_ op:String) -> Row {
                 if i == 8 && CommandLine.arguments.contains("--drafts") { model.mailFolder = "drafts" }
                 model.setup = false; model.page = i == 6 ? .updates : i == 7 ? .reviews : .mail
                 if i == 6 && CommandLine.arguments.contains("--writing-style") { model.page = .writingStyle }
-                model.reviews = [["id":"fixture","host":"Example agent","account":"work","subject":"Project update","sender":"alex@example.org",
-                    "to":["casey@example.org"],"details":"Cc: none\nBcc: none\nAttachments: none","body":"Thanks for the update!","expires":Int(Date().timeIntervalSince1970)+100]]
-                model.reviewing = "fixture"
+                if i == 6, let at = CommandLine.arguments.firstIndex(of:"--page"), CommandLine.arguments.indices.contains(at+1),
+                   let page = Page.allCases.first(where: { "\($0)" == CommandLine.arguments[at+1] }) { model.page = page }
+                model.reviews = sampleReviews()
+                model.reviewing = model.reviews.first?.text("id") ?? ""
             }
             if i == 9 {
                 model.trayOpen = true
@@ -142,6 +143,37 @@ func sample(_ op:String) -> Row {
             }
         }
         exit(0)
+    }
+}
+/// Synthetic approval requests for `--review send|delete|style|samples|none|many`.
+func sampleReviews() -> [Row] {
+    let args = CommandLine.arguments
+    let kind = args.firstIndex(of:"--review").flatMap { args.indices.contains($0+1) ? args[$0+1] : nil } ?? "send"
+    let now = Date().timeIntervalSince1970
+    let base:Row = ["host":"Claude Code","account":"work","expires":now+84,"received":now-31]
+    let send = base.adding(["id":"send","kind":"send","subject":"Project update for Thursday","sender":"alex@example.org",
+        "to":["casey@example.org"],"cc":["jordan@example.org"],"revision":"r1","local_id":7,"quote":false,
+        "details":"Cc: jordan@example.org\nBcc: none\nReply-To: none\nAttachments: 1\n  File: agenda.pdf (48211 reported bytes)\nLink: https://example.org/plan",
+        "intro":"Hi Casey,\n\nThanks for the update! I've attached the agenda for Thursday.\n\nAlex",
+        "body":"Hi Casey,\n\nThanks for the update! I've attached the agenda for Thursday.\n\nAlex",
+        "html":"<p>Hi Casey,</p><p>Thanks for the update! I've attached the <b>agenda</b> for Thursday.</p><p>Alex</p>"])
+    let delete = base.adding(["id":"delete","kind":"delete","action":"delete_messages","provider":"Outlook","title":"Move to Deleted Items?",
+        "summary":"0 folders · 3 messages move to Deleted Items. Nothing is permanently deleted.",
+        "items":[["title":"Weekly newsletter","detail":"news@example.org · Inbox","icon":"envelope"],
+                 ["title":"Your receipt","detail":"store@example.org · Inbox","icon":"envelope"],
+                 ["title":"Lunch?","detail":"sam@example.org · Archive","icon":"envelope"]],"more":0])
+    let style = base.adding(["id":"style","kind":"style","action":"save","replaces":true,"changed":["guide","summary"],
+        "proposed":["enabled":true,"preferred_format":"markdown","summary":"Warm, brief and direct.",
+                    "guide":"# Replies\n- Lead with the answer.\n- Keep paragraphs short.\n- Sign off with \"Thanks, Alex\"."]])
+    let samples = base.adding(["id":"samples","kind":"samples","title":"Share redacted Sent excerpts?",
+        "summary":"Sample the Sent mail from 2025-12-18 through 2026-12-17 in this account. Up to 40 redacted excerpts and writing statistics will go to your connected AI agent. No profile will be saved and no email will be sent."])
+    switch kind {
+    case "none": return []
+    case "delete": return [delete]
+    case "style": return [style]
+    case "samples": return [samples]
+    case "many": return [send, delete.adding(["host":"Codex"]), style]
+    default: return [send]
     }
 }
 #endif

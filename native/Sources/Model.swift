@@ -19,13 +19,27 @@ enum Page: String, CaseIterable {
         case .reviews: return "checkmark.shield"
         case .accounts: return "person.crop.circle"
         case .access: return "lock"
-        case .writingStyle: return "text.and.pencil"
+        case .writingStyle: return "pencil.line"
         case .signatures: return "signature"
         case .sync: return "arrow.triangle.2.circlepath"
         case .agents: return "puzzlepiece.extension"
         case .updates: return "gearshape"
         }
     }
+    var subtitle: String {
+        switch self {
+        case .mail, .reviews: return ""
+        case .accounts: return "Mailboxes connected to Baton on this Mac."
+        case .access: return "What connected AI apps may do in this mailbox."
+        case .writingStyle: return "How AI drafts and replies should sound in this mailbox."
+        case .signatures: return "Signatures for new mail and replies in this mailbox."
+        case .sync: return "Background sync and the local cache for this mailbox."
+        case .agents: return "AI apps that use Baton's mail tools."
+        case .updates: return "Startup, updates and privacy."
+        }
+    }
+    /// Pages that change one mailbox rather than the whole app.
+    var perMailbox: Bool { [.access, .writingStyle, .signatures, .sync].contains(self) }
 }
 @MainActor final class Model: ObservableObject {
     @Published var accounts = [Row]()
@@ -205,11 +219,14 @@ enum Page: String, CaseIterable {
             settingsRequest = row
             NSApp.requestUserAttention(.informationalRequest)
         case "review":
-            reviews.append(row)
-            if reviewing.isEmpty { reviewing = id }
+            let item = row.adding(["received":Date().timeIntervalSince1970])
+            reviews.append(item)
+            // Open Approvals in place of a separate system prompt, without stealing a review already open.
+            if reviewing.isEmpty || !reviews.contains(where: { $0.text("id") == reviewing }) { reviewing = id }
+            if page != .reviews { show(.reviews) } else { openWindow() }
             let content = UNMutableNotificationContent()
-            content.title = "Review an outgoing email"
-            content.body = row.text("host") + " is asking for permission to send."
+            content.title = item.reviewKind == "send" ? "Review an outgoing email" : "Approval needed"
+            content.body = item.text("host") + " " + item.reviewTitle + "."
             content.sound = .default
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:id, content:content, trigger:nil))
             NSApp.requestUserAttention(.informationalRequest)
@@ -248,12 +265,21 @@ enum Page: String, CaseIterable {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers:[id])
         badge()
     }
-    func decide(_ item: Row, send: Bool) {
+    /// Answer one review. A revision returns the edit to the worker, which saves it and asks again.
+    func decide(_ item: Row, decision: String, extra: Row = [:]) {
         let id = item.text("id")
         guard reviews.contains(where: { $0.text("id") == id }) else { return }
-        channel.send(["id":id, "decision":send ? "send" : "reject"])
+        channel.send(extra.adding(["id":id, "decision":decision]))
         remove(id)
-        notice = send ? "Approval returned. Check the requesting app for delivery status." : "Request declined. Draft retained."
+        let send = item.reviewKind == "send"
+        switch decision {
+        case "revise": notice = "Saving your edit. The new version will appear here for review."
+        case "reject": notice = send ? "Declined. The draft was kept and nothing was sent." : "Declined. Nothing changed."
+        default:
+            if item.text("host") != "Baton" {
+                notice = send ? "Approved. \(item.text("host")) will report delivery." : "Approved. \(item.text("host")) will report the result."
+            }
+        }
     }
     func loginAtStart(_ on: Bool) {
         do {

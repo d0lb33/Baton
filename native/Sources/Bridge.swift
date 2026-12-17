@@ -8,6 +8,7 @@ extension Dictionary where Key == String, Value == Any {
         return value
     }
     func int(_ key: String) -> Int { (self[key] as? NSNumber)?.intValue ?? 0 }
+    func double(_ key: String, _ fallback: Double = 0) -> Double { (self[key] as? NSNumber)?.doubleValue ?? fallback }
     func flag(_ key: String) -> Bool { self[key] as? Bool ?? false }
     func rows(_ key: String) -> [Row] { self[key] as? [Row] ?? [] }
     func strings(_ key: String) -> [String] { self[key] as? [String] ?? [] }

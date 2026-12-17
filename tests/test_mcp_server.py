@@ -588,8 +588,9 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["to"], [recipient])
             self.assertIn("Body", payload["html"])
             self.assertEqual(payload["revision"], args["expected_revision"])
-            return True
-        reviews.ask = approve
+            self.assertEqual(payload["kind"], "send")
+            return {"decision": "send"}
+        reviews.request = approve
         bridge = MailBridge(provider="fixture", access="drafts", allow_send=True, confirmation="desktop")
         async with connected(create_server(bridge, limiter=limiter, reviews=reviews)) as client:
             self.peer.replies = [saved, changed]
@@ -685,3 +686,71 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
                     await self.call(client, "send_draft", args, expected)
             review.assert_called_once()
             self.assertEqual(self.peer.operations.count("1.62"), 1)
+
+
+class BatonEdits(unittest.IsolatedAsyncioTestCase):
+    """A send edited in Baton is saved, reviewed again and reported to the agent."""
+
+    class Drafts:
+        allow_send, confirmation, offline, provider, announced = True, "desktop", True, "fixture", None
+
+        def __init__(self):
+            self.update = {"status": "disabled"}
+            self.revision, self.local, self.body, self.sent = "a" * 64, 1, "Original text", []
+
+        def list_tools(self):
+            return [dict(mcp_server._SEND, name="send_draft")]
+
+        def call(self, name, arguments, *, context=None):
+            from exchange_mail import desktop_review
+            if name == "update_draft":
+                self.revision, self.local, self.body = "b" * 64, 2, arguments["body"]
+                return {"result": dict(local_id=2, draft_revision=self.revision, outcome="updated")}
+            # The real bridge validates every rerun against the published schema.
+            mcp_server.validate_arguments(mcp_server._SEND["inputSchema"], arguments)
+            desktop_review._gate(("send", self.revision), lambda: dict(
+                kind="send", local_id=self.local, revision=self.revision, subject="Plan", body=self.body,
+                quote=False), conflict="changed", code="send_conflict")
+            self.sent.append(self.body)
+            return {"result": dict(outcome="sent_copy_confirmed")}
+
+    async def run_review(self, args, answers, client_name="Example agent"):
+        reviews, hosts = Mock(), []
+
+        async def request(payload, host):
+            hosts.append(host)
+            return answers.pop(0)
+        reviews.request = request
+        bridge = self.Drafts()
+        async with connected(create_server(bridge, reviews=reviews),
+                             client_info=types.Implementation(name=client_name, version="1")) as client:
+            reply = await client.call_tool("send_draft", args)
+        return bridge, reply, hosts
+
+    async def test_legacy_send_edited_in_baton_is_sent_as_the_reviewed_revision(self):
+        legacy = dict(local_id=1, request_id="req", to="casey@example.org", subject="Plan", body="Original text")
+        edit = {"decision": "revise", "subject": "Plan", "body": "Edited text"}
+        bridge, reply, hosts = await self.run_review(legacy, [edit, {"decision": "send"}])
+        self.assertFalse(reply.isError, reply.content)
+        result = reply.structuredContent["result"]
+        self.assertEqual(bridge.sent, ["Edited text"])
+        self.assertEqual((result["edited_in_baton"], result["final_text"], result["local_id"]),
+                         (True, "Edited text", 2))
+        self.assertEqual(result["draft_revision"], "b" * 64)
+        self.assertEqual(hosts, ["Example agent"] * 2)
+
+    async def test_decline_after_edit_still_reports_the_edit(self):
+        args = dict(local_id=1, expected_revision="a" * 64)
+        edit = {"decision": "revise", "subject": "Plan", "body": "Edited text"}
+        bridge, reply, _ = await self.run_review(args, [edit, {"decision": "reject"}])
+        self.assertTrue(reply.isError)
+        data = reply.structuredContent
+        self.assertEqual((data["error"], data["edited_in_baton"], data["local_id"]), ("send_cancelled", True, 2))
+        self.assertEqual(data["final_text"], "Edited text")
+        self.assertEqual(bridge.sent, [])
+
+    async def test_agent_cannot_borrow_the_baton_label(self):
+        _, reply, hosts = await self.run_review(dict(local_id=1, expected_revision="a" * 64),
+                                                [{"decision": "reject"}], client_name=" baton ")
+        self.assertTrue(reply.isError)
+        self.assertEqual(hosts, ["Unnamed app"])

@@ -185,6 +185,123 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(queue.pending)
 
 
+class ReviewKinds(unittest.IsolatedAsyncioTestCase):
+    class Queue:
+        def __init__(self, *answers):
+            self.answers, self.payloads = list(answers), []
+
+        async def request(self, payload, host):
+            self.payloads.append(payload)
+            return self.answers.pop(0)
+
+    async def test_each_kind_needs_its_own_decision_and_an_unchanged_rerun(self):
+        import anyio
+        limiter = anyio.CapacityLimiter(1)
+        review = dict(action="delete_messages", affected_messages=1, affected_folders=0, results=[
+            dict(outcome="would_move", local_id=1, previous_path="Inbox", sender="A\x00", subject="Hi")])
+        moved = []
+
+        def delete():
+            reviews.approve_deletion(review, account="work")
+            moved.append(1)
+            return {"ok": True}
+
+        for answer, code in (({"decision": "reject"}, "delete_cancelled"), ({"decision": "send"}, "delete_cancelled"),
+                             (None, "delete_cancelled")):
+            with self.assertRaises(MailError) as ex:
+                await reviews.dispatch(delete, limiter, self.Queue(answer), "host")
+            self.assertEqual(ex.exception.code, code)
+        self.assertFalse(moved)
+        queue = self.Queue({"decision": "approve"})
+        self.assertEqual(await reviews.dispatch(delete, limiter, queue, "host"), {"ok": True})
+        self.assertEqual(moved, [1])
+        payload = queue.payloads[0]
+        self.assertEqual((payload["kind"], payload["title"]), ("delete", "Move to Deleted Items?"))
+        self.assertEqual(payload["items"][0]["detail"], "A  · Inbox")
+        fresh = iter([review, dict(review, affected_messages=2)])
+        with self.assertRaises(MailError) as ex:
+            await reviews.dispatch(lambda: reviews.approve_deletion(next(fresh), account="work"), limiter,
+                                   self.Queue({"decision": "approve"}), "host")
+        self.assertEqual(ex.exception.code, "delete_conflict")
+        self.assertEqual(await reviews.dispatch(lambda: "preview", limiter, self.Queue(), "host"), "preview")
+        with self.assertRaises(MailError):
+            reviews.approve_deletion(review, account="work")
+
+    async def test_send_revisions_are_reviewed_again(self):
+        import anyio
+        limiter = anyio.CapacityLimiter(1)
+        draft = {"revision": "r1"}
+
+        def send():
+            reviews._gate(("send", draft["revision"]), lambda: dict(kind="send", **draft),
+                          conflict="changed", code="send_conflict")
+            return {"sent": draft["revision"]}
+
+        async def revise(payload, answer):
+            self.assertEqual((payload["revision"], answer["body"]), ("r1", "New text"))
+            draft["revision"] = "r2"
+            return send
+
+        queue = self.Queue({"decision": "revise", "subject": "S", "body": "New text"}, {"decision": "send"})
+        self.assertEqual(await reviews.dispatch(send, limiter, queue, "host", revise=revise), {"sent": "r2"})
+        self.assertEqual([p["revision"] for p in queue.payloads], ["r1", "r2"])
+        with self.assertRaises(MailError) as ex:
+            await reviews.dispatch(send, limiter, self.Queue({"decision": "revise", "body": "x"}), "host")
+        self.assertEqual(ex.exception.code, "send_cancelled")
+        with self.assertRaises(MailError) as ex:
+            await reviews.dispatch(send, limiter, self.Queue({"decision": "approve"}), "host")
+        self.assertEqual(ex.exception.code, "send_cancelled")
+
+    async def test_edit_past_the_cap_is_refused_before_saving(self):
+        import anyio
+        draft, saved = {"revision": 0}, []
+
+        def send():
+            reviews._gate(("send", draft["revision"]), lambda: dict(kind="send", **draft),
+                          conflict="changed", code="send_conflict")
+            return "sent"
+
+        async def revise(payload, answer):
+            saved.append(payload["revision"])
+            draft["revision"] += 1
+            return send
+
+        edits = [{"decision": "revise", "subject": "S", "body": "B"}] * (reviews.MAX_REVISIONS + 1)
+        with self.assertRaises(MailError) as ex:
+            await reviews.dispatch(send, anyio.CapacityLimiter(1), self.Queue(*edits), "host", revise=revise)
+        self.assertIn("not saved", str(ex.exception))
+        self.assertEqual(len(saved), reviews.MAX_REVISIONS)
+
+    async def test_approvals_bind_to_the_mailbox_identity(self):
+        import anyio
+        identity = iter(["one", "two"])
+        with self.assertRaises(MailError) as ex:
+            await reviews.dispatch(lambda: reviews.approve_samples("work", "Sent sample", identity=next(identity)),
+                                   anyio.CapacityLimiter(1), self.Queue({"decision": "approve"}), "host")
+        self.assertEqual(ex.exception.code, "confirmation_declined")
+
+    async def test_answers_keep_edits_and_drop_on_disconnect(self):
+        queue = reviews.Queue()
+        reader = asyncio.StreamReader(limit=4 * 1024 * 1024)
+        writer = Mock()
+        writer.is_closing.return_value = False
+        writer.drain = lambda: asyncio.sleep(0)
+        with patch.object(reviews, "_verify_app"):
+            task = asyncio.create_task(queue.listen(reader, writer))
+            await asyncio.sleep(0)
+            pending = asyncio.create_task(queue.request(dict(kind="style"), "host"))
+            await asyncio.sleep(0)
+            key = next(iter(queue.pending))
+            guide = "x" * 100000
+            reader.feed_data(json.dumps(dict(id=key, decision="approve", edited={"guide": guide})).encode() + b"\n")
+            self.assertEqual((await pending)["edited"]["guide"], guide)
+            pending = asyncio.create_task(queue.request(dict(kind="delete"), "host"))
+            await asyncio.sleep(0)
+            reader.feed_data(b'["not an answer"]\n')
+            self.assertIsNone(await pending)
+            await task
+
+
 class DesktopUpdates(unittest.TestCase):
     def setUp(self):
         lookup = patch.object(updates.github_release, "resolve", return_value="d0lb33/renamed")

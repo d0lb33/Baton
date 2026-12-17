@@ -35,13 +35,26 @@ struct Rich: NSViewRepresentable {
         """,baseURL:nil)
     }
 }
-func mailDate(_ row:Row) -> String {
+private let preciseDates: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime,.withFractionalSeconds]; return f
+}()
+private let plainDates = ISO8601DateFormatter()
+/// The time a row was received, sent or (for drafts) last edited.
+func mailMoment(_ row:Row) -> (date:Date?, raw:String) {
     let fallback = row.text("received",row.text("sent",row.text("created")))
     let value = row.draftMail ? row.text("modified",fallback) : fallback
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
-    guard let date = formatter.date(from:value) ?? ISO8601DateFormatter().date(from:value) else { return String(value.prefix(10)) }
+    return (preciseDates.date(from:value) ?? plainDates.date(from:value), value)
+}
+func mailDate(_ row:Row) -> String {
+    let moment = mailMoment(row)
+    guard let date = moment.date else { return String(moment.raw.prefix(10)) }
     return date.formatted(date:.abbreviated,time:.shortened)
+}
+/// "11:23 AM", "Yesterday", "Tuesday", "Dec 3" or a short date, like Mail's message list.
+func mailShortDate(_ row:Row) -> String {
+    let moment = mailMoment(row)
+    guard let date = moment.date else { return String(moment.raw.prefix(10)) }
+    return MailDate.short(date)
 }
 extension Dictionary where Key == String, Value == Any {
     var draftMail:Bool { flag("is_draft") || text("folder") == "drafts" }
@@ -96,23 +109,35 @@ struct MessageCell:View {
     let row:Row
     var unread:Bool { !row.draftMail && row["is_read"] as? Bool == false }
     var body:some View {
-        VStack(alignment:.leading,spacing:5) {
-            HStack(spacing:6) {
-                if unread { Circle().fill(Color.tide).frame(width:7,height:7).accessibilityLabel("Unread") }
-                if row.draftMail { Image(systemName:"doc.text.fill").foregroundStyle(Color.tide) }
-                Text(row.correspondent).fontWeight(unread ? .bold : .medium).lineLimit(1)
-                Spacer(minLength:1)
-                if row.flag("is_replied") { Image(systemName:"arrowshape.turn.up.left").font(.caption) }
-                if row.flag("has_attachments") { Image(systemName:"paperclip").foregroundStyle(.secondary) }
-                if row.flag("is_flagged") { Image(systemName:"flag.fill").foregroundStyle(.orange).accessibilityLabel("Flagged") }
+        HStack(alignment:.top,spacing:8) {
+            Circle().fill(unread ? Color.tide : .clear).frame(width:7,height:7).padding(.top,13)
+                .accessibilityHidden(!unread).accessibilityLabel("Unread")
+            Group {
+                if row.draftMail { IconTile(symbol:"doc.text", size:30) }
+                else { Avatar(name:row.correspondent, size:30) }
+            }.padding(.top,2)
+            VStack(alignment:.leading,spacing:3) {
+                HStack(alignment:.firstTextBaseline,spacing:6) {
+                    Text(row.correspondent).fontWeight(unread ? .semibold : .medium).lineLimit(1)
+                    Spacer(minLength:4)
+                    Text(mailShortDate(row)).font(.caption).monospacedDigit()
+                        .foregroundStyle(unread ? Color.tide : .secondary).help(mailDate(row))
+                }
+                HStack(spacing:5) {
+                    Text(row.text("subject","(No subject)")).font(.callout).fontWeight(unread ? .semibold : .regular).lineLimit(1)
+                    Spacer(minLength:2)
+                    Group {
+                        if row.flag("is_replied") { Image(systemName:"arrowshape.turn.up.left").accessibilityLabel("Replied") }
+                        if row.flag("has_attachments") { Image(systemName:"paperclip").accessibilityLabel("Attachment") }
+                        if row.flag("is_flagged") { Image(systemName:"flag.fill").foregroundStyle(.orange).accessibilityLabel("Flagged") }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+                if !row.text("preview").isEmpty {
+                    Text(row.text("preview")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if !row.strings("categories").isEmpty { Categories(labels:row.strings("categories"),compact:true).padding(.top,2) }
             }
-            Text(row.text("subject","(No subject)")).fontWeight(unread ? .semibold : .regular).lineLimit(2)
-            if !row.text("preview").isEmpty {
-                Text(row.text("preview")).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-            }
-            if !row.strings("categories").isEmpty { Categories(labels:row.strings("categories"),compact:true) }
-            if !mailDate(row).isEmpty { Text(mailDate(row)).font(.caption).foregroundStyle(.secondary) }
-        }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
+        }.padding(.vertical,9).padding(.trailing,8).frame(maxWidth:.infinity,alignment:.leading)
             .contentShape(Rectangle())
     }
 }
@@ -328,31 +353,28 @@ struct Reader: View {
                         Label("Review & send…",systemImage:"paperplane.fill")
                     }.buttonStyle(.borderedProminent).disabled(!editable || !audience)
                 } else if !row.isEmpty {
-                    Button { reply(false) } label: { Label("Reply",systemImage:"arrowshape.turn.up.left") }
-                    Button { reply(true) } label: { Image(systemName:"arrowshape.turn.up.left.2") }.help("Reply all")
+                    ControlGroup {
+                        Button { reply(false) } label: { Label("Reply",systemImage:"arrowshape.turn.up.left") }.help("Reply")
+                        Button { reply(true) } label: { Label("Reply all",systemImage:"arrowshape.turn.up.left.2") }.help("Reply all")
+                    }.fixedSize()
                     Spacer()
-                    if live && row["categories"] is [String] { categoryMenu }
-                    if let read = row["is_read"] as? Bool {
-                        Button { action("mark",["is_read":!read]) } label: { Image(systemName:read ? "envelope" : "envelope.open") }
-                            .help(read ? "Mark unread" : "Mark read")
-                    }
-                    if let flag = row["is_flagged"] as? Bool {
-                        Button { action("flag",["flagged":!flag]) } label: {
-                            Image(systemName:flag ? "flag.fill":"flag").foregroundStyle(flag ? Color.orange : .tide)
-                        }.help(flag ? "Clear flag" : "Flag message")
-                    } else {
-                        Button { action("flag",["flagged":true]) } label: { Image(systemName:"flag.badge.ellipsis") }
-                            .help("Flag message (current flag unknown)")
-                    }
+                    HStack(spacing:14) { messageActions }.buttonStyle(.borderless).font(.body)
                 } else { Spacer() }
                 if loading { ProgressView().controlSize(.small) }
-                Button { Task { await read(false) } } label: { Image(systemName:"arrow.clockwise") }.help("Reload message from the server")
+                Button { Task { await read(false) } } label: { Image(systemName:"arrow.clockwise") }
+                    .buttonStyle(.borderless).help("Reload message from the server")
             }.disabled(loading || !m.busy.isEmpty)
             if !row.isEmpty {
-                Text(row.text("subject","(No subject)")).font(.title2.bold()).textSelection(.enabled).lineLimit(3)
-                HStack {
-                    Text(draft ? (audience ? row.correspondent : "No recipients") : row.text("from_name",row.text("from","No sender")))
-                        .fontWeight(.semibold).textSelection(.enabled).lineLimit(1)
+                Text(row.text("subject","(No subject)")).font(.title2.bold()).textSelection(.enabled).lineLimit(3).padding(.top,4)
+                HStack(alignment:.center,spacing:10) {
+                    if draft { IconTile(symbol:"doc.text", size:36) } else { Avatar(name:sender, size:36) }
+                    VStack(alignment:.leading,spacing:2) {
+                        Text(draft ? (audience ? row.correspondent : "No recipients") : sender)
+                            .fontWeight(.semibold).textSelection(.enabled).lineLimit(1)
+                        if !draft && !row.text("from").isEmpty && row.text("from") != sender {
+                            Text(row.text("from")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(1)
+                        }
+                    }
                     Spacer()
                     Text(mailDate(row)).font(.caption).foregroundStyle(.secondary)
                 }
@@ -401,6 +423,22 @@ struct Reader: View {
         }.padding(18).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .task { await read(true) }.sheet(item:$file) { item in FileView(file:item) }
     }
+    @ViewBuilder var messageActions:some View {
+        if live && row["categories"] is [String] { categoryMenu }
+        if let read = row["is_read"] as? Bool {
+            Button { action("mark",["is_read":!read]) } label: { Image(systemName:read ? "envelope.badge" : "envelope.open") }
+                .help(read ? "Mark unread" : "Mark read")
+        }
+        if let flag = row["is_flagged"] as? Bool {
+            Button { action("flag",["flagged":!flag]) } label: {
+                Image(systemName:flag ? "flag.fill":"flag").foregroundStyle(flag ? Color.orange : .secondary)
+            }.help(flag ? "Clear flag" : "Flag message")
+        } else {
+            Button { action("flag",["flagged":true]) } label: { Image(systemName:"flag.badge.ellipsis") }
+                .help("Flag message (current flag unknown)")
+        }
+    }
+    var sender:String { row.text("from_name",row.text("from","No sender")) }
     @ViewBuilder var categoryMenu:some View {
         let assigned = row.strings("categories")
         let names = Set(m.colors.keys).union(assigned).sorted()
@@ -446,10 +484,11 @@ struct Reader: View {
     }
     func action(_ op:String, _ values:Row) {
         let args = m.target.adding(["local_id":local]).adding(values)
-        m.perform(op == "send" ? "Reviewing draft…" : "Updating message…") {
+        m.perform(op == "send" ? "Waiting for your approval in Approvals…" : "Updating message…") {
             let result = try await Bridge.request(op,args)
             guard args.text("identity") == m.identity else { return }
             if op == "send" {
+                if m.page == .reviews { m.page = .mail }
                 switch result.text("outcome") {
                 case "sent_copy_confirmed": m.notice = "Sent. Verified in Sent Items."
                 case "smtp_accepted":

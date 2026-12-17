@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from exchange_mail import MailError, auth, cache, desktop, imap_account, managed, profiles, sync_settings
-from exchange_mail import imap_smtp, mail_provider, send_confirmation
+from exchange_mail import desktop_review, imap_smtp, mail_provider, send_confirmation
 from test_gmail_actions import Drafts as GmailDrafts, Views, NAME
 from test_imap_actions import Peer as YahooActions
 from test_imap_client import Peer
@@ -219,13 +219,19 @@ class DesktopGmail(unittest.TestCase):
         with self.assertRaises(MailError):
             self.call("send", local_id=edit["local_id"], revision=row["draft_revision"])
         self.dialog.assert_not_called()
-        with self.assertRaises(MailError) as exc:
+        with patch.object(desktop, "_ask_worker", return_value={"result": {"outcome": "declined"}}) as worker:
             self.call("send", **args, confirmed=True)
-        self.assertEqual(exc.exception.code, "send_cancelled")
-        self.assertIn("Updated", self.dialog.call_args.args[0]["body"])
+        self.assertEqual(worker.call_args.args[0]["op"], "send-review")
+        self.assertEqual(worker.call_args.args[0]["local_id"], edit["local_id"])
+        transaction = []
+        send = lambda: desktop.reviewed(self.target["account"], self.target["identity"], "send", args)
+        with self.assertRaises(desktop_review.Ready):
+            desktop_review._phase(transaction, send)
+        self.assertIn("Updated", transaction[0].payload["body"])
         self.smtp.assert_not_called()
-        self.dialog.return_value = True
-        result = self.call("send", **args)
+        transaction[0].answer = {"decision": "send"}
+        result = desktop_review._phase(transaction, send)
+        self.dialog.assert_not_called()
         self.assertEqual(result["outcome"], "smtp_accepted")
         self.assertTrue(result["draft_removed"])
         self.smtp.assert_called_once()

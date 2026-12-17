@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.1 · 2026-12-17
+
+Requests from AI apps that need your approval now open in Baton's **Approvals** window instead of a Mac dialog. To update, open **General & updates → Check for updates**.
+
+- Review sends, moves to Deleted Items or Trash, category deletions, writing-style changes and Sent-mail sharing in one place. Several waiting requests appear as tabs.
+- Edit a draft in **Approvals** before sending. Baton saves your edit, shows the saved version for review again and tells the agent what you changed.
+- Edit a proposed writing style before saving it. The agent is told when you change it.
+- Drafts you send from Baton use the same review.
+- **Settings** now replaces the folder list in the sidebar. **Mail** takes you back. Use Command-1 for mail, Command-2 for Approvals and Command-comma for Settings.
+- The message list shows sender avatars, short dates and a clear unread marker. Agent access and sync choices are easier to compare.
+- AI apps that were already running before you updated can keep using the old dialog. Quit and reopen them, and start new chats, to use Approvals.
+
 ## 1.1.0 · 2026-12-17
 
 **Baton 1.1** brings Outlook, Gmail and Yahoo Mail together in the Mac menu bar, CLI and MCP server.

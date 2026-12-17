@@ -155,31 +155,116 @@ def inline_images(raw, download):
 class Review:
     snapshot: tuple
     payload: dict
+    answer: dict = None
 
 
 class Ready(Exception):
     """Unwind provider and profile scopes before waiting for a person."""
 
 
-def check(client, local, raw, draft, sender, details):
+# Each kind names the only decision that approves it and what a decline reports.
+KINDS = {
+    "send": ("send", "Review declined, expired or closed in Baton. The draft was retained.", "send_cancelled"),
+    "delete": ("approve", "Declined, expired or closed in Baton. Nothing moved.", "delete_cancelled"),
+    "style": ("approve", "Writing style unchanged. Declined, expired or closed in Baton.", "confirmation_declined"),
+    "samples": ("approve", "No samples shared. Declined, expired or closed in Baton.", "confirmation_declined"),
+}
+MAX_REVISIONS = 12
+MAX_ANSWER = 2 * 1024 * 1024
+
+
+def _gate(snapshot, build, *, conflict, code, missing="Open Baton to review this request.",
+          missing_code="desktop_required"):
+    """Phase one records what Baton must show, then unwinds. Phase two continues only if a fresh
+    run reaches the identical snapshot, and returns the person's answer."""
     transaction = _active.get()
     if transaction is None:
-        raise MailError("Open Baton for send approval.", code="send_review_required")
-    snapshot = (profiles.active, client.cache.account, local, sender, raw, draft)
+        raise MailError(missing, code=missing_code)
     if transaction:
         if transaction[0].snapshot != snapshot:
-            raise MailError("Message changed during review. Nothing sent.", code="send_conflict")
-        return True
+            raise MailError(conflict, code=code)
+        return transaction[0].answer
+    transaction.append(Review(snapshot, build()))
+    raise Ready()
+
+
+def check(client, local, raw, draft, sender, details):
     if not draft.get("draft_revision") or not draft.get("body", "").strip():
         raise MailError("Review this draft in Outlook.", code="send_review_required")
-    payload = dict(account=profiles.active, local_id=local, sender=sender, identity=client.cache.account,
-                   intro=draft["body"].partition(compose.SEPARATOR)[0], quote=compose.SEPARATOR in draft["body"],
-                   subject=draft["subject"], body=draft["body"], details=details,
-                   revision=draft["draft_revision"], to=draft.get("to", []),
-                   cc=draft.get("cc", []), bcc=draft.get("bcc", []),
-                   **preview(raw["html"], inline_images(raw, client._download)))
-    transaction.append(Review(snapshot, payload))
-    raise Ready()
+
+    def build():
+        return dict(kind="send", account=profiles.active, local_id=local, sender=sender,
+                    identity=client.cache.account, intro=draft["body"].partition(compose.SEPARATOR)[0],
+                    quote=compose.SEPARATOR in draft["body"], subject=draft["subject"], body=draft["body"],
+                    details=details, revision=draft["draft_revision"], to=draft.get("to", []),
+                    cc=draft.get("cc", []), bcc=draft.get("bcc", []),
+                    **preview(raw["html"], inline_images(raw, client._download)))
+
+    _gate((profiles.active, client.cache.account, local, sender, raw, draft), build,
+          conflict="Message changed during review. Nothing sent.", code="send_conflict",
+          missing="Open Baton for send approval.", missing_code="send_review_required")
+    return True
+
+
+def _label(value):
+    return "".join(c if c.isprintable() else " " for c in (value or ""))[:300]
+
+
+def approve_deletion(review, *, account, provider="Outlook", identity=None):
+    """Show the exact selection, never message bodies. A changed fresh preview stops the move."""
+    def build():
+        if review.get("action") == "delete_category":
+            color = review.get("color") or f"code {review.get('color_code')}"
+            return dict(kind="delete", action="delete_category", account=account, provider=provider,
+                        title="Delete this category?", summary=_label(review.get("warning")),
+                        items=[dict(title=_label(review.get("name")), detail=_label(color), icon="tag")])
+        items = []
+        for row in review["results"]:
+            if row["outcome"] != "would_move":
+                continue
+            if "local_id" in row:
+                items.append(dict(title=_label(row.get("subject")) or "(No subject)", icon="envelope",
+                                  detail=f"{_label(row.get('sender'))} · {_label(row.get('previous_path'))}"))
+            else:
+                total = row["total_count"] if row["total_count"] is not None else "unknown"
+                items.append(dict(title=_label(row.get("previous_path")), icon="folder",
+                                  detail=f"{row['subfolders']} subfolders · {total} messages"))
+        count, folders = review["affected_messages"], review["affected_folders"]
+        trash = "Deleted Items" if provider == "Outlook" else "Trash"
+        parts = [f"{folders} folder{'s' if folders != 1 else ''}"] if folders else []
+        parts.append(f"{count} message{'s' if count != 1 else ''}" if count is not None
+                     else "an unknown number of messages")
+        summary = f"{' and '.join(parts)} will move to {trash}. Nothing is permanently deleted."
+        if folders:
+            summary += " Everything inside the selected folders moves with them."
+        return dict(kind="delete", action=review.get("action", "delete"), account=account, provider=provider,
+                    title=f"Move to {trash}?", summary=summary, items=items[:200], more=max(0, len(items) - 200))
+
+    _gate((profiles.active, account, identity, provider, json.dumps(review, sort_keys=True, default=str)), build,
+          conflict="Selection changed during review. Nothing moved.", code="delete_conflict")
+    return True
+
+
+def approve_samples(account, review, *, identity=None):
+    _gate((profiles.active, account, identity, review),
+          lambda: dict(kind="samples", account=account, title="Share redacted Sent excerpts?", summary=review),
+          conflict="The sample changed during review. Nothing shared.", code="confirmation_declined")
+    return True
+
+
+def approve_style(account, previous, proposed, changes, *, identity=None):
+    """Return the fields the person approved, possibly edited in Baton. The caller validates them."""
+    answer = _gate(
+        (profiles.active, account, identity, json.dumps(previous, sort_keys=True), json.dumps(proposed, sort_keys=True)),
+        lambda: dict(kind="style", account=account, action="save" if proposed else "clear",
+                     proposed=proposed or {}, changed=sorted(changes), replaces=bool(previous)),
+        conflict="Writing style changed during review. Nothing saved.", code="style_changed")
+    edited = answer.get("edited") if proposed else None
+    if edited is None:
+        return proposed
+    if not isinstance(edited, dict) or set(edited) != set(proposed):
+        raise MailError("Baton returned incomplete writing style fields. Nothing saved.", code="invalid_style")
+    return edited
 
 
 def _phase(transaction, call):
@@ -190,18 +275,38 @@ def _phase(transaction, call):
         _active.reset(token)
 
 
-async def dispatch(call, limiter, queue, host):
-    transaction = []
-    try:
-        await anyio.to_thread.run_sync(_phase, transaction, call, limiter=limiter)
-    except Ready:
-        pass
-    if not transaction or not await queue.ask(transaction[0].payload, host):
-        raise MailError("Review declined, expired or closed. The draft was retained.", code="send_cancelled")
-    # Reopen the selected mailbox. Permissions, revision, recipients, files,
-    # parent and the ordinary fresh pre-submit readback are all checked again.
-    await anyio.lowlevel.checkpoint()
-    return await anyio.to_thread.run_sync(_phase, transaction, call, limiter=limiter)
+async def dispatch(call, limiter, queue, host, revise=None, reviewed=None):
+    """Run a call. When it needs a person, unwind, ask Baton, then rerun it against fresh state.
+
+    A send may come back revised: `revise` saves the person's edit as the same draft and returns
+    the call for the new revision, which is reviewed again before anything is sent."""
+    for edits in range(MAX_REVISIONS + 1):
+        transaction = []
+        try:
+            return await anyio.to_thread.run_sync(_phase, transaction, call, limiter=limiter)
+        except Ready:
+            pass
+        review = transaction[0]
+        kind = review.payload["kind"]
+        approve, declined, code = KINDS[kind]
+        if reviewed is not None:
+            reviewed.append(review.payload)
+        answer = await queue.request(dict(review.payload, edits=edits), host)
+        decision = answer.get("decision") if answer else None
+        if decision == "revise" and kind == "send" and revise is not None:
+            if edits == MAX_REVISIONS:
+                raise MailError("Too many edits in one review. The last edit was not saved. Nothing sent.",
+                                code="send_cancelled")
+            call = await revise(review.payload, answer)
+            continue
+        if decision != approve:
+            raise MailError(declined, code=code)
+        review.answer = answer
+        # Reopen the selected mailbox. Permissions, revision, recipients, files,
+        # parent and the ordinary fresh pre-submit readback are all checked again.
+        await anyio.lowlevel.checkpoint()
+        return await anyio.to_thread.run_sync(_phase, transaction, call, limiter=limiter)
+    raise AssertionError("unreachable: the last pass refuses further edits")
 
 
 def _verify_app(sock):
@@ -238,19 +343,21 @@ class Queue:
             writer.write(service.packet(dict(event="ready")))
             await writer.drain()
             while line := await reader.readline():
-                if len(line) > 256:
+                if len(line) > MAX_ANSWER:
                     break
                 answer = json.loads(line)
+                if not isinstance(answer, dict) or not isinstance(answer.get("decision"), str):
+                    break
                 record = self.pending.get(answer.get("id"))
                 if record:
                     future, deadline = record
                     if not future.done():
-                        future.set_result(answer.get("decision") == "send" and time.monotonic() < deadline)
+                        future.set_result(answer if time.monotonic() < deadline else None)
         finally:
             self.writer = None
             for future, _ in self.pending.values():
                 if not future.done():
-                    future.set_result(False)
+                    future.set_result(None)
 
     def settings(self, page, account):
         if self.writer is None or self.writer.is_closing():
@@ -258,9 +365,14 @@ class Queue:
         self.writer.write(service.packet(dict(event="settings", page=page, account=account)))
 
     async def ask(self, payload, host):
+        answer = await self.request(payload, host)
+        return bool(answer) and answer.get("decision") == "send"
+
+    async def request(self, payload, host):
+        """Return the person's answer, or None when declined by timeout or disconnect."""
         writer = self.writer
         if writer is None or writer.is_closing() or len(self.pending) >= 10:
-            raise MailError("Open Baton and check Approvals. Nothing sent.", code="send_review_required")
+            raise MailError("Open Baton and check Approvals. Nothing changed.", code="send_review_required")
         key = uuid4().hex
         future = asyncio.get_running_loop().create_future()
         deadline = time.monotonic() + TIMEOUT
@@ -274,7 +386,7 @@ class Queue:
             await asyncio.wait_for(writer.drain(), 3)
             return await asyncio.wait_for(future, max(0, deadline-time.monotonic()))
         except (OSError, asyncio.TimeoutError):
-            return False
+            return None
         finally:
             self.pending.pop(key, None)
             if self.writer is writer and not writer.is_closing():

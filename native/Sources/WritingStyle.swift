@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct WritingProfile: Equatable {
+struct WritingProfile: Equatable {
     static let guideLimit = 65_536
     static let summaryLimit = 500
     var enabled: Bool

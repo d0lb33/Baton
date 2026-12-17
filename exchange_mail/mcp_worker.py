@@ -7,10 +7,12 @@ import stat
 from types import SimpleNamespace
 import uuid
 
+from functools import partial
+
 import anyio
 from mcp.server.stdio import stdio_server
 
-from . import desktop_review, __version__, mcp_server, read_pool, service, updates
+from . import MailError, desktop_review, __version__, mcp_server, read_pool, service, updates
 from .installation import LauncherWatch
 from .mcp_relay import LIMIT
 
@@ -94,6 +96,9 @@ class Worker:
                 writer.write(service.packet(self.status()))
                 await writer.drain()
                 return
+            if op == "send-review":
+                await self.send_review(data, writer)
+                return
             if op != "connect" or self.action:
                 return
             args = data.get("args")
@@ -124,6 +129,41 @@ class Worker:
         finally:
             self.clients.discard(conn)
             writer.close()
+
+    async def send_review(self, data, writer):
+        """A send started in Baton's Drafts. Only a decision in Approvals sends it."""
+        from . import desktop
+        try:
+            if self.action:
+                raise MailError("Baton's mail service is restarting. Nothing sent.", code="service_unavailable")
+            label, identity, revision = data.get("account"), data.get("identity"), data.get("revision")
+            target = dict(local_id=data.get("local_id"), revision=revision)
+            if (not all(isinstance(v, str) and v for v in (label, identity, revision))
+                    or type(target["local_id"]) is not int or target["local_id"] < 1):
+                raise MailError("Select a saved draft.", code="invalid_arguments")
+
+            async def revise(payload, answer):
+                subject, body = answer.get("subject"), answer.get("body")
+                if not isinstance(subject, str) or not isinstance(body, str):
+                    raise MailError("Baton returned an incomplete edit. Nothing sent.", code="send_cancelled")
+                if len(subject) > 1024 or len(body) > 250000:
+                    raise MailError("The edit is too long to save. Nothing sent.", code="send_cancelled")
+                saved = await anyio.to_thread.run_sync(desktop.reviewed, label, identity, "edit", dict(
+                    local_id=payload["local_id"], revision=payload["revision"], expected_subject=payload["subject"],
+                    subject=subject, body=body, quote=payload["quote"] is True), limiter=self.limiter)
+                target.update(local_id=saved["local_id"], revision=saved["draft_revision"])
+                return partial(desktop.reviewed, label, identity, "send", dict(target))
+
+            result = await desktop_review.dispatch(partial(desktop.reviewed, label, identity, "send", dict(target)),
+                                                   self.limiter, self.reviews, "Baton", revise=revise)
+            reply = dict(result=result)
+        except MailError as exc:
+            reply = dict(error=exc.as_dict())
+        except Exception:
+            reply = dict(error=dict(error="send_uncertain",
+                                    message="Could not confirm the send. Check Sent Items before trying again."))
+        writer.write(service.packet(reply))
+        await writer.drain()
 
     async def serve(self):
         watch = LauncherWatch(service.COMMAND[0])

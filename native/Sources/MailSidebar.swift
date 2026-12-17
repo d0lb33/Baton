@@ -40,6 +40,10 @@ struct MailSidebar: View {
     var directories:[MailFolder] {
         m.mailFolders.compactMap(MailFolder.init).filter { filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter) }
     }
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+    @AppStorage("settingsPage") private var lastSettings = Page.accounts.rawValue
+    /// Settings pages replace the folder list, like System Settings, instead of hiding behind a menu.
+    private var settingsMode: Bool { ![Page.mail, .reviews].contains(m.page) }
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack(spacing:9) {
@@ -48,6 +52,65 @@ struct MailSidebar: View {
                 if let provider = m.imapProvider { Text(provider.name).font(.caption).foregroundStyle(.secondary) }
             }
                 .padding(.horizontal,9).padding(.bottom,6)
+            ZStack(alignment:.top) {
+                if settingsMode {
+                    settingsList.transition(.asymmetric(insertion:.move(edge:.trailing).combined(with:.opacity),
+                                                        removal:.move(edge:.trailing).combined(with:.opacity)))
+                } else {
+                    mailList.transition(.asymmetric(insertion:.move(edge:.leading).combined(with:.opacity),
+                                                    removal:.move(edge:.leading).combined(with:.opacity)))
+                }
+            }.frame(maxHeight:.infinity,alignment:.top).clipped()
+            Divider()
+            nav("Approvals","checkmark.shield",m.page == .reviews,m.reviews.count) { m.show(.reviews) }
+            if !settingsMode {
+                Button { m.show(Page(rawValue:lastSettings).flatMap { m.supports($0) ? $0 : nil } ?? .accounts) } label: {
+                    HStack(spacing:9) {
+                        Image(systemName:"gearshape").frame(width:18).foregroundStyle(Color.tide)
+                        Text("Settings")
+                        Spacer()
+                        if m.update.flag("available") { StatusPill("Update", tint:.orange) }
+                    }.padding(.horizontal,8).frame(height:32).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Accounts, access, sync and updates (⌘,)")
+            }
+            Divider()
+            Identity()
+        }.padding(.horizontal,12).padding(.top,40).padding(.bottom,14)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .animation(systemReduced || m.motionPaused ? nil : .snappy(duration:0.3), value:settingsMode)
+            .onChange(of:m.page) { if settingsMode { lastSettings = m.page.rawValue } }
+            .task(id:m.label + m.refreshID.uuidString) {
+                if !m.identity.isEmpty { await load(false) }
+            }
+            .onChange(of:m.label) { filter = "" }
+            .task(id:m.identity) {
+                m.colors = [:]; colorsAccount = ""
+                guard !m.identity.isEmpty, !m.isIMAP else { return }
+                if let response = try? await Bridge.request("category-colors",m.target), !Task.isCancelled {
+                    m.colors = response.row("colors")
+                }
+            }
+    }
+    private var settingsList: some View {
+        VStack(alignment:.leading,spacing:2) {
+            Button { m.openFolder(m.mailFolder) } label: {
+                Label("Mail",systemImage:"chevron.left").font(.callout.weight(.medium)).foregroundStyle(Color.tide)
+                    .padding(.horizontal,8).frame(height:28).contentShape(Rectangle())
+            }.buttonStyle(.plain).keyboardShortcut("[", modifiers:.command).help("Back to mail")
+            Text("SETTINGS").font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal,9).padding(.top,8).padding(.bottom,4)
+            ForEach(Page.allCases.filter { ![.mail, .reviews].contains($0) && m.supports($0) }, id:\.self) { page in
+                nav(page.rawValue, page.icon, m.page == page, 0) { m.show(page) }
+                    .overlay(alignment:.trailing) {
+                        if page == .updates && m.update.flag("available") {
+                            Circle().fill(.orange).frame(width:7,height:7).padding(.trailing,12)
+                        }
+                    }
+            }
+            Spacer(minLength:0)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+    }
+    @ViewBuilder private var mailList: some View {
+        VStack(alignment:.leading,spacing:10) {
             if !m.identity.isEmpty {
                 VStack(spacing:2) {
                     mailbox("inbox","Inbox","tray",m.report.int("unread"))
@@ -63,7 +126,7 @@ struct MailSidebar: View {
                     if refreshing { ProgressView().controlSize(.small) }
                     else {
                         Button { Task { await load(true) } } label: { Image(systemName:"arrow.triangle.2.circlepath") }
-                            .buttonStyle(.plain).help("Refresh folders from the server")
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Refresh folders from the server")
                     }
                 }.padding(.horizontal,9)
                 HStack {
@@ -84,37 +147,15 @@ struct MailSidebar: View {
                         }
                     }
                 }.frame(maxHeight:.infinity)
-            } else { Spacer() }
-            Divider()
-            nav("Approvals","checkmark.shield",m.page == .reviews,m.reviews.count) { m.show(.reviews) }
-            Menu {
-                ForEach(Page.allCases.filter { $0 != .mail && $0 != .reviews && m.supports($0) },id:\.self) { page in
-                    Button { m.show(page) } label: { Label(page.rawValue,systemImage:page.icon) }
-                }
-            } label: {
-                HStack {
-                    Image(systemName:"gearshape").frame(width:18)
-                    Text([Page.reviews,.mail].contains(m.page) ? "Settings" : m.page.rawValue).lineLimit(1)
-                    Spacer()
-                    if m.update.flag("available") { Circle().fill(.orange).frame(width:7,height:7) }
-                    Image(systemName:"chevron.up.chevron.down").font(.caption2)
-                }.padding(.horizontal,9).frame(height:28).contentShape(Rectangle())
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden)
-            Divider()
-            Identity().padding(.horizontal,4)
-        }.padding(.horizontal,12).padding(.top,40).padding(.bottom,16)
-            .frame(maxWidth:.infinity,maxHeight:.infinity)
-            .task(id:m.label + m.refreshID.uuidString) {
-                if !m.identity.isEmpty { await load(false) }
+            } else {
+                VStack(alignment:.leading,spacing:8) {
+                    Text("No mailbox connected").font(.callout.weight(.medium))
+                    Text("Connect Outlook, Gmail or Yahoo to browse mail here.").font(.caption).foregroundStyle(.secondary)
+                    Button("Connect a mailbox…") { m.step = 0; m.setup = true }.controlSize(.small)
+                }.padding(9)
+                Spacer()
             }
-            .onChange(of:m.label) { filter = "" }
-            .task(id:m.identity) {
-                m.colors = [:]; colorsAccount = ""
-                guard !m.identity.isEmpty, !m.isIMAP else { return }
-                if let response = try? await Bridge.request("category-colors",m.target), !Task.isCancelled {
-                    m.colors = response.row("colors")
-                }
-            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
     }
     func mailbox(_ key:String, _ title:String, _ icon:String, _ count:Int = 0, depth:Int = 0) -> some View {
         nav(title,icon,m.page == .mail && (key == m.mailFolder || key == "inbox" && m.mailFolder == "unread"),count,depth) {

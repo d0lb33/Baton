@@ -4,7 +4,7 @@ Manage Outlook, Gmail and Yahoo Mail from the menu bar, Claude or Codex.
 Baton keeps a searchable local cache, lets you set access per mailbox and
 asks you to review each outgoing message before sending.
 
-**[Download Baton 1.1 for Apple silicon](https://github.com/d0lb33/Baton/releases/download/v1.1.0/ExchangeMail-1.1.0-arm64.zip)** · [Release notes](https://github.com/d0lb33/Baton/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
+**[Download Baton 1.1 for Apple silicon](https://github.com/d0lb33/Baton/releases/download/v1.1.1/ExchangeMail-1.1.1-arm64.zip)** · [Release notes](https://github.com/d0lb33/Baton/releases/latest) · [Mac guide](native/README.md) · [CLI](#install-the-cli)
 
 **Upgrading from Exchange Mail?** Stay on **Stable**. Open **General & updates → Check for updates → Update and reopen**.
 Your mailboxes and agent connections carry over. Baton keeps the existing
@@ -103,7 +103,9 @@ using Baton’s analyze_writing_style. Show me the guide before saving.”
    up to 24 distinct excerpts (1,200 characters each, 18,000 total).
    Coverage depends on available search results and verified sender details.
 3. Review the agent's summary, examples and proposed guide. Ask for edits.
-   Approve saving separately. Repeat the process when your style changes.
+   Approve saving separately. In the Baton app you can edit the guide in
+   **Approvals** before saving, and the agent is told what changed. Repeat
+   the process when your style changes.
    Your connected agent does the analysis. Baton needs no separate AI key.
 
 **Privacy** · Baton checks your sender address and the Sent folder, strips
@@ -588,8 +590,10 @@ preview, repeat the selection with `"preview":false` and, when intended,
 for the selection through the host form or Mac fallback. Declining, timing
 out or lacking a confirmation method prevents the move. A tool argument
 cannot answer the prompt. Hosts can automate form responses. Choose
-`--confirmation macos` on a Mac for an independent dialog. The existing
-general-purpose move tools retain their own write permissions.
+`--confirmation macos` on a Mac for an independent dialog. Baton app
+connections (`--confirmation desktop`) show the selection in the
+[Approvals window](native/README.md#requests-from-ai-apps) instead. The
+existing general-purpose move tools retain their own write permissions.
 
 For a search-based cleanup, collect and deduplicate explicit IDs before
 moving anything. Moving results while paging can change the next page.

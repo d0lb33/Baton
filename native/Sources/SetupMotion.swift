@@ -130,16 +130,20 @@ struct LetterScene: View {
     let step: Int
     let pointer: SetupPointer
     let reduced: Bool
+    var icon: String? = nil
+    /// Rest without a jump: time resumes where it stopped.
+    var frozen = false
     @Environment(\.controlActiveState) private var active
     @State private var start = Date()
     @State private var changed = Date()
+    @State private var pausedAt: Date?
     private let icons = ["at","lock.shield.fill","signature","arrow.triangle.2.circlepath","puzzlepiece.extension.fill","checkmark"]
 
     private var paused: Bool {
         #if DEBUG
         if CommandLine.arguments.contains("--snapshot") { return reduced }
         #endif
-        return reduced || active == .inactive
+        return reduced || frozen || active == .inactive
     }
 
     var body: some View {
@@ -171,6 +175,14 @@ struct LetterScene: View {
             }
         }
         .onChange(of:step) { changed = Date() }
+        .onChange(of:paused) {
+            if paused { pausedAt = Date() }
+            else if let pausedAt {
+                let gap = Date().timeIntervalSince(pausedAt)
+                start += gap; changed += gap
+                self.pausedAt = nil
+            }
+        }
     }
 
     // Orthographic projection around the envelope's center. This also
@@ -196,7 +208,7 @@ struct LetterScene: View {
                 .frame(width:132,height:60).offset(y:-9)
             pocket.fill(Color(red:0.02,green:0.36,blue:0.44)).frame(width:132,height:84).offset(y:55)
             VStack(spacing:9) {
-                Image(systemName:icons[step]).font(.system(size:29,weight:.semibold))
+                Image(systemName:icon ?? icons[step]).font(.system(size:29,weight:.semibold))
                     .foregroundStyle(Color.sea).frame(height:32)
                 Capsule().fill(Color.tide.opacity(0.32)).frame(width:64,height:4)
                 Capsule().fill(Color.tide.opacity(0.18)).frame(width:40,height:4)

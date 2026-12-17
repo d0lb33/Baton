@@ -151,8 +151,8 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["sender"], "school@example.org")
             self.assertEqual(profiles.active, profiles.DEFAULT)
             managed.share("school", identity, [], "read", False, False)
-            return True
-        reviews.ask = revoke
+            return {"decision": "send"}
+        reviews.request = revoke
         async with connected(create_server(bridge, reviews=reviews)) as client:
             request = await client.call_tool("manage_permissions", {"account": "school"})
             self.assertEqual(request.structuredContent["result"]["status"], "awaiting_user")
