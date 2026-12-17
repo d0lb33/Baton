@@ -1,0 +1,215 @@
+"""The Mac bridge is exercised without a real account, Keychain, network, or agent config."""
+import asyncio
+import base64
+from hashlib import sha256
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch, Mock
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from exchange_mail import MailError, desktop, desktop_review as reviews, desktop_update as updates
+from exchange_mail import agents, auth, managed, sync_settings
+from exchange_mail.cache import connect
+from test_history import Fixture
+
+
+class LocalMail(Fixture):
+    def setUp(self):
+        super().setUp()
+        for guard in (patch.object(desktop, "connect", lambda: connect(self.root)),
+                      patch.object(managed, "current", return_value=(self.cache.account, "user@example.org")),
+                      patch.object(auth, "STATE", self.root)):
+            guard.start()
+            self.addCleanup(guard.stop)
+        self.target = dict(account="work", identity=self.cache.account)
+
+    def test_browse_query_page_attachment_and_no_mark(self):
+        for i in range(51):
+            local = self.add(str(i), body="test", folder="inbox")
+        with self.db:
+            self.cache._save_file(local, "file", b"Hello")
+        query = dict(self.target, op="search", folder="all", query="", offset=0)
+        first = desktop.dispatch(query)
+        self.assertEqual(len(first["messages"]), 50)
+        self.assertTrue(first["more"])
+        second = desktop.dispatch(dict(query, offset=50))
+        self.assertEqual(len(second["messages"]), 1)
+        self.assertFalse(second["more"])
+        self.assertEqual(desktop.dispatch(dict(query, query="subject:invoice"))["messages"], first["messages"])
+        self.assertEqual(desktop.dispatch(dict(self.target, op="read", local_id=local))["body"], "test")
+        result = desktop.dispatch(dict(self.target, op="file", local_id=local, file="file"))
+        self.assertEqual(base64.b64decode(result["bytes"]), b"Hello")
+        self.assertFalse(self.cache.read(local)["is_read"])
+        with self.assertRaises(MailError):
+            desktop.dispatch(dict(query, identity="other"))
+
+    def test_login_uses_existing_device_flow_and_protects_default(self):
+        with patch.object(auth, "SESSION", self.root / "session.json"), patch.object(auth, "login") as login:
+            desktop.dispatch(dict(op="login", account="work", client_id="configured", device=True))
+            login.assert_called_once_with("configured", None, device=True)
+            auth.SESSION.touch()
+            with patch.object(managed, "current", side_effect=[("previous", None), ("new", None)]):
+                with self.assertRaisesRegex(MailError, "different mailbox"):
+                    desktop.dispatch(dict(op="login", account="default", reconnect=True, device=True))
+            self.assertEqual(managed.settings()["default"]["identity"], "previous")
+
+    def test_status_counts_are_scoped_to_cached_inbox(self):
+        self.add("first")
+        self.add("second", is_read=True)
+        with patch.object(sync_settings, "status", return_value={}):
+            result = desktop.dispatch(dict(self.target, op="status"))
+        self.assertEqual(result, dict(inbox=2, unread=1))
+
+    def test_signatures_independent_and_preview(self):
+        entry = dict(markdown="**Jane**\n[Example](https://example.org)")
+        preview = desktop.dispatch(dict(op="preview", entry=entry))
+        self.assertIn("Jane", preview["html"])
+        desktop.dispatch(dict(self.target, op="signature", slot="both", entry=entry))
+        desktop.dispatch(dict(self.target, op="signature", slot="reply", entry={"markdown":"J."}))
+        saved = desktop.dispatch(dict(self.target, op="signatures"))
+        self.assertEqual(saved["new"], entry)
+        self.assertEqual(saved["reply"]["markdown"], "J.")
+
+    def test_permissions_and_disconnect(self):
+        args = dict(self.target, op="permissions", aliases=["School"], access="read", downloads=False,
+                    previous={}, send=True)
+        with self.assertRaises(MailError):
+            desktop.dispatch(args)
+        desktop.dispatch(dict(args, send=False))
+        self.assertEqual(managed.settings()["work"]["aliases"], ["school"])
+        with self.assertRaises(MailError):
+            desktop.dispatch(dict(args, access="writes"))
+        desktop.dispatch(dict(self.target, op="disconnect"))
+        self.assertIsNone(managed.settings()["work"])
+
+    def test_sync_preferences_pause_and_resume(self):
+        config = desktop.configure(dict(mode="extended", days=0, folders=["Inbox","Archive","archive"], attachments=True))
+        self.assertEqual(config["folders"], ["inbox","Archive"])
+        self.assertIsNone(config["days"])
+        current = dict(config, identity=self.cache.account)
+        with patch.object(sync_settings, "settings", side_effect=[current,{},{}]), patch.object(sync_settings, "apply") as apply:
+            desktop.dispatch(dict(self.target, op="pause"))
+            apply.assert_called_with(self.cache.account, {})
+            with patch.object(managed, "current", return_value=("other",None)), self.assertRaises(MailError):
+                desktop.dispatch(dict(self.target, op="resume", identity="other"))
+            desktop.dispatch(dict(self.target, op="resume"))
+            apply.assert_called_with(self.cache.account, current)
+
+    def test_registration_does_not_replace_stable(self):
+        path = self.root / "config.toml"
+        stable = '[mcp_servers.outlook]\ncommand = "stable"\n'
+        path.write_text(stable)
+        with patch.object(agents, "_paths", return_value={"codex":path}), patch.object(agents, "_detected", return_value=[]), \
+                patch.object(agents, "desktop_bin", return_value=self.root / "bin"):
+            for _ in range(2):
+                result = desktop.dispatch(dict(op="register", hosts=["codex"]))
+                self.assertEqual(result["hosts"][0]["status"], "registered")
+        self.assertTrue(path.read_text().startswith(stable))
+        self.assertEqual(path.read_text().count("outlook-beta"), 1)
+        self.assertIn('"--confirmation", "desktop"', path.read_text())
+
+
+class ReviewTests(unittest.IsolatedAsyncioTestCase):
+    def test_passive_preview_preserves_color_and_cid_only(self):
+        image = reviews.data_uri(b"\x89PNG\r\n\x1a\nabc")
+        preview = reviews.preview('<script>bad()</script><div style="color:red;background:url(https://bad)">OK'
+                                  '<img src="cid:abc"><img src="https://evil"><a href="file:///etc">Hi</a></div>', {"abc":image})
+        self.assertIn(image, preview["html"])
+        self.assertIn("color", preview["html"])
+        for bad in ("bad", "file:", "evil", "script", "https:", "href"):
+            self.assertNotIn(bad, preview["html"])
+        self.assertEqual(preview["blocked"], 1)
+
+    async def test_disconnect_replay_and_deadline(self):
+        queue = reviews.Queue()
+        with self.assertRaises(MailError):
+            await queue.ask({}, "host")
+        reader = asyncio.StreamReader()
+        writer = Mock()
+        writer.is_closing.return_value = False
+        writer.drain = lambda: asyncio.sleep(0)
+        with patch.object(reviews, "_verify_app"):
+            task = asyncio.create_task(queue.listen(reader, writer))
+            await asyncio.sleep(0)
+            first = asyncio.create_task(queue.ask({}, "host"))
+            await asyncio.sleep(0)
+            key = next(iter(queue.pending))
+            yes = json.dumps(dict(id=key, decision="send")).encode() + b"\n"
+            reader.feed_data(yes)
+            self.assertTrue(await first)
+            with patch.object(reviews, "TIMEOUT", .01):
+                second = asyncio.create_task(queue.ask({}, "host"))
+                await asyncio.sleep(0)
+                reader.feed_data(yes)
+                self.assertFalse(await second)
+            third = asyncio.create_task(queue.ask({}, "host"))
+            await asyncio.sleep(0)
+            reader.feed_eof()
+            self.assertFalse(await third)
+            await task
+            self.assertFalse(queue.pending)
+
+
+class BetaUpdates(unittest.TestCase):
+    def setUp(self):
+        self.signer = Ed25519PrivateKey.generate()
+        self.key = self.signer.public_key().public_bytes_raw()
+        self.payload = dict(version="1.0.0b2", notes="", channel=updates.CHANNEL, sha256=sha256(b"zip").hexdigest())
+
+    def manifest(self, **fields):
+        payload = dict(self.payload, **fields)
+        return json.dumps(dict(payload=payload, signature=base64.b64encode(
+            self.signer.sign(updates.canonical(payload))).decode())).encode()
+
+    def test_prerelease_order_and_stable_checker(self):
+        from scripts.bump_version import order
+        from exchange_mail import updates as stable
+        self.assertLess(order("1.0.0b9"), order("1.0.0b10"))
+        self.assertLess(order("1.0.0b10"), order("1.0.0"))
+        with patch.object(stable, "__version__", "1.0.0b1"):
+            self.assertEqual(stable.check()["status"], "disabled")
+
+    def test_authenticate_version_hash_channel_and_key(self):
+        self.assertEqual(updates.verify(self.manifest(), self.key), self.payload)
+        with self.assertRaises(InvalidSignature):
+            updates.verify(self.manifest().replace(b"b2", b"b9"), self.key)
+        with self.assertRaises(InvalidSignature):
+            updates.verify(self.manifest(), bytes(32))
+        for change in (dict(channel="stable"),dict(version="1.0.0"),dict(version="1.1.0b1")):
+            with self.assertRaises(ValueError):
+                updates.verify(self.manifest(**change), self.key)
+        with self.assertRaises(ValueError):
+            updates.stage(Path("/fake"), self.manifest(), b"diff", self.payload, self.key)
+
+    def test_no_downgrade_or_race(self):
+        with patch.object(updates, "layout", return_value=(Path("/fake"), self.key)), \
+                patch.object(updates, "__version__", "1.0.0b2"), patch.object(updates, "fetch") as fetch:
+            for version in ("1.0.0b1", "1.0.0b2"):
+                fetch.return_value = self.manifest(version=version)
+                self.assertFalse(updates.run(dict(op="check-update"))["available"])
+            fetch.return_value = self.manifest(version="1.0.0b3")
+            self.assertTrue(updates.run(dict(op="check-update"))["available"])
+            with self.assertRaises(MailError):
+                updates.run(dict(op="install-update", expected="1.0.0b4"))
+
+    @unittest.skipUnless(sys.platform == "darwin", "Atomic Mac bundle exchange")
+    def test_failed_launch_rolls_back(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root / "staging"
+            folder.mkdir()
+            (folder / "manifest.json").write_bytes(self.manifest())
+            (folder / "update.zip").write_bytes(b"zip")
+            app = root / updates.NAME
+            app.write_bytes(b"old")
+            def extract(path, *unused):
+                (path / updates.NAME).write_bytes(b"new")
+            with patch.object(updates, "__version__", "1.0.0b1"), patch.object(updates, "unpack", extract), \
+                    patch.object(updates, "test"), patch.object(updates, "reopen", side_effect=OSError), self.assertRaises(OSError):
+                updates.install(app, folder, self.key)
+            self.assertEqual(app.read_bytes(), b"old")

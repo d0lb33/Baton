@@ -6,6 +6,45 @@ The [d0lb33/mail tap](https://github.com/d0lb33/homebrew-mail)
 contains only the formula, license and installation notes. Homebrew uses
 Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or newer.
 
+## Desktop beta
+
+The Mac app uses an independent channel. Never publish a beta to the stable
+tap or mark a beta as GitHub Latest. The formula builder refuses prereleases.
+Use an Apple silicon Mac, Xcode, uv and a clean reviewed checkout. To prepare
+a later beta, run `.venv/bin/python scripts/bump_version.py 1.0.0b4` with the
+next unused number, then sync the locked environment.
+
+```sh
+uv sync --all-packages --locked
+EXCHANGE_MAIL_TEST_LAUNCHD=1 .venv/bin/python -m unittest discover -s tests -q
+.venv/bin/python -m scripts.check_hx_map
+.venv/bin/python -m scripts.build_beta --notes "Short release notes"
+.venv/bin/python -m scripts.test_beta
+git diff --check
+```
+
+The builder uses a relocatable uv-managed CPython 3.13.12 and hash-locked
+dependencies. It generates the app, DMG, update ZIP and signed manifest in
+`dist/beta`. The test installs that ZIP over a disposable placeholder, checks
+the private review channel and a fresh MCP catalog with no real account.
+The release is ad hoc signed locally. Apple distribution signing and
+notarization are pending.
+
+**Keep the publisher key private.** The first build creates a mode-0600 Ed25519
+key at `dist/.beta-signing/publisher.ed25519`. Back it up securely before
+cleaning dist or distributing builds. Restore the same key on future builders.
+Only the public key goes in the app. A different key requires a manual reinstall.
+Do not upload the dist directory, credentials, fixture directories or key.
+
+For an explicitly authorized release, upload only the versioned DMG and ZIP
+to the GitHub **prerelease** tag `v1.0.0bN` on `d0lb33/exchange-mail-mcp`.
+Download the ZIP again and compare its SHA-256 to the manifest. Then publish
+only `manifest.json` on the separate, persistent `desktop-beta` prerelease.
+This last asset activates the update for opted-in users. Keep both releases
+out of Latest. Never replace an already released ZIP. To fix a bad release,
+increment the beta number and publish a corrected build. The updater rejects
+downgrades and changes to the expected version during an install.
+
 ## Prepare a release
 
 1. Start from a clean, reviewed checkout. Use a patch for compatible fixes,

@@ -571,6 +571,36 @@ class MailMCP(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("1.62", self.peer.operations)
             self.assertEqual(self.peer.operations.count("0.34"), 1)
 
+    async def test_native_approval_reopens_session_and_checks_again_before_one_send(self):
+        import anyio
+        recipient = "colleague@example.org"
+        self.peer.own_addresses = ("me@example.org",)
+        saved = test_hx_writes.WriteTests.recipient_copy(destinations=(recipient,))
+        changed = test_hx_writes.WriteTests.recipient_copy(destinations=("other@example.org",))
+        sent = test_hx_writes.WriteTests.recipient_copy(sent=True, destinations=(recipient,))
+        self.peer.initial = [saved]
+        args = dict(local_id=1, expected_revision=hx.messages(saved)[0]["draft_revision"])
+        limiter = anyio.CapacityLimiter(1)
+        reviews = Mock()
+        async def approve(payload, host):
+            self.assertEqual(limiter.borrowed_tokens, 0)
+            self.assertEqual(self.peer.opened, self.peer.closed)
+            self.assertEqual(payload["to"], [recipient])
+            self.assertIn("Body", payload["html"])
+            self.assertEqual(payload["revision"], args["expected_revision"])
+            return True
+        reviews.ask = approve
+        bridge = MailBridge(provider="fixture", access="drafts", allow_send=True, confirmation="desktop")
+        async with connected(create_server(bridge, limiter=limiter, reviews=reviews)) as client:
+            self.peer.replies = [saved, changed]
+            await self.call(client, "send_draft", args, "send_conflict")
+            self.assertNotIn("1.62", self.peer.operations)
+            self.peer.replies = [saved, saved, saved, hx.HEADER + element(1, 62, b""), sent, saved]
+            result = await self.call(client, "send_draft", args)
+            self.assertEqual(result["result"]["outcome"], "sent_copy_confirmed")
+            await self.call(client, "send_draft", args, "send_already_attempted")
+            self.assertEqual(self.peer.operations.count("1.62"), 1)
+
     async def test_send_saved_reply_reviews_exact_audience_quoted_links_and_files(self):
         from test_hx import binary
         from test_hx_writes import number

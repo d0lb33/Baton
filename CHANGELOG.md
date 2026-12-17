@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0 Beta 3 · 2026-12-17 · public prerelease
+
+- Click the menu bar counts to open unread Inbox mail or drafts in the cache.
+  Browse and search shortcuts open all cached folders.
+- The menu now has a pointer-responsive paper plane, animated counts and sync
+  activity. The envelope moves briefly for new approval requests. Setup and
+  the menu share a motion toggle and respect macOS Reduce Motion.
+
+## 1.0 Beta 2 · 2026-12-17 · local preview
+
+- Setup now responds to pointer movement with layered parallax, a floating
+  envelope and an orbiting paper plane. Each step has its own illustration,
+  animated progress marker and staggered entrance.
+- Pause the animation from the sidebar or use macOS Reduce Motion. The
+  illustration stops updating when the window is inactive.
+
+## 1.0 Beta 1 · 2026-12-17 · local preview
+
+- New Apple silicon menu bar app with guided sign-in, account access, signature
+  previews, background sync settings and optional MCP registration.
+- Browse and search cached mail, open messages without marking them read,
+  fetch formatted copies and preview or save attachments.
+- Review a saved draft with rich text and embedded images. Approve once, decline
+  or edit. The worker rechecks the mailbox and draft after approval, and other
+  chats can keep working during review.
+- Optional verified 1.0 beta updates. The stable Homebrew channel stays separate.
+
 ## 0.8.0 · 2026-12-16
 
 Upgrade with `brew update && brew upgrade d0lb33/mail/exchange-mail`.

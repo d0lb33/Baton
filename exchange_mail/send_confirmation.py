@@ -118,13 +118,18 @@ def saved_details(raw, draft):
     return "\n".join(lines)
 
 
-def approve(*, sender, to, subject, body, context=None, inline_logo=False, details=None):
+def validate(sender, to, subject, body):
     body = body.replace("\r\n", "\n")
     # Prevent extra header lines and invisible direction overrides in the review.
     if (not all(s and s.isprintable() for s in (sender, to, subject))
             or len(subject) > 256 or not body.strip()
             or any(c not in "\n\t" and unicodedata.category(c) in {"Cc", "Cf"} for c in body)):
         raise MailError("Review and send this message manually in Outlook.", code="send_review_required")
+    return body
+
+
+def approve(*, sender, to, subject, body, context=None, inline_logo=False, details=None):
+    body = validate(sender, to, subject, body)
     if details is not None:
         review = (f"From: {sender}\nTo: {to}\n{details}\nSubject: {subject}\n\nMessage body\n{body}")
         if context is not None and supports_form(context):

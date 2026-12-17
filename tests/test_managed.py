@@ -136,6 +136,35 @@ class MultiAccount(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await check())["result"]["update"]["status"], "disabled")
             fetch.assert_not_called()
 
+    async def test_desktop_settings_and_revocation_during_review(self):
+        from exchange_mail import hx
+        identity = self.save("school")
+        managed.share("school", identity, [], "drafts", True, False)
+        peer = self.peers["school"]
+        saved = test_hx_writes.WriteTests.recipient_copy(destinations=("person@example.org",))
+        peer.initial = [saved]
+        peer.replies = [saved]
+        bridge = AccountBridge(confirmation="desktop")
+        reviews = Mock()
+        async def revoke(payload, host):
+            self.assertEqual(payload["account"], "school")
+            self.assertEqual(payload["sender"], "school@example.org")
+            self.assertEqual(profiles.active, profiles.DEFAULT)
+            managed.share("school", identity, [], "read", False, False)
+            return True
+        reviews.ask = revoke
+        async with connected(create_server(bridge, reviews=reviews)) as client:
+            request = await client.call_tool("manage_permissions", {"account": "school"})
+            self.assertEqual(request.structuredContent["result"]["status"], "awaiting_user")
+            self.assertNotIn("desktop_page", request.structuredContent)
+            reviews.settings.assert_called_once_with("access", "school")
+            self.open_terminal.assert_not_called()
+            reply = await client.call_tool("send_draft", dict(account="school", local_id=1,
+                                           expected_revision=hx.messages(saved)[0]["draft_revision"]))
+            self.assertTrue(reply.isError, reply.content)
+            self.assertEqual(self.accounts()[0]["access"], "read")
+            self.assertNotIn("1.62", peer.operations)
+
     async def test_sender_and_draft_cannot_cross_accounts(self):
         self.save("default")
         managed.share("schoolmail", self.save("schoolmail"), ["school"], "drafts", True, False)

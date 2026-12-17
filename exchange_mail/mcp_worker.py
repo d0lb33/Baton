@@ -10,7 +10,7 @@ import uuid
 import anyio
 from mcp.server.stdio import stdio_server
 
-from . import __version__, mcp_server, read_pool, service, updates
+from . import desktop_review, __version__, mcp_server, read_pool, service, updates
 from .installation import LauncherWatch
 from .mcp_relay import LIMIT
 
@@ -22,12 +22,17 @@ class Connection:
         self.worker = worker
         self.reader = reader
         self.writer = writer
+        self.host = ""
         self.pending = set()
         self.flushing = None
 
     async def __aiter__(self):
         async for line in self.reader:
             msg = json.loads(line)
+            if msg.get("method") == "initialize":
+                host = msg.get("params", {}).get("clientInfo", {}).get("name")
+                if isinstance(host, str):
+                    self.host = desktop_review.host_name(host)
             if "method" in msg and "id" in msg:
                 # Some clients issue a lazy tools/list to validate the result of
                 # the call just completed. Continue to serve that metadata.
@@ -58,12 +63,14 @@ class Worker:
         self.instance = uuid.uuid4().hex
         self.action = None
         self.clients = set()
+        self.reviews = desktop_review.Queue()
         self.limiter = anyio.CapacityLimiter(1)
         self.releases = SimpleNamespace(update={"status": "checking"})
         self.check = None
 
     def status(self):
-        return dict(running=True, pid=os.getpid(), version=__version__, instance=self.instance,
+        return dict(running=True, review_app=self.reviews.writer is not None, pid=os.getpid(), version=__version__, instance=self.instance,
+                    hosts=[c.host for c in self.clients if c.host][:32],
                     clients=len(self.clients), pending=sum(len(c.pending) for c in self.clients),
                     state={"stop": "stopping", "restart": "restarting"}.get(self.action, "ready"))
 
@@ -76,6 +83,9 @@ class Worker:
                 return
             data = json.loads(hello)
             op = data.get("op")
+            if op == "review-ui":
+                await self.reviews.listen(reader, writer)
+                return
             if op in ("status", "start", "stop", "restart"):
                 if op == "start":
                     self.on_demand = False
@@ -100,7 +110,7 @@ class Worker:
                 releases = self.releases
                 if self.check is None:
                     self.check = asyncio.create_task(mcp_server._check_releases(releases))
-            server = mcp_server.create_server(bridge, limiter=self.limiter, releases=releases)
+            server = mcp_server.create_server(bridge, limiter=self.limiter, releases=releases, reviews=self.reviews)
             self.clients.add(conn)
             writer.write(b"ready\n")
             await writer.drain()
@@ -131,7 +141,7 @@ class Worker:
         idle = 0
         while not self.action:
             await asyncio.sleep(.5)
-            idle = 0 if self.clients else idle + 1
+            idle = 0 if self.clients or self.reviews.writer else idle + 1
             if self.on_demand and idle >= 20:
                 self.action = "stop"
             if watch.changed() and not self.action:

@@ -684,7 +684,12 @@ class HxClient:
             options = {"details": send_confirmation.saved_details(raw, draft)} if saved else {}
             if signature and signature.png:
                 options["inline_logo"] = True
-            if send_confirmation.approve(sender=self.own_addresses[0], to=address,
+            from . import desktop_review
+            if desktop_review.enabled():
+                send_confirmation.validate(self.own_addresses[0], address, draft["subject"], draft["body"])
+                desktop_review.check(self, local, raw, draft, self.own_addresses[0],
+                                     send_confirmation.saved_details(raw, draft))
+            elif send_confirmation.approve(sender=self.own_addresses[0], to=address,
                                          subject=draft["subject"], body=draft["body"] + review_note,
                                          context=None if local_only else context, **options) is not True:
                 raise MailError("Send cancelled or timed out. Draft retained.", code="send_cancelled")

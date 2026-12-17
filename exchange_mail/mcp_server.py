@@ -14,7 +14,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 
-from . import result_view
+from . import desktop_review, result_view
 from . import __version__, agents, background, managed, read_cache, reply_context, signatures, sync_settings, updates
 from . import MailError, auth, bulk, deletions, downloads, drafts, profiles, send_confirmation, sync_service
 from .cache import HX_SNAPSHOT, Mailbox, connect, hx_account
@@ -137,7 +137,7 @@ class MailBridge:
         if allow_send and (offline or access == "read"):
             raise ValueError("Sending requires live draft access")
         self.allow_send = allow_send is True
-        if confirmation not in ("auto", "macos"):
+        if confirmation not in ("auto", "macos", "desktop"):
             raise ValueError("Unknown confirmation mode")
         self.confirmation = confirmation
         self.provider = provider
@@ -235,7 +235,8 @@ class MailBridge:
                     "account": None if self.offline == "snapshot" else profiles.active,
                     "access": self.access, "provider": None if self.offline else self.provider,
                     "send_confirmation": self.confirmation if "send_draft" in names else None,
-                    "delete_confirmation": self.confirmation if deletions.CONFIRMED_TOOLS.intersection(names) else None,
+                    "delete_confirmation": ("auto" if self.confirmation == "desktop" else self.confirmation)
+                    if deletions.CONFIRMED_TOOLS.intersection(names) else None,
                     "cache": tools.cache.status(),
                     "downloads_enabled": "download_attachments" in names,
                     "sync": sync_service.checkpoints(tools.cache),
@@ -332,6 +333,8 @@ class MailBridge:
                 if hit:
                     return hit
         if name == "send_draft" and self.allow_send:
+            if self.confirmation == "desktop" and not desktop_review.enabled():
+                raise MailError("Open Exchange Mail Beta to review this send.", code="send_review_required")
             with self._mailbox(name, args) as tools:
                 result = tools.client.send_draft(**args, review_context=context,
                                                 local_only=self.confirmation == "macos")
@@ -456,15 +459,27 @@ class AccountBridge(MailBridge):
                                   allow_send=False, supports_search="32.36" in operations,
                                   supports=lambda *roots: operations.issuperset(roots))
         tools = [dict(name=k, **v) for k, v in _MANAGEMENT.items()]
+        if self.confirmation == "desktop":
+            for tool in tools:
+                tool["description"] = tool["description"].replace("Terminal", "Exchange Mail Beta")
         entries = [dict(name=k, **v) for k, v in schemas.items()]
         for entry in [_STATUS, *self._filter(entries, operations.issuperset({"13.31", "2.34"}),
                                              operations.issuperset({"1.62", "13.31"}))]:
             entry = deepcopy(entry)
+            if entry["name"] == "send_draft" and self.confirmation == "desktop":
+                entry["description"] += (" Ask the user to review in Exchange Mail Beta. The app must be open. "
+                                         "Never use another connection to bypass review.")
             schema = entry["inputSchema"]
             schema["properties"]["account"] = _ACCOUNT
             schema["required"].append("account")
             tools.append(entry)
         return tools
+
+    @staticmethod
+    def _review_settings(page, label):
+        return dict(source="local", desktop_page=page, result=dict(account=label,
+                    status="awaiting_user", next_step="Ask the user to review the request in the Exchange Mail Beta "
+                    "menu. Recheck settings after the user finishes. Never ask for sign-in codes."))
 
     def call(self, name, arguments, *, context=None):
         if name in _MANAGEMENT:
@@ -473,6 +488,8 @@ class AccountBridge(MailBridge):
                 label = None
                 if "account" in args:
                     label = managed.resolve(managed.accounts(self), args["account"])["account"]
+                if self.confirmation == "desktop":
+                    return self._review_settings("sync" if name == "manage_sync" else "access", label)
                 launch = managed.launch_sync if name == "manage_sync" else managed.launch_permissions
                 return {"source": "local", "result": launch(label)}
             rows = managed.accounts(self)
@@ -518,6 +535,9 @@ class AccountBridge(MailBridge):
                 label = managed.resolve(rows, args["account"])["account"]
                 if action != "edit" and "aliases" in args:
                     raise MailError("Use edit to change aliases.", code="invalid_arguments")
+            if self.confirmation == "desktop":
+                return self._review_settings("connect" if action == "connect" else
+                                             "access" if action == "edit" else "accounts", label)
             return {"source": "local", "result": managed.launch(label, action, args.get("aliases"))}
 
         if not isinstance(arguments, dict):
@@ -586,7 +606,7 @@ def _scoped(bridge, handler, *args):
         return handler(*args)
 
 
-def create_server(bridge, *, limiter=None, releases=None):
+def create_server(bridge, *, limiter=None, releases=None, reviews=None):
     notice = ("Each send requires its own user confirmation. Never approve it for the user."
               if bridge.allow_send else "This server cannot send mail.")
     routing = _ROUTING if isinstance(bridge, AccountBridge) else ""
@@ -668,7 +688,19 @@ def create_server(bridge, *, limiter=None, releases=None):
             handler = partial(bridge.call, context=server.request_context) if name in (
                 "send_draft", "read_messages", "list_messages", "search_mail", "create_category", "set_category",
                 *deletions.CONFIRMED_TOOLS, *bulk.TOOLS) else bridge.call
-            data = await anyio.to_thread.run_sync(_scoped, bridge, handler, name, arguments, limiter=limiter)
+            if name == "send_draft" and bridge.confirmation == "desktop":
+                if reviews is None:
+                    raise MailError("Desktop approval unavailable.", code="send_review_required")
+                params = server.request_context.session.client_params
+                host = getattr(getattr(params, "clientInfo", None), "name", "")
+                data = await desktop_review.dispatch(partial(_scoped, bridge, handler, name, arguments),
+                                                     limiter, reviews, host)
+            else:
+                data = await anyio.to_thread.run_sync(_scoped, bridge, handler, name, arguments, limiter=limiter)
+            if "desktop_page" in data and isinstance(bridge, AccountBridge) and bridge.confirmation == "desktop":
+                if reviews is None:
+                    raise MailError("Open Exchange Mail Beta to review settings.", code="desktop_required")
+                reviews.settings(data.pop("desktop_page"), data["result"]["account"])
             if bridge.update["status"] == "available" and bridge.announced != bridge.update["latest"]:
                 data = dict(data, update_notice=bridge.update)
                 bridge.announced = bridge.update["latest"]
@@ -726,8 +758,8 @@ def _parse(argv):
                         help="also allow moves, read state, folders, flags and categories")
     parser.add_argument("--allow-send", action="store_true",
                         help="enable send_draft with mandatory confirmation for each send")
-    parser.add_argument("--confirmation", choices=("auto", "macos"), default="auto",
-                        help="prefer the MCP host form with Mac fallback, or require the Mac dialog")
+    parser.add_argument("--confirmation", choices=("auto", "macos", "desktop"), default="auto",
+                        help="use the host, Mac dialog, or require Exchange Mail Beta review")
     parser.set_defaults(access="read")
     args = parser.parse_args(argv)
     multi = args.account is None and not args.offline and args.hx_session == "live"

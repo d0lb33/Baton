@@ -121,7 +121,7 @@ class Distribution(unittest.TestCase):
             self.assertIsNone(updates._fetch())
 
     def test_failure_cached_and_opt_out(self):
-        with patch.object(updates, "_fetch", side_effect=TimeoutError) as fetch:
+        with patch.object(updates, "__version__", "0.8.0"), patch.object(updates, "_fetch", side_effect=TimeoutError) as fetch:
             for _ in range(2):
                 self.assertEqual(updates.check()["status"], "unavailable")
             fetch.assert_called_once()

@@ -9,6 +9,10 @@ Encrypted local storage, agent registration and update checks are outside
 the Hx operation map. See the [release guide](../RELEASING.md) and
 [storage notes](../README.md#sessions-and-local-data).
 
+The [desktop beta](../native/README.md) uses the existing provider operations.
+Its local review channel changes the approval handoff for `send_draft`.
+It does not add an Hx command. Keep device policy and sign-in in the provider.
+
 ## Request path
 
 All MCP sessions use [the shared worker](../exchange_mail/mcp_worker.py).

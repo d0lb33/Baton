@@ -1,0 +1,128 @@
+import SwiftUI
+
+func discardUpdate(_ result: Row) {
+    let path = URL(fileURLWithPath:result.text("stage")).standardizedFileURL
+    if path.lastPathComponent.hasPrefix(".exchange-beta-") &&
+       path.deletingLastPathComponent().path == Bundle.main.bundleURL.deletingLastPathComponent().path {
+        try? FileManager.default.removeItem(at:path)
+    }
+}
+
+@MainActor func launchInstaller(_ result:Row) throws {
+    let helper = Process()
+    helper.executableURL = Bridge.runtime
+    helper.arguments = ["-I","-B","-m","exchange_mail.desktop_update",result.text("stage"),String(getpid())]
+    helper.standardOutput = FileHandle.nullDevice
+    helper.standardError = FileHandle.nullDevice
+    try helper.run()
+}
+
+#if DEBUG
+func sample(_ op:String) -> Row {
+    switch op {
+    case "search":
+        return ["messages":[
+            ["local_id":4,"is_read":false,"subject":"Revised design options","from_name":"Morgan Li","received":"2026-12-16T17:23:00Z","has_attachments":true,"preview":"The second layout has a lot more room for the project timeline."],
+            ["local_id":3,"is_read":false,"subject":"Planning session","from_name":"Casey Park","received":"2026-12-16T14:32:00Z","preview":"Would Thursday work for you?"],
+            ["local_id":2,"is_read":true,"subject":"Q4 budget","from_name":"Jules Carr","received":"2026-12-15T16:06:00Z","preview":"I have attached the latest numbers for your review."],
+            ["local_id":1,"is_read":true,"subject":"Welcome aboard","from_name":"Sam Rivera","received":"2026-12-14T19:00:00Z","preview":"Welcome to our team."]]]
+    case "read":
+        return ["subject":"Revised design options","from_name":"Morgan Li","received":"2026-12-16T17:23:00Z","from":"morgan@example.org","to":["alex@example.org"],"body":"Hi Alex,\n\nThe second layout has a lot more room for the project timeline. I’ve put both versions in the attached PDF.\n\nWhich do you prefer?\n\nMorgan","attachments":[["name":"Design review.pdf","cached":true]]]
+    case "hosts": return ["hosts":[["host":"codex","status":"registered"],["host":"claude-code","status":"detected"],["host":"claude-desktop","status":"registered"]]]
+    case "status": return ["health":["state":"healthy"],"settings":["mode":"inbox","days":30],"inbox":117,"unread":8,"drafts":3,"worker":["mode":"streaming","checked_at":Int(Date().timeIntervalSince1970)-12]]
+    case "signatures": return ["new":["markdown":"**Alex Morgan**\nDesign lead\n[Website](https://example.org)"]]
+    case "preview": return ["html":"<b>Alex Morgan</b><br>Design lead<br>Website"]
+    default: return [:]
+    }
+}
+@MainActor func snapshots(_ model:Model) {
+    let destination = URL(fileURLWithPath:CommandLine.arguments.last!)
+    let trayMovie = CommandLine.arguments.contains("--tray")
+    let movie = CommandLine.arguments.contains("--motion") || trayMovie
+    model.motionPaused = CommandLine.arguments.contains("--still")
+    let size = CommandLine.arguments.contains("--compact") ? NSSize(width:970,height:650) : NSSize(width:1100,height:730)
+    let window = NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:.borderless,backing:.buffered,defer:false)
+    let view = NSHostingView(rootView:Root().environmentObject(model).tint(.tide))
+    view.sizingOptions = []
+    window.contentView = view
+    window.setContentSize(size)
+    if CommandLine.arguments.contains("--dark") { window.appearance = NSAppearance(named:.darkAqua) }
+    window.setFrameOrigin(NSPoint(x:-5000,y:-5000))
+    window.orderFrontRegardless()
+    model.setup = true
+    _ = Task {
+        for i in 0..<(trayMovie ? 4 : movie ? 6 : 10) {
+            if i == (trayMovie ? 0 : 1) {
+                model.label = "work"
+                model.loaded = true
+                model.report = sample("status")
+                model.listening = true
+                model.clients = 2
+                model.hostNames = ["Claude","Codex"]
+                model.accounts = [["account":"work","address":"alex@example.org","access":"read","identity":"fixture"]]
+            }
+            if trayMovie {
+                model.setup = false
+                switch i {
+                case 0:
+                    model.trayOpen = true
+                    model.reviews = [["id":"fixture"]]
+                    let tray = NSHostingView(rootView:Tray().environmentObject(model).tint(.tide).background(Color.canvas))
+                    tray.sizingOptions = []
+                    window.contentView = tray
+                    window.setContentSize(NSSize(width:338,height:490))
+                case 1:
+                    model.syncingInbox = true
+                case 2:
+                    model.syncingInbox = false
+                    model.report["unread"] = 11
+                    model.report["worker"] = ["mode":"streaming","checked_at":Int(Date().timeIntervalSince1970)]
+                default:
+                    model.reviews.append(["id":"fixture2"])
+                    model.report["drafts"] = 4
+                }
+            } else if i < 6 { model.step = i } else {
+                model.setup = false; model.page = i == 6 ? .updates : i == 7 ? .reviews : .mail
+                model.reviews = [["id":"fixture","host":"Example agent","account":"work","subject":"Project update","sender":"alex@example.org",
+                    "to":["casey@example.org"],"details":"Cc: none\nBcc: none\nAttachments: none","body":"Thanks for the update!","expires":Int(Date().timeIntervalSince1970)+100]]
+                model.reviewing = "fixture"
+            }
+            if i == 9 {
+                model.trayOpen = true
+                window.contentView = NSHostingView(rootView:Tray().environmentObject(model).tint(.tide).background(Color.canvas))
+                window.setContentSize(NSSize(width:338,height:520))
+            }
+            if movie {
+                // Exercise the same hover path as a mouse, without moving the user's cursor.
+                guard let capture = window.contentView else { exit(2) }
+                let start = Date()
+                for frame in (i*60)..<((i+1)*60) {
+                    let t = Double(frame)/30
+                    let wait = Double(frame % 60)/30 - Date().timeIntervalSince(start)
+                    try await Task.sleep(for:.seconds(max(0.01,wait)))
+                    let bounds = capture.bounds
+                    let location = CGPoint(x:bounds.width*(0.5+0.46*sin(t*1.5)), y:bounds.height*(0.5+0.4*sin(t*2.25)))
+                    (trayMovie ? model.trayPointer : model.setupPointer).track(.active(location),in:bounds.size)
+                    let scale = trayMovie ? 2 : 1
+                    guard let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:Int(bounds.width)*scale,
+                            pixelsHigh:Int(bounds.height)*scale,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,
+                            isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { exit(2) }
+                    rep.size = bounds.size
+                    capture.cacheDisplay(in:bounds,to:rep)
+                    let file = destination.appendingPathComponent(String(format:"frame-%04d.jpg",frame))
+                    try rep.representation(using:.jpeg,properties:[.compressionFactor:0.94])?.write(to:file)
+                }
+                continue
+            }
+            try await Task.sleep(for:.milliseconds(750))
+            guard let view = window.contentView else { exit(2) }
+            let bounds = view.bounds
+            if let rep = view.bitmapImageRepForCachingDisplay(in:bounds) {
+                view.cacheDisplay(in:bounds,to:rep)
+                try rep.representation(using:.png,properties:[:])?.write(to:destination.appendingPathComponent("step-\(i).png"))
+            }
+        }
+        exit(0)
+    }
+}
+#endif
