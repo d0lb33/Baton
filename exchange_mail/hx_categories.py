@@ -5,7 +5,8 @@ import unicodedata
 from . import MailError, hx_frames, hx_wire
 
 
-# Outlook desktop's zero-based category presets. See README.md for names and usage.
+# Outlook desktop's zero-based category presets. See capture/HX.md for
+# the distinction between documented color names and observed Hx values.
 PALETTE = (
     "red", "orange", "brown", "yellow", "green", "teal", "olive", "blue",
     "purple", "cranberry", "steel", "dark-steel", "gray", "dark-gray", "black",

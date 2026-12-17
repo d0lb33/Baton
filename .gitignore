@@ -20,3 +20,26 @@ downloads/
 *.egg-info/
 build/
 dist/
+
+# Local diagnostic reports, encrypted stores and signing material
+*.jsonl
+*.har
+*.mitm
+*.pcap
+*.pcapng
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.p8
+*.p12
+*.pfx
+*.key
+*.pem
+*.cer
+*.mobileprovision
+publisher.ed25519
+*.bundle
+.env
+.env.*
+!.env.example

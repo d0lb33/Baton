@@ -3,10 +3,89 @@
 The source and tagged release archives live in
 [d0lb33/exchange-mail-mcp](https://github.com/d0lb33/exchange-mail-mcp).
 The [d0lb33/mail tap](https://github.com/d0lb33/homebrew-mail)
-contains only the formula, license and installation notes. Homebrew uses
+contains the stable formula and desktop beta cask. Homebrew uses
 Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or newer.
 
-## Desktop beta
+## GitHub Actions releases
+
+Push reviewed source directly to GitHub. Every branch push to `main` or
+`desktop-beta-1.0` and pull request targeting either branch runs offline
+tests. A version tag alone never deploys. Only a manual **publish** request
+on the [Release workflow](https://github.com/d0lb33/exchange-mail-mcp/actions/workflows/release.yml)
+can sign or distribute a build. The workflow definition runs from `main`.
+
+| Source branch | Tag | Result |
+| --- | --- | --- |
+| `main` | `vX.Y.Z` | Stable CLI, GitHub Latest and the Homebrew formula |
+| `desktop-beta-1.0` | `v1.0.0bN` | Notarized Mac beta, GitHub prerelease, cask and signed update feed |
+
+Use the version bump script on the corresponding branch. Put the public
+release notes first in CHANGELOG.md. Review the diff, scan it for secrets,
+run the tests and push the release commit. Wait for **Checks** to pass.
+Create an annotated tag on that commit and push it. For example, on the
+beta branch with the next unused version prepared and committed.
+
+```sh
+git tag -a v1.0.0b6 -m "Exchange Mail Beta 6"
+git push origin refs/tags/v1.0.0b6
+./scripts/release check v1.0.0b6
+```
+
+Review the build on GitHub. This next command approves publication of
+that exact release. It starts a new run which repeats verification.
+
+```sh
+./scripts/release publish v1.0.0b6
+```
+
+Use the same commands with a stable tag for a CLI release. The helper
+requires Python 3 and an authenticated GitHub CLI with workflow access.
+Alternatively select **Run workflow** on **main**, supply the tag and
+the full commit SHA from `git rev-parse 'v1.0.0b6^{commit}'`, and choose
+**check** or **publish**. Check mode accepts existing tags on the channel.
+Publication requires the current branch tip. Never reuse a released version.
+If a job stops after an upload, compare the published hashes, tap and feed
+before taking further action. Do not blindly retry a partially published build.
+
+### One-time GitHub configuration
+
+Restrict the [GitHub environments](https://github.com/d0lb33/exchange-mail-mcp/settings/environments)
+`stable` and `beta` to deployments from `main`. Set `TAP_TOKEN` in both.
+Use a fine-grained token limited to Contents read/write on
+`d0lb33/homebrew-mail`. The workflow uses GitHub's built-in job token for
+the source repository. Only the beta environment needs the following secrets.
+
+| Secret | Value |
+| --- | --- |
+| `DEVELOPER_ID_P12_B64` | Base64 of a password-protected Developer ID Application certificate exported with its private key |
+| `P12_PASSWORD` | Password for that export |
+| `APPLE_ID` | Apple Account email for notarization |
+| `NOTARY_PASSWORD` | Dedicated Apple app-specific password |
+| `BETA_PUBLISHER_B64` | Base64 of the original 32-byte Ed25519 update key. A new key breaks installed clients. |
+
+From the original signing Mac, use these commands when ready to configure
+the hosted signer. Keep the encrypted export outside the checkout and adjust
+its path below. Back up both keys securely and never print or commit them.
+
+```sh
+set -o pipefail
+repo=d0lb33/exchange-mail-mcp
+base64 < "$HOME/DeveloperID.p12" | tr -d '\n' | gh secret set DEVELOPER_ID_P12_B64 -R "$repo" --env beta
+base64 < dist/.beta-signing/publisher.ed25519 | tr -d '\n' | gh secret set BETA_PUBLISHER_B64 -R "$repo" --env beta
+for name in P12_PASSWORD APPLE_ID NOTARY_PASSWORD; do
+  gh secret set "$name" -R "$repo" --env beta
+done
+for channel in stable beta; do
+  gh secret set TAP_TOKEN -R "$repo" --env "$channel"
+done
+```
+
+### Local fallback
+
+The following local procedures are for testing and recovery. Use one
+publishing path per version. Leave the stable formula unchanged for a beta.
+
+## Local desktop beta
 
 The Mac app uses an independent channel. Never replace the stable
 formula with a beta or mark a beta as GitHub Latest. The formula builder refuses prereleases.
@@ -101,7 +180,7 @@ Leave `Formula/exchange-mail.rb` untouched during a beta release.
    `dist/homebrew/<version>/`. Inspect the contents and scan for secrets.
    Keep credentials, mailbox content, captures and machine paths out of both repositories.
 
-## Publish and verify
+## Manual publication and verification
 
 For the example version 0.1.1, push the reviewed commit and tag,
 then publish the same archive used to generate the formula.

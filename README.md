@@ -127,10 +127,18 @@ registration is unnecessary.
 
 ## Extending the CLI and MCP server
 
-See the [protocol map](capture/PROTOCOL.md) for the provider, operation
-coverage and implementation checklist. The [development notes](capture/README.md)
-explain how to run the tests without a mailbox. Outlook and mitmproxy
-are optional for normal CLI and MCP use.
+The [research log](capture/HX.md) and [original review](capture/HX-REVIEW.md)
+are public. Keep account information, raw traffic, mailbox data, device identifiers
+and signing material out of issues, pull requests and commits. See the
+[GitHub release guide](RELEASING.md#github-actions-releases) for the stable CLI
+and desktop beta channels.
+
+Start with [AGENTS.md](AGENTS.md) for the development workflow. The
+[Hx protocol map](capture/PROTOCOL.md) connects wire operations to code,
+tests and public tools. The [mitmproxy runbook](capture/README.md) covers
+Outlook-only diagnostics, offline analysis and how to investigate a new
+action. [Dated evidence](capture/HX.md) records what each experiment proved.
+Outlook and mitmproxy are optional for normal CLI and MCP use.
 
 ## Quick start for Outlook and AI agents
 
@@ -796,7 +804,7 @@ Use a full path or folder ID to distinguish duplicate names. Run `folders`
 again after external changes or a sync interruption. The live listing
 shows the returned tree. The offline listing may also retain old entries.
 Coverage of separate archive mailboxes, shared mailboxes and hidden folders
-has not been established.
+has not been established. See [folder mapping](capture/HX.md#folder-mapping).
 
 ```sh
 ./mail --hx-session live --allow-writes create-folder Projects
@@ -1513,7 +1521,7 @@ transfers use a generated `.bin` filename.
 The preview is a private local WBXML file containing only the subject and
 HTML body fields inside a `2.11` block. It contains plaintext mail content.
 Choose a fresh filename each time. No request is sent and no draft appears
-in Outlook. Use the live session commands below to save an actual draft.
+in Outlook. Use the live session commands below to save an actual draft. See [Hx observations](capture/HX.md).
 
 ## Python interface for MCP tools
 
@@ -1640,7 +1648,7 @@ the expected correlation fields. The channel validates it before any
 messages are cached and reserves the request number for that session.
 Plain application bytes remain supported for providers that have already
 validated their responses. Only use providers trusted to run
-local code and access that mailbox.
+local code and access that mailbox. See [verification notes](capture/HX.md#application-client-checks).
 
 ### Write controls
 
