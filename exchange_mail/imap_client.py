@@ -296,6 +296,13 @@ class ImapClient(ImapActions):
                    is_replied=b"\\answered" in flags, flagged=b"\\flagged" in flags)
         if self.provider == "gmail":
             msg.update(record.gmail)
+            # Gmail can omit the currently selected label from X-GM-LABELS.
+            # FETCH in its own UID namespace proves that custom membership.
+            path = meta["path"]
+            if not meta["special_use"] and not path.casefold().startswith(("[gmail]/", "[googlemail]/")):
+                for key in ("gmail_labels", "categories"):
+                    if path not in msg[key]:
+                        msg[key] = [*msg[key], path]
         else:
             msg["categories"] = keywords(flags)
         if full and msg["is_draft"]:

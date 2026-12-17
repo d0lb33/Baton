@@ -48,6 +48,11 @@ saves a private encrypted profile on this Mac. Each command uses that profile.
   the replacement ID and revision. To mirror Gmail history, `mirror --folder all`
   visits All Mail once plus visible Spam and Trash. Mirror a particular
   label separately to populate its own offline view.
+- For ongoing Gmail updates, use the default IMAP IDLE mode with change
+  checks. Gmail can delay or omit push notifications, especially for label
+  edits. Try `./mail --account google watch --live` in Terminal and stop
+  with Ctrl-C. Use `./mail --account google changes` to inspect the local
+  event log. The default listener updates the latest 20 Inbox summaries.
 - MCP sharing and automatic sync are separate opt-ins. Use Baton for Mac
   to grant permissions or run `./mail --account google gmail share` for
   read-only agent access. Use `gmail unshare` with the same account to

@@ -1308,3 +1308,33 @@ draft replacement, SMTP submission and the managed MCP boundary. Next live
 checks require a dedicated test message and approval for the specific writes.
 Verify readback and any delivery independently. IDLE latency remains unmeasured
 on Gmail.
+
+## 2026-12-17 · Gmail delivery and label readback
+
+A live Gmail CLI test saved and edited a formatted draft, verified its
+replacement, and sent it and a threaded reply to the same mailbox after
+separate Mac approvals. Independent reads found two messages in one Gmail
+thread, matching IDs in Inbox and Sent, the expected reply parent and no
+remaining test drafts. Both summaries appeared in the local cache before
+live delivery lookups. The temporary worker was stopped after testing.
+
+| Observed change | Worker trigger | Seconds to local observation |
+| --- | --- | ---: |
+| First delivery, push-only | IDLE notification | 24.9 |
+| Reply, default settings | Counter change | 4.9 |
+| Add label, push-only | Quiet renewal | About 57 |
+| Remove label, default settings | Counter change | About 3 |
+
+Delivery times start at SMTP acceptance. Label times start at completion of
+the local write and readback. Each timing is a single observation. Push-only
+missed a label event before renewal. Keep the counter checks available and
+distinguish their trigger from an unsolicited IMAP notification. Next test
+would compare delivery from an independent sender under the same conditions.
+
+Created, assigned, removed and renamed one custom label. Gmail omitted the
+selected label from the message's label list in that view. The client now
+includes membership established by FETCH in the selected custom mailbox.
+After a verified rename it updates exact paths across cached message views.
+A second rename verified the result offline in Inbox, Sent, All Mail and
+the custom mailbox before a live read. The read and star states matched.
+Offline tests exercise nested labels as well.

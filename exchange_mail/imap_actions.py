@@ -538,6 +538,7 @@ def _tree(client, fid):
 
 def _rename(client, fid, target, members):
     raw = client._folders[fid][0]
+    old_paths = {key: client._folders[key][1]["path"] for key in members}
     try:
         _data(client.connection.rename(_quote(raw), _quote(target)))
         client.folders()
@@ -550,13 +551,35 @@ def _rename(client, fid, target, members):
         # A renamed mailbox can keep UIDs only if UIDVALIDITY still agrees.
         # Refresh attachment IDs and draft revisions on the next live read.
         with client.cache.db:
+            renamed = {}
             for old, (suffix, epoch, _, _) in members.items():
                 new = _find(client, target + suffix)
                 _rebind_folder(client.cache, old, new, epoch)
+                renamed[old_paths[old]] = new["path"]
+            if client.provider == "gmail":
+                _rename_cached_labels(client.cache, renamed)
     except Exception:
         raise MailError("Folder rename unconfirmed. Refresh folders before taking further action.",
                         code="folder_unconfirmed") from None
     return dict(outcome="renamed", folder_id=dest["folder_id"], path=dest["path"], readback_verified=True)
+
+
+def _rename_cached_labels(cache, renamed):
+    """Gmail repeats label membership in every view, including Inbox and All Mail."""
+    # Use verified paths, never prefix substitution in user-created names or message content.
+    rows = cache.db.execute("""
+        SELECT id, json_extract(summary, '$.categories'), json_extract(summary, '$.gmail_labels')
+        FROM messages WHERE account=? AND EXISTS (
+            SELECT 1 FROM json_each(summary, '$.gmail_labels')
+            WHERE value IN (SELECT key FROM json_each(?))
+        )
+    """, (cache.account, json.dumps(renamed)))
+    for local, categories, labels in rows:
+        patch = {key: [renamed.get(path, path) for path in json.loads(items)]
+                 for key, items in (("categories", categories), ("gmail_labels", labels)) if items}
+        update = json.dumps(patch)
+        cache.db.execute("""UPDATE messages SET summary=json_patch(summary, ?), details=json_patch(details, ?)
+                            WHERE account=? AND id=?""", (update, update, cache.account, local))
 
 
 def _rebind_folder(cache, old, new, epoch):

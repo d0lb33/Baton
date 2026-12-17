@@ -25,7 +25,11 @@ IMAP operations have no Hx command numbers. Start with
 [Gmail extensions](../exchange_mail/gmail.py) require `X-GM-EXT-1`.
 Use `X-GM-RAW` in a selected mailbox, `X-GM-MSGID` across labels,
 `X-GM-THRID` for server threads and `X-GM-LABELS` for membership.
-Store decimal IDs as strings. Check [Google's reference](https://developers.google.com/workspace/gmail/imap/imap-extensions)
+Store decimal IDs as strings. A message fetched in a custom Gmail label
+can omit that label from its attributes. Include the verified selected
+label in membership. After renaming, check cached aliases in other views
+as well as the folder path. See the [live delivery and label checks](HX.md#2026-12-17--gmail-delivery-and-label-readback).
+Check [Google's reference](https://developers.google.com/workspace/gmail/imap/imap-extensions)
 before extending this path.
 Use `tests/test_imap*.py`, `tests/test_gmail*.py`, `tests/test_desktop_gmail.py` and `tests/test_yahoo*.py` for offline peers and
 cross-interface tests. Keep the account, folder, UIDVALIDITY and UID bound

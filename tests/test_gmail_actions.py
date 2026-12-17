@@ -39,8 +39,19 @@ class Views:
     def response(self, key):
         if key == "PERMANENTFLAGS":
             return key, [None]
+        if key == "UIDNEXT":
+            return key, [str(self.number + 1).encode()]
         assert key == "UIDVALIDITY"
         return key, [str(100 + self.number).encode()]
+
+    def rename(self, old, new):
+        assert old == b'"Review"' and new == b'"Reviewed"'
+        def rename_key(key):
+            return key.replace(b"Review/", b"Reviewed/", 1) if key.startswith(b"Review/") else (
+                b"Reviewed" if key == b"Review" else key)
+        self.folders = {rename_key(k): v for k, v in self.folders.items()}
+        self.labels = {rename_key(k) for k in self.labels}
+        return "OK", []
 
     def select(self, folder, readonly):
         self.folder = next(name for name in self.folders if _quote(name) == folder)
@@ -73,7 +84,7 @@ class Views:
             if "HEADER" not in args[1]:
                 payload += b"Hello world"
             labels = b" ".join(b"\\Inbox" if l == INBOX else b"\\Trash" if l == TRASH else _quote(l)
-                               for l in sorted(self.labels))
+                               for l in sorted(self.labels) if l != self.folder or self.folders[l] or l == INBOX)
             mid = b"777" if self.writes and self.mismatch else b"666"
             attrs = (b"1 (UID %d FLAGS () RFC822.SIZE %d X-GM-MSGID %s X-GM-THRID 456 "
                      b"X-GM-LABELS (%s) BODY[] {%d}" % (self.number, len(payload), mid, labels, len(payload)))
@@ -138,6 +149,25 @@ class GmailActions(unittest.TestCase):
         self.assertEqual(self.label(NAME, False)["categories"], ["Review"])
         self.assertEqual(self.server.labels, {INBOX, b"Review"})
         self.assertEqual(len(self.server.writes), 2)
+
+    def test_rename_updates_label_membership_in_all_cached_views(self):
+        self.label(NAME, True)
+        first = self.client.read(self.local)
+        other = self.client.list_messages("allmail")[0]
+        child = self.client.list_messages(NAME)[0]
+        self.assertIn(NAME, child["categories"])
+        self.assertEqual(child["gmail_labels"].count(NAME), 1)
+        self.assertTrue(self.client.rename_folder("Review", "Reviewed")["readback_verified"])
+        new_child = NAME.replace("Review/", "Reviewed/")
+        for item in (first, other, child):
+            cached = self.client.cache.read(item["local_id"])
+            self.assertCountEqual(cached["categories"], ["Reviewed", new_child])
+            self.assertCountEqual(cached["gmail_labels"], [r"\Inbox", "Reviewed", new_child])
+            self.assertEqual(cached["email_id"], first["email_id"])
+        self.assertEqual(self.client.cache.read(self.local)["body"], first["body"])
+        self.assertEqual(self.client.cache.read(child["local_id"])["folder_path"], new_child)
+        self.assertEqual(self.client.cache.list_messages("inbox", 1)[0]["categories"],
+                         self.client.cache.read(self.local)["categories"])
 
     def test_removing_current_label_reselects_in_all_mail(self):
         original = self.client.list_messages("Review")[0]
