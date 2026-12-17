@@ -222,7 +222,7 @@ struct Root: View {
     @EnvironmentObject var m: Model
     var body: some View {
         HStack(spacing:0) {
-            if m.setup { Wizard() } else {
+            if m.setup, let plan = m.upgradePlan { HomebrewUpgrade(plan:plan) } else if m.setup { Wizard() } else {
                 VStack(alignment:.leading,spacing:5) {
                     HStack { Mark(); Text("Exchange Mail").font(.headline) }.padding(.bottom,16)
                     ForEach(Page.allCases, id:\.self) { item in

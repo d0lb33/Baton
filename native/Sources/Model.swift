@@ -20,6 +20,7 @@ enum Page: String, CaseIterable {
 }
 @MainActor final class Model: ObservableObject {
     @Published var accounts = [Row]()
+    @Published var upgradePlan: Row?
     @Published var label = UserDefaults.standard.string(forKey: "selected") ?? ""
     @Published var report = Row()
     @Published var clients = 0
@@ -98,6 +99,7 @@ enum Page: String, CaseIterable {
             do { try await reload() } catch { self.error = error.localizedDescription }
             loaded = true
             if accounts.isEmpty { setup = true }
+            if setup { try? await reviewUpgrade() }
             if setup { openWindow() }
             await refresh()
         }

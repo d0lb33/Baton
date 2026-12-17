@@ -1,13 +1,22 @@
-# Exchange Mail for Mac · 1.0 Beta 3
+# Exchange Mail for Mac · 1.0 Beta 4
 
 A menu bar app for Apple silicon Macs running macOS 14 or later. It bundles the CLI, MCP server, Hx provider and Python runtime. Outlook, a proxy, Homebrew and a separate Python install are unnecessary for users.
 
 ## Try the beta
 
-[Download Beta 3 for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/tag/v1.0.0b3). Choose the DMG for a first installation. The ZIP is for the in-app updater.
+Install the signed, notarized app through Homebrew and open it from Applications.
 
-1. Open `ExchangeMail-1.0.0b3-arm64.dmg` and drag **Exchange Mail Beta** to Applications. Use your own Applications folder if you cannot write to the system one. Eject the disk image.
-2. Open that copy. The app is ad hoc signed for local testing. It has no Apple Developer ID signature or notarization. macOS may block a downloaded copy. Verify the source and checksum before deciding whether to allow it in Privacy & Security.
+```sh
+brew install --cask d0lb33/mail/exchange-mail-beta
+open -a "Exchange Mail Beta"
+```
+
+If Homebrew requests trust, review the [cask](https://github.com/d0lb33/homebrew-mail/blob/main/Casks/exchange-mail-beta.rb) first. If you already installed a DMG copy, use the in-app updater to avoid an Applications folder conflict.
+
+Alternatively, [download Beta 4 for Apple silicon](https://github.com/d0lb33/exchange-mail-mcp/releases/tag/v1.0.0b4). Choose the DMG for a first installation. The ZIP is for the in-app updater.
+
+1. For a manual install, open `ExchangeMail-1.0.0b4-arm64.dmg` and drag **Exchange Mail Beta** to Applications. Use your own Applications folder if you cannot write to the system one. Eject the disk image.
+2. Open the installed copy. If you see **Upgrade from Homebrew**, follow the migration steps below. Otherwise continue with setup.
 3. Use a profile already on the Mac or choose a new name such as `work` and enter your authorized Microsoft public application ID. Device sign-in is the default. Follow Microsoft's prompt, using only the code shown by the app. Do not share the code in chat.
 4. Choose what to share. A new named profile stays private until you grant access. **Read mail** allows inspection. **Read and draft** adds drafts and replies. **Manage mail** includes moves, deletions, flags and categories. Saving attachments to disk and requesting sends have their own controls. Enable notifications if you want banners for send requests.
 5. Set a signature with optional embedded PNG. You can apply one signature to both message types or configure New mail and Replies independently. The preview blocks hosted images.
@@ -19,9 +28,17 @@ Click the menu bar envelope to check sync, switch accounts or review a send requ
 
 Move the pointer to tilt the envelope in setup or steer the paper plane in the menu. The circular pause button in either view pauses animation in both for this session. Both follow macOS Reduce Motion. To revisit onboarding, choose **General & updates → Run setup again**.
 
-## What changes on an existing installation
+## Upgrade from Homebrew
 
-Installing the app does not upgrade Homebrew, overwrite the stable `outlook` registration or migrate running chats. Beta sessions use their own shared worker. Existing `outlook` and pinned sessions keep their existing confirmation paths. Disable duplicate connections in the host if you want only the beta review window.
+1. Keep the stable CLI installed. Finish any pending approvals and quit the AI apps you want to move.
+2. On first launch, the app looks for standard Homebrew `outlook` entries and active sync jobs. To check again later, choose **General & updates → Run setup again**.
+3. Review the list. Uncheck anything you want to leave with the CLI. Automatic beta updates are preselected on this screen and apply only when you choose **Upgrade selected**. **Skip migration** leaves these settings alone.
+4. Click **Upgrade selected** once. The app updates each selected connection in place, preserving its `outlook` name and permissions. Selected jobs restart under the app with the existing history, folders and attachment preferences. No cache copy or separate mailbox login is needed for a valid session.
+5. Reopen selected apps and ask them to list accounts. Review outgoing sends in the menu bar app. If something changed while you were reviewing, click **Refresh** and review the list again.
+
+Only standard live registrations qualify. Pinned accounts, offline or custom configurations, duplicate beta registrations and inactive jobs stay in place. If nothing qualifies, normal setup opens. Use **Use existing settings** to browse with your current profile without making a second connection.
+
+Installation alone leaves stable registrations and running chats unchanged. Beta sessions use their own shared worker. Connections left with the CLI keep their existing confirmation paths. Disable duplicate connections in the host if you want only the beta review window.
 
 **Settings are shared.** The app uses the CLI's Keychain-backed profiles, encrypted SQLite cache, managed permissions, signature settings and one sync job per account. Saving access changes affects other managed clients, including stable. Pinned servers retain their independent access. Applying sync settings points that account's login job at the app. Use **Keep current settings and continue** to leave the existing job alone. Stop sharing revokes managed access and keeps local sign-in, sync and cached mail.
 
@@ -40,7 +57,9 @@ For a clean evaluation with a fresh profile, run the app executable with a dedic
 
 **General & updates** checks for 1.0 betas. After opt-in the app checks daily while running and idle. It verifies the signed manifest, SHA-256, channel, version, bundled public key and app health before replacement. The app reopens after an update. The shared worker and app-managed sync job watch the launcher for upgrades. Host caching can still require a reconnect. A new beta must be published to the dedicated channel before it can be downloaded.
 
-To remove the app, first switch app-managed background sync to On demand or reapply it with the stable CLI. Turn off Open at login. Remove only the `outlook-beta` entry in each host you configured. Quit the app and move it to Trash. This keeps the CLI's shared profiles, permissions and cached mail.
+For a manual cask update, quit the app, then run `brew update && brew upgrade --cask --greedy-auto-updates d0lb33/mail/exchange-mail-beta`. The stable CLI is upgraded separately.
+
+To remove the app, first switch app-managed background sync to On demand or reapply it with the stable CLI. Turn off Open at login. Remove any `outlook-beta` entry you added. For migrated `outlook` entries, restore the CLI command and arguments from `exchange-mail-mcp --print-config` before removing the app. Quit the app and run `brew uninstall --cask d0lb33/mail/exchange-mail-beta` or move a manually installed copy to Trash. This keeps the CLI's shared profiles, permissions and cached mail.
 
 ## Development
 
@@ -55,7 +74,7 @@ swiftc -swift-version 5 -D DEBUG -target arm64-apple-macosx14.0 -parse-as-librar
 dist/beta/Debug --snapshot "$PWD/dist/beta/screens"
 ```
 
-Use `--dark` for dark mode and `--compact --still` for a static 970 × 650 window. To record the six steps at 30 fps with simulated cursor movement, run the following with ffmpeg installed.
+Use `--upgrade` to preview the migration page, `--dark` for dark mode and `--compact --still` for a static 970 × 650 window. To record the six steps at 30 fps with simulated cursor movement, run the following with ffmpeg installed.
 
 ```sh
 mkdir -p dist/beta/motion

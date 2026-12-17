@@ -1,0 +1,118 @@
+"""Build and submit the Developer ID distribution. Resume an existing submission without re-signing."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from . import build_beta as beta
+
+OUT = beta.OUT
+NAME = beta.channel.NAME
+PENDING = OUT / ("notary-" + beta.VERSION)
+APP = PENDING / NAME
+DMG = PENDING / Path(beta.channel.archive(beta.VERSION)).with_suffix(".dmg")
+RECEIPT = PENDING / "submission.json"
+
+
+def sign(path, identity, runtime=True):
+    flags = ["--options", "runtime"] if runtime else []
+    beta.run("codesign", "--force", "--timestamp", "--sign", identity, *flags, path)
+    beta.run("codesign", "--verify", "--strict", path)
+
+
+def prepare(identity, key):
+    if PENDING.exists():
+        raise SystemExit("Existing candidate. Resume it or move its directory aside after reviewing its status.")
+    identities = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+    if not any(line.split()[1:2] == [identity] and '"Developer ID Application: ' in line
+               for line in identities.splitlines()):
+        raise SystemExit("Specify a valid Developer ID Application SHA-1 identity.")
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        work = Path(directory)
+        candidate = work / "candidate"
+        candidate.mkdir()
+        app = candidate / NAME
+        beta.build(work, key.public_key().public_bytes_raw(), destination=app)
+        resources = app / "Contents/Resources"
+        for path in sorted(resources.rglob("*")):
+            if path.is_file() and not path.is_symlink() and path.suffix in {".so", ".dylib"}:
+                sign(path, identity)
+        sign(resources / "python/bin/python3.13", identity)
+        sign(app, identity)
+        beta.run("codesign", "--verify", "--deep", "--strict", app)
+        beta.channel.test(app)
+        beta.run(resources / "bin/exchange-mail-mcp", "--version")
+        image = work / "image"
+        image.mkdir()
+        beta.run("ditto", app, image / NAME)
+        (image / "Applications").symlink_to("/Applications")
+        dmg = candidate / DMG.name
+        beta.run("hdiutil", "create", "-volname", "Exchange Mail Beta", "-format", "UDZO",
+                 "-srcfolder", image, dmg)
+        sign(dmg, identity, runtime=False)
+        beta.run("hdiutil", "verify", dmg)
+        os.rename(candidate, PENDING)
+
+
+def notary(profile, *args):
+    command = ["xcrun", "notarytool", *args, "--keychain-profile", profile, "--output-format", "json"]
+    return json.loads(subprocess.check_output(command, text=True))
+
+
+def finish(profile, key, notes):
+    if (APP / "Contents/Resources/update.pub").read_bytes() != key.public_key().public_bytes_raw():
+        raise SystemExit("Publisher key differs from the submitted app.")
+    if not RECEIPT.exists():
+        submission = notary(profile, "submit", str(DMG), "--no-wait")
+        RECEIPT.write_text(json.dumps(submission))
+    submission_id = json.loads(RECEIPT.read_text())["id"]
+    print("Apple submission", submission_id, flush=True)
+    result = notary(profile, "wait", submission_id, "--timeout", "25m")
+    if result.get("status") != "Accepted":
+        raise SystemExit("Not accepted. Inspect the submission with xcrun notarytool log.")
+    print("Accepted by Apple", flush=True)
+    # Notarizing the disk image also produces a ticket for its nested app.
+    # Staple the app separately for offline validation after a ZIP update.
+    for item in (APP, DMG):
+        beta.run("xcrun", "stapler", "staple", item)
+        beta.run("xcrun", "stapler", "validate", item)
+        beta.run("codesign", "--verify", "--strict", item)
+    beta.run("spctl", "--assess", "--type", "execute", "--verbose=2", APP)
+    beta.run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature",
+             "--verbose=2", DMG)
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        work = Path(directory)
+        beta.run("ditto", APP, work / NAME)
+        shutil.copy2(DMG, work / DMG.name)
+        if beta.APP.exists():
+            beta.channel.swap(beta.APP, work / NAME)
+        else:
+            os.replace(work / NAME, beta.APP)
+        os.replace(work / DMG.name, OUT / DMG.name)
+        beta.package(work, key, notes, False)
+    print(sha256(DMG.read_bytes()).hexdigest(), DMG.name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--identity", help="Developer ID Application identity hash")
+    mode.add_argument("--resume", action="store_true")
+    parser.add_argument("--profile", default="exchange-mail-beta")
+    parser.add_argument("--notes", required=True)
+    args = parser.parse_args()
+    if len(args.notes) > 2000:
+        parser.error("Notes must be at most 2000 characters")
+    OUT.mkdir(parents=True, exist_ok=True)
+    key = beta.keypair()
+    if not args.resume:
+        prepare(args.identity, key)
+    finish(args.profile, key, args.notes)
+
+
+if __name__ == "__main__":
+    main()

@@ -7,7 +7,7 @@ import json
 import sys
 
 from . import MailError, agents, auth, managed, profiles, service, signatures, storage
-from . import background, desktop_review, sync_settings
+from . import background, desktop_migration, desktop_review, sync_settings
 from .cache import Mailbox, connect
 from .hx_session import open_session
 
@@ -38,7 +38,7 @@ def hosts():
     for host, path in agents._paths().items():
         try:
             text = agents._read(path)
-            state = "registered" if text == agents._merge(host, text, SERVER, entry) else (
+            state = "registered" if desktop_migration.migrated(host, text, entry) or text == agents._merge(host, text, SERVER, entry) else (
                 "detected" if host in found else "not detected")
         except (MailError, ValueError, TypeError, OSError, AttributeError):
             state = "check configuration"
@@ -154,10 +154,17 @@ def dispatch(data):
         return service.control()
     if op == "hosts":
         return dict(hosts=hosts())
+    if op == "upgrade-preview":
+        return desktop_migration.preview()
+    if op == "upgrade-apply":
+        return desktop_migration.apply(data["items"])
     if op == "register":
         if not data["hosts"] or not set(data["hosts"]) <= set(agents.HOSTS):
             raise MailError("Choose a supported app.")
         _, entry = agents.configuration("default", confirmation="desktop")
+        for host in data["hosts"]:
+            if desktop_migration.migrated(host, agents._read(agents._paths()[host]), entry):
+                raise MailError("This app already uses the beta through its outlook connection.")
         with redirect_stdout(io.StringIO()):
             agents.install(data["hosts"], SERVER, entry)
         return dict(hosts=hosts())

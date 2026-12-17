@@ -8,17 +8,17 @@ Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or n
 
 ## Desktop beta
 
-The Mac app uses an independent channel. Never publish a beta to the stable
-tap or mark a beta as GitHub Latest. The formula builder refuses prereleases.
+The Mac app uses an independent channel. Never replace the stable
+formula with a beta or mark a beta as GitHub Latest. The formula builder refuses prereleases.
 Use an Apple silicon Mac, Xcode, uv and a clean reviewed checkout. To prepare
-a later beta, run `.venv/bin/python scripts/bump_version.py 1.0.0b4` with the
+a later beta, run `.venv/bin/python scripts/bump_version.py 1.0.0b5` with the
 next unused number, then sync the locked environment.
 
 ```sh
 uv sync --all-packages --locked
 EXCHANGE_MAIL_TEST_LAUNCHD=1 .venv/bin/python -m unittest discover -s tests -q
 .venv/bin/python -m scripts.check_hx_map
-.venv/bin/python -m scripts.build_beta --notes "Short release notes"
+.venv/bin/python -m scripts.notarize_beta --identity "$DEVELOPER_ID_SHA1" --notes "Short release notes"
 .venv/bin/python -m scripts.test_beta
 git diff --check
 ```
@@ -27,8 +27,18 @@ The builder uses a relocatable uv-managed CPython 3.13.12 and hash-locked
 dependencies. It generates the app, DMG, update ZIP and signed manifest in
 `dist/beta`. The test installs that ZIP over a disposable placeholder, checks
 the private review channel and a fresh MCP catalog with no real account.
-The release is ad hoc signed locally. Apple distribution signing and
-notarization are pending.
+Use `security find-identity -v -p codesigning` to select the authorized
+Developer ID Application SHA-1 identity. Store notarization credentials
+interactively with `xcrun notarytool store-credentials exchange-mail-beta`.
+Do not put secrets in the environment, source tree or shell arguments.
+
+The release build signs the embedded runtime and app with hardened runtime
+and secure timestamps, then signs and submits the DMG to Apple. It staples
+and assesses both tickets before creating the ZIP and signed feed. If the
+wait times out, rerun with `--resume` in place of `--identity …` to wait
+for the saved submission under `dist/beta/notary-<version>`. Inspect any
+rejection with `xcrun notarytool log ID --keychain-profile exchange-mail-beta`.
+Use `scripts.build_beta` only for ad hoc local tests before a release build.
 
 **Keep the publisher key private.** The first build creates a mode-0600 Ed25519
 key at `dist/.beta-signing/publisher.ed25519`. Back it up securely before
@@ -44,6 +54,13 @@ This last asset activates the update for opted-in users. Keep both releases
 out of Latest. Never replace an already released ZIP. To fix a bad release,
 increment the beta number and publish a corrected build. The updater rejects
 downgrades and changes to the expected version during an install.
+
+After verifying the public download, update `Casks/exchange-mail-beta.rb`
+in the tap. Match `version "1.0.0,N"` to the bundle's short and build versions
+and pin the SHA-256 of the final stapled DMG. Retain `auto_updates true`.
+Verify `brew style --cask`, `brew audit --cask` and `brew livecheck --cask`
+for the cask and test a fresh install and upgrade in isolation.
+Leave `Formula/exchange-mail.rb` untouched during a beta release.
 
 ## Prepare a release
 

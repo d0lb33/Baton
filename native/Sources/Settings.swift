@@ -37,7 +37,7 @@ struct Updates: View {
         Card {
             Text("Privacy & access").font(.headline)
             Hint("The beta uses the same Keychain, encrypted mail cache and account preferences as the CLI. Opening a cached message does not mark it read. Remote images are blocked.")
-            Button("Run setup again…") { m.step = 0; m.setup = true }
+            Button("Run setup again…") { m.perform("Checking Homebrew…") { try await m.reviewUpgrade(); m.step = 0; m.setup = true } }
         }
     }
 }
@@ -70,7 +70,7 @@ struct Hosts: View {
                     Text(state.capitalized).foregroundStyle(.secondary)
                 }
             }
-            Hint("Adds outlook-beta to your user configuration. Restart the selected apps once to load it. Existing outlook connections stay active and may expose duplicate tools. Disable those entries in the host if you only want beta approvals.")
+            Hint("Adds outlook-beta to your user configuration. Restart the selected apps once to load it. To move an existing Homebrew outlook connection instead, run setup again in General & updates.")
         }.task {
             do { rows = try await Bridge.request("hosts").rows("hosts") }
             catch { m.error = error.localizedDescription }

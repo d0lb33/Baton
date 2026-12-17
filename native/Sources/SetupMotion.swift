@@ -125,7 +125,7 @@ struct SetupRail: View {
 }
 
 /// An open paper envelope with the back, insert and front folds at different depths.
-private struct LetterScene: View {
+struct LetterScene: View {
     let step: Int
     let pointer: SetupPointer
     let reduced: Bool

@@ -91,7 +91,7 @@ for key, value in build_time_vars.items():
         script.chmod(0o755)
 
 
-def build(work, public):
+def build(work, public, destination=APP):
     app = work / channel.NAME
     contents = app / "Contents"
     resources = contents / "Resources"
@@ -124,10 +124,10 @@ def build(work, public):
     channel.test(app)
     for name in ("exchange-mail", "exchange-mail-mcp"):
         run(resources / "bin" / name, "--version")
-    if APP.exists():
-        channel.swap(APP, app)
+    if destination.exists():
+        channel.swap(destination, app)
     else:
-        os.replace(app, APP)
+        os.replace(app, destination)
 
 
 def package(work, key, notes, dmg):

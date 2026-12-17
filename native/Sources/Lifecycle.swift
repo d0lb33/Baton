@@ -51,7 +51,7 @@ func sample(_ op:String) -> Row {
     window.orderFrontRegardless()
     model.setup = true
     _ = Task {
-        for i in 0..<(trayMovie ? 4 : movie ? 6 : 10) {
+        for i in 0..<(CommandLine.arguments.contains("--upgrade") ? 1 : trayMovie ? 4 : movie ? 6 : 10) {
             if i == (trayMovie ? 0 : 1) {
                 model.label = "work"
                 model.loaded = true
@@ -61,7 +61,9 @@ func sample(_ op:String) -> Row {
                 model.hostNames = ["Claude","Codex"]
                 model.accounts = [["account":"work","address":"alex@example.org","access":"read","identity":"fixture"]]
             }
-            if trayMovie {
+            if CommandLine.arguments.contains("--upgrade") {
+                model.upgradePlan = ["items":["codex","claude-code","claude-desktop","sync:work"].map { ["name":$0,"token":"fixture"] }]
+            } else if trayMovie {
                 model.setup = false
                 switch i {
                 case 0:

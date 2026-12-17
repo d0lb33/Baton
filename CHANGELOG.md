@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0 Beta 4 · 2026-12-17 · public prerelease
+
+- Install the Developer ID signed and notarized app through the separate
+  `d0lb33/mail/exchange-mail-beta` cask or the disk image.
+- Upgrade from a Homebrew CLI setup in one screen. Choose existing managed
+  connections and running sync jobs, keep permissions and cached mail,
+  and choose whether to install future beta updates automatically.
+- Check selected files for changes and attempt to restore prior settings
+  if a migration fails. Leave custom entries and stopped jobs untouched.
+
 ## 1.0 Beta 3 · 2026-12-17 · public prerelease
 
 - Click the menu bar counts to open unread Inbox mail or drafts in the cache.

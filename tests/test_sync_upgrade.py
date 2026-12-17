@@ -214,3 +214,29 @@ class Upgrade(unittest.TestCase):
             self.assertEqual(rows[1][1:3], ["work", "2026-01-31"])
         finally:
             subprocess.run(["/bin/launchctl", "bootout", self.target], check=True)
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.getenv("EXCHANGE_MAIL_TEST_LAUNCHD") == "1",
+                         "opt-in macOS desktop migration smoke test")
+    def test_desktop_handoff_preserves_running_job_history_and_settings(self):
+        from exchange_mail import desktop_migration as migration
+        binary = self.install("1.0.0b4") / "bin"
+        saved = self.config.read_bytes()
+        subprocess.run(["/bin/launchctl", "bootstrap", f"gui/{os.getuid()}", str(self.plist)], check=True)
+        try:
+            self.wait_for("0.6.1")
+            with patch.object(migration, "desktop_bin", return_value=binary), \
+                    patch.object(migration.agents, "desktop_bin", return_value=binary), \
+                    patch.object(migration.agents, "_paths", return_value={}), \
+                    patch.object(sync_settings, "desktop_bin", return_value=binary), \
+                    patch.object(migration.managed, "current", return_value=(hx_account("synthetic"), None)), \
+                    patch.object(migration, "_brew", side_effect=lambda cmd, tool: cmd == str(self.command)):
+                plan = migration.preview()
+                self.assertEqual([item["name"] for item in plan["items"]], ["sync:work"])
+                migration.apply(plan["items"])
+                self.assertEqual(migration.preview()["items"], [])
+            rows = self.wait_for("1.0.0b4")
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[-1][1:3], ["work", "2026-01-31"])
+            self.assertEqual(self.config.read_bytes(), saved)
+        finally:
+            subprocess.run(["/bin/launchctl", "bootout", self.target], check=False)
