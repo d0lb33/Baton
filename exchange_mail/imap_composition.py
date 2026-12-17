@@ -17,7 +17,7 @@ from .imap_client import MAX_MESSAGE
 
 
 def _unsupported():
-    return MailError("This draft has unsupported content. Review it directly in Yahoo.",
+    return MailError("This draft has unsupported content. Review it in the original mail app.",
                      code="send_review_required")
 
 

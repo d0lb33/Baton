@@ -1,4 +1,4 @@
-"""Yahoo-specific CLI adapters. All remote mutations use the same grants and validators as MCP."""
+"""IMAP CLI adapters. All remote mutations use the same grants and validators as MCP."""
 from contextlib import closing
 import mimetypes
 import threading
@@ -78,7 +78,7 @@ def write_fields(args, tool, draft_body):
         fields = dict(preview=args.preview, include_contents=args.include_contents)
         fields.update({"folder": args.folder} if cmd == "delete-folder" else {"folders": args.folders})
     else:
-        raise MailError("This Yahoo operation is unavailable.", code="tool_unavailable")
+        raise MailError("This IMAP operation is unavailable.", code="tool_unavailable")
     return tool, fields, []
 
 
@@ -121,7 +121,15 @@ def sync(args, identity):
             return dict(source="imap", result=dict(messages=count, files=files, summaries_only=args.summaries_only))
         config = dict(after=args.after, before=args.before, summaries_only=args.summaries_only, attachments=args.attachments)
         if args.folder.casefold() == "all":
-            folders = [r["folder_id"] for r in client.folders() if r["selectable"]]
+            directory = [r for r in client.folders() if r["selectable"]]
+            if client.provider == "gmail":
+                # Each label can expose another UID for the same mail. Mirror
+                # All Mail once, plus the two scopes that Gmail excludes.
+                roles = ("allmail", "junk", "deleteditems")
+                directory = [r for role in roles for r in directory if r.get("special_use") == role]
+                if sum(r["special_use"] == "allmail" for r in directory) != 1:
+                    raise MailError("Gmail All Mail is unavailable. Select one label.", code="folder_not_discovered")
+            folders = [r["folder_id"] for r in directory]
         else:
             folders = [args.folder]
         stop = threading.Event()

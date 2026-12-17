@@ -23,9 +23,9 @@ def inventory():
             continue
         with profiles.select(label):
             row = dict(account=label, status="sign_in_required", access="none")
-            if imap_account.configured():
-                row["provider"] = "yahoo"
             try:
+                if provider := imap_account.provider_name():
+                    row["provider"] = provider
                 identity, address = managed.current()
                 status = "account_changed" if label in shared else "private"
                 row.update(identity=identity, address=address, status=status)
@@ -161,10 +161,10 @@ def mailbox(identity, op, data):
     raise MailError("Unrecognized mailbox action.")
 
 
-def yahoo_mailbox(identity, op, data):
+def imap_mailbox(identity, op, data):
     """Polling the tray and browsing cached messages must never open a network connection."""
     with closing(connect()) as db:
-        box = ImapMailbox(db, identity)
+        box = ImapMailbox(db, identity, provider=imap_account.provider_name())
         if op == "folders":
             return {"folders": box.folders()}
         if op == "search":
@@ -195,7 +195,7 @@ def yahoo_mailbox(identity, op, data):
                 local_id=data["local_id"], expected_subject=data["expected_subject"],
                 expected_revision=data["revision"], subject=data["subject"], body=data["body"],
                 preserve_quote=data["quote"] is True), access="drafts")["result"]
-    raise MailError("Unsupported Yahoo mailbox action.", code="tool_unavailable")
+    raise MailError("Unsupported IMAP mailbox action.", code="tool_unavailable")
 
 
 def dispatch(data):
@@ -229,11 +229,17 @@ def dispatch(data):
         return desktop_update.run(data)
     label = profiles.normalize(data["account"])
     with profiles.select(label):
-        if op == "yahoo-login":
-            return imap_account.login(data["email"], data["password"], reconnect=data.get("reconnect") is True)
+        if op in ("imap-login", "gmail-login", "yahoo-login"):
+            provider = data.get("provider") if op == "imap-login" else op.removesuffix("-login")
+            if provider not in ("gmail", "yahoo") or data.get("provider", provider) != provider:
+                raise MailError("Choose Gmail or Yahoo Mail.", code="invalid_account")
+            if imap_account.provider_name() not in (None, provider):
+                raise MailError("Choose the original provider for this profile.", code="account_conflict")
+            return imap_account.login(data["email"], data["password"],
+                                      reconnect=data.get("reconnect") is True, provider=provider)
         if op == "login":
             if imap_account.configured():
-                raise MailError("This profile belongs to Yahoo.", code="account_conflict")
+                raise MailError("This profile uses IMAP. Choose its original mail provider.", code="account_conflict")
             if label == profiles.DEFAULT and not auth.SESSION.exists():
                 raise MailError("Choose a new named profile. The default profile belongs to the CLI.")
             if auth.SESSION.exists() and not data.get("reconnect"):
@@ -276,7 +282,7 @@ def dispatch(data):
             signatures.change(identity, data["slot"], data.get("entry"))
             return signatures.load(identity)
         if identity.startswith("imap-account:"):
-            return yahoo_mailbox(identity, op, data)
+            return imap_mailbox(identity, op, data)
         return mailbox(identity, op, data)
 
 

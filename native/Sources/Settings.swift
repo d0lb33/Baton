@@ -135,8 +135,11 @@ struct Sync: View {
                 Text("On demand").tag("on_demand"); Text("Inbox").tag("inbox"); Text("Inbox + folders").tag("extended")
             }.pickerStyle(.segmented).labelsHidden()
             if mode == "extended" {
+                if m.imapProvider == .gmail {
+                    Hint("Gmail labels appear as folders. A message with several labels can appear in more than one folder.")
+                }
                 HStack {
-                    Menu("Add cached folder") {
+                    Menu("Add folder") {
                         ForEach(choices,id:\.self) { f in Button(f) { add(f) } }
                     }.fixedSize()
                     TextField("Or enter a folder path",text:$extra).textFieldStyle(.roundedBorder).onSubmit { add(extra) }
@@ -153,8 +156,8 @@ struct Sync: View {
                         Text(value == 0 ? "All available history" : "Last \(value) days").tag(value)
                     }
                 }
-                if m.isYahoo {
-                    Hint("Baton listens for Yahoo Inbox changes and checks for missed notifications. Additional folders refresh about every 90 seconds.")
+                if let provider = m.imapProvider {
+                    Hint("Baton listens for \(provider.name) Inbox changes and checks for missed notifications. Additional folders refresh about every 90 seconds.")
                 }
                 Toggle("Cache attachment contents automatically",isOn:$files)
                 Hint("Starts a login job that runs even when Baton is closed. Large folders and attachments can use significant storage and network data.")
@@ -170,12 +173,17 @@ struct Sync: View {
                 files = config.flag("attachments")
                 folders = Array(config.strings("folders").dropFirst())
                 choices = try await Bridge.request("folders",target).rows("folders").compactMap {
-                    if m.isYahoo && !$0.flag("selectable") { return nil }
+                    if m.isIMAP && !$0.flag("selectable") { return nil }
                     let name = $0.text("path",$0.text("display_name",$0.text("folder")))
                     return ["inbox","unknown",""].contains(name.lowercased()) ? nil : name
                 }
-                let defaults = m.isYahoo ? ["archive","sentitems","drafts"] : ["Archive","Sent Items","Drafts"]
-                choices = Array(Set(choices + (m.isYahoo && !choices.isEmpty ? [] : defaults))).sorted()
+                let defaults: [String]
+                switch m.imapProvider {
+                case .gmail: defaults = ["sentitems","drafts"]
+                case .yahoo: defaults = ["archive","sentitems","drafts"]
+                case nil: defaults = ["Archive","Sent Items","Drafts"]
+                }
+                choices = Array(Set(choices + (m.isIMAP && !choices.isEmpty ? [] : defaults))).sorted()
                 ready = true
             } catch { if !Task.isCancelled { m.error = error.localizedDescription } }
         }

@@ -1,7 +1,7 @@
 """Read-only IMAP operations shared by the CLI and MCP account dispatcher."""
 from copy import deepcopy
 
-from . import MailError, bulk, hx_search, result_view
+from . import MailError, bulk, gmail, hx_search, result_view
 from .imap_actions import REFERENCE_PATTERN, parse_reference
 from .imap_client import ImapMailbox
 from .hx_tools import _body_page, tool_catalog, validate_arguments
@@ -12,7 +12,7 @@ SUPPORTED_TOOLS = frozenset({
 })
 
 
-def _schemas():
+def _schemas(provider):
     # Retain the same paging bounds, ID validation and result controls as Exchange.
     catalog, _ = tool_catalog(live=True, cached=False, allow_writes=False, allow_send=False,
                               supports_search=True, supports=lambda *roots: True)
@@ -37,13 +37,18 @@ def _schemas():
     search["received_after"]["description"] = "Include mail received from midnight on YYYY-MM-DD."
     search["received_before"]["description"] = "Exclude mail received from midnight on YYYY-MM-DD."
     search["has_attachments"]["description"] = "Local cache only. Matches confirmed MIME attachments."
+    if provider == "gmail":
+        schemas["read_message"]["properties"]["email_id"].update(
+            pattern=gmail.REFERENCE_PATTERN, description="Profile-bound Gmail reference stable across labels.")
+        search["query"]["description"] = "Live Gmail search syntax. Local searches use literal text."
+        search["has_attachments"]["description"] = "Live has:attachment or cached MIME attachments."
     return schemas
 
 
-_SCHEMAS = _schemas()
+_SCHEMAS = {name: _schemas(name) for name in ("gmail", "yahoo")}
 
 
-def catalog():
+def catalog(provider="yahoo"):
     """Describe the account-specific subset without opening a session."""
     descriptions = {
         "list_folders": "List Yahoo folders, including empty folders and selectable status.",
@@ -55,11 +60,15 @@ def catalog():
         "list_attachments": "List attachment IDs on a single message.",
         "read_attachment": "Read a page of attachment data. Offset and limit count raw bytes.",
     }
+    if provider == "gmail":
+        descriptions.update(list_folders="List Gmail labels and special-use mailboxes.",
+                            search_mail="Live Gmail syntax via X-GM-RAW. All Mail excludes Spam and Trash. "
+                                        "Select those folders explicitly. Local queries use literal text.")
     return [dict(name=name, description=descriptions[name], annotations={"readOnlyHint": True},
-                 inputSchema=deepcopy(schema)) for name, schema in sorted(_SCHEMAS.items())]
+                 inputSchema=deepcopy(schema)) for name, schema in sorted(_SCHEMAS[provider].items())]
 
 
-def validate(name, arguments):
+def validate(name, arguments, *, provider="yahoo"):
     """Validate before opening an IMAP connection. Never reinterpret writes as reads."""
     if not isinstance(name, str) or name not in SUPPORTED_TOOLS:
         raise MailError("Tool unavailable for this IMAP account.", code="tool_unavailable")
@@ -75,15 +84,15 @@ def validate(name, arguments):
             value = arguments.get(key)
             if type(value) is type(default) and value == default:
                 del arguments[key]
-    args = validate_arguments(_SCHEMAS[name], arguments)
+    args = validate_arguments(_SCHEMAS[provider][name], arguments)
     if "folder" in args and not args["folder"].strip():
         raise MailError("Select a folder from list_folders.", code="invalid_folder")
     if "email_id" in args:
-        parse_reference(args["email_id"])
+        (gmail.parse_reference if provider == "gmail" else parse_reference)(args["email_id"])
     if name == "search_mail":
         hx_search.zone(args["time_zone"])
         hx_search.bounds(args["received_after"], args["received_before"], args["time_zone"])
-        if args["has_attachments"] and args["source"] != "local":
+        if provider != "gmail" and args["has_attachments"] and args["source"] != "local":
             raise MailError("IMAP attachment filtering requires source=local and cached MIME results.",
                             code="invalid_arguments")
     return args
@@ -122,7 +131,8 @@ def _page(client, name, args, local, check_cancelled):
         filters["has_attachments"] = True
     method = client.search if name == "search_mail" else client.list_messages
     extra = {}
-    if name == "search_mail" and not local and args["folder"].strip().casefold() == "all":
+    gmail_live = not local and getattr(client, "provider", None) == "gmail"
+    if name == "search_mail" and not local and not gmail_live and args["folder"].strip().casefold() == "all":
         rows, next_offset, extra = _across_folders(client, filters, limit, offset, check_cancelled)
         extra["order"] = "folder_then_descending_uid"
     else:
@@ -134,7 +144,7 @@ def _page(client, name, args, local, check_cancelled):
             next_offset = client.next_offset
             extra["total_count"] = client.total_count
     reasons = ["local_cache_only"] if local else []
-    if args.get("has_attachments"):
+    if local and args.get("has_attachments"):
         reasons.append("known_attachments_only")
     if next_offset is not None:
         reasons.append("more_pages")
@@ -143,7 +153,10 @@ def _page(client, name, args, local, check_cancelled):
                     local_only=local, folder=args["folder"])
     coverage.update(extra)
     if name == "search_mail":
-        coverage["query_mode"] = "literal"
+        coverage["query_mode"] = "gmail" if gmail_live else "literal"
+        if gmail_live and args["folder"].strip().casefold() == "all":
+            coverage["scope"] = "allmail"
+            coverage["excluded"] = ["spam", "trash"]
         if "time_zone" in filters:
             coverage["time_zone"] = filters["time_zone"]
     return rows, coverage
@@ -172,7 +185,8 @@ def _batch(client, args, check_cancelled):
 
 def call(client, name, arguments, *, check_cancelled=None):
     """Return the standard source/result envelope, with explicit cache coverage."""
-    return execute(client, name, validate(name, arguments), check_cancelled=check_cancelled)
+    provider = "gmail" if getattr(client, "provider", None) == "gmail" else "yahoo"
+    return execute(client, name, validate(name, arguments, provider=provider), check_cancelled=check_cancelled)
 
 
 def execute(client, name, args, *, check_cancelled=None):

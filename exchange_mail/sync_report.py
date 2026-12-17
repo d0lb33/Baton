@@ -1,5 +1,5 @@
 """Local-only progress shared by daemon status and the managed MCP tool."""
-from . import MailError
+from . import MailError, imap_providers
 
 
 def health(config, worker, now):
@@ -22,7 +22,7 @@ def health(config, worker, now):
     # Push can be silent until the 600 second transport timeout. Do not
     # interpret a lack of new mail as proof that the session has failed.
     limit = 900 if mode == "streaming" else max(120, 3 * worker.get("interval", 30))
-    if mode == "streaming" and worker.get("provider") == "yahoo":
+    if mode == "streaming" and worker.get("provider") in imap_providers.PROVIDERS:
         limit = 240
     uptime = now - worker.get("started", now)
     if age is None or mode in ("connecting", "starting"):
@@ -83,9 +83,9 @@ def progress(box, folder, now):
 
 
 def _connection(worker):
-    yahoo = worker.get("provider") == "yahoo"
-    push = "IMAP IDLE" if yahoo else "Exchange Push"
-    if yahoo and not worker.get("push_only") and worker.get("counter_checks"):
+    imap = worker.get("provider") in imap_providers.PROVIDERS
+    push = "IMAP IDLE" if imap else "Exchange Push"
+    if imap and not worker.get("push_only") and worker.get("counter_checks"):
         push += " + change checks"
     if not worker.get("running"):
         return "Stopped", "Offline"
@@ -100,7 +100,7 @@ def _connection(worker):
         return "Reconnecting", f"Retry delay {delay} seconds" if delay else "Retrying"
     if mode == "connecting":
         return "Connecting", push
-    return "Starting", "Waiting for Yahoo" if yahoo else "Waiting for Exchange"
+    return "Starting", f"Waiting for {imap_providers.get(worker['provider']).title}" if imap else "Waiting for Exchange"
 
 
 def _history(job):

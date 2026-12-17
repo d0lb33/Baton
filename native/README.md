@@ -1,14 +1,16 @@
 # Baton for Mac
 
-## Yahoo Mail in the 1.1 beta
+## Gmail and Yahoo Mail in the 1.1 beta
 
-1. In **Accounts**, select **Add mailbox…**, then **Add another mailbox** if prompted. Choose **Yahoo Mail**.
-2. Choose a new profile name and enter your Yahoo, Ymail or Rocketmail address. Create an app password in Yahoo Account Security. Enter it only in the secure field and select **Connect Yahoo Mail**.
+1. In **Accounts**, select **Add mailbox…**, then **Add another mailbox** if prompted. Choose **Gmail** or **Yahoo Mail**.
+2. Choose a new profile name and enter the email address for that provider. Enter an app password only in the secure field and select **Connect Gmail** or **Connect Yahoo Mail**.
+   - For Gmail or Google Workspace, enable 2-Step Verification and [create a Google app password](https://myaccount.google.com/apppasswords). Your organization may restrict this option.
+   - For Yahoo, Ymail or Rocketmail, create an app password in Yahoo Account Security.
 3. Choose **Keep private and continue** to use the mailbox yourself. To share, choose read, draft or management access. Enable requests to send and disk export separately. Each send needs your approval. Revoke this in **Accounts → Stop sharing…**.
 4. Choose signatures for new mail and replies. Under **Background sync**, select on demand, Inbox or Inbox plus additional folders. Automatic sync can download bodies and attachments while the app is closed.
-5. In **Cached mail**, select **Refresh Inbox** to load the newest 20 summaries. Select a message and choose **Fetch message** to cache the text without marking it read. Select an attachment to fetch it. Search here covers downloaded content. For a live search use [the CLI or MCP](../README.md#try-yahoo-in-the-beta).
+5. In **Cached mail**, select **Refresh Inbox** to load the newest 20 summaries. Select a message and choose **Fetch message** to cache the text without marking it read. Select an attachment to fetch it. Search here covers downloaded content. For live search use the CLI or MCP for [Gmail](../README.md#try-gmail-in-the-beta) or [Yahoo](../README.md#try-yahoo-in-the-beta).
 
-The app stores the login encrypted with a Keychain-protected key. **Sign in again…** accepts a replacement app password for the same address and keeps sharing settings. When reviewing a send request, editing creates a replacement Yahoo draft and requires fresh approval. If the server delays notifications, Baton also checks for changes periodically. The app keeps the existing bundle path and MCP registration name for upgrades.
+The app stores the login encrypted with a Keychain-protected key. **Sign in again…** accepts a replacement app password for the same address and keeps sharing settings. When reviewing a send request, editing creates a replacement draft and requires fresh approval. If the server delays notifications, Baton also checks for changes periodically. The app keeps the existing bundle path and MCP registration name for upgrades.
 
 ## Exchange Mail 1.0
 

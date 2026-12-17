@@ -2,11 +2,12 @@
 import base64
 from functools import wraps
 import imaplib
+import json
 import re
 
 from sqlcipher3 import dbapi2 as sqlite3
 
-from . import MailError, bulk, deletions
+from . import MailError, bulk, deletions, gmail
 from .imap_wire import _data, _invalid, _number, _quote
 
 
@@ -79,6 +80,189 @@ def _checked(action):
     return call
 
 
+# Gmail exposes labels as mailboxes with distinct UID spaces. Never remove a
+# message to archive it, or treat a system label as an ordinary user category.
+_GMAIL_RESERVED = {"[gmail]", "[googlemail]", "inbox", "draft", "drafts", "sent", "sent mail",
+                   "important", "starred", "trash", "all mail", "spam", "unread", "chats"}
+
+
+def _gmail_custom(name):
+    if (not isinstance(name, str) or not name or len(name) > 1024 or not name.isprintable()
+            or "\\" in name or name.split("/", 1)[0].casefold() in _GMAIL_RESERVED
+            or any(part in ("", ".", "..") for part in name.split("/"))):
+        raise MailError("Choose a Gmail user label outside system mailboxes.", code="invalid_folder")
+
+
+def _gmail_source(client, msg, record):
+    role = client._folders[msg["folder_id"]][1]["special_use"]
+    if (msg.get("is_draft") or role == "drafts" or b"\\deleted" in record[2]
+            or not msg.get("gmail_message_id") or not isinstance(msg.get("gmail_labels"), list)
+            or any(name.casefold() in (r"\draft", r"\drafts") for name in msg["gmail_labels"])):
+        raise MailError("Select a complete, non-draft Gmail message.", code="invalid_message")
+    if not role:
+        _gmail_custom(msg["folder_path"])
+    return role
+
+
+def _gmail_role(client, role):
+    found = [fid for fid, (_, meta) in client._folders.items()
+             if meta["special_use"] == role and meta["selectable"]]
+    if len(found) != 1:
+        raise MailError("A unique Gmail system mailbox is required.", code="invalid_folder")
+    return found[0]
+
+
+def _gmail_labels(client, msg):
+    """Include the selected mailbox when Gmail omits its label from a FETCH."""
+    role = client._folders[msg["folder_id"]][1]["special_use"]
+    labels = set(msg["categories"])
+    if not role:
+        labels.add(msg["folder_path"])
+    if role == "inbox" or any(name.casefold() == r"\inbox" for name in msg["gmail_labels"]):
+        labels.add(r"\Inbox")
+    return labels
+
+
+def _gmail_cache(client, source, saved, removed):
+    """Refresh cached aliases, retiring only label memberships verified absent by message ID."""
+    mid, dest = saved["gmail_message_id"], saved["folder_id"]
+    box = client.cache
+    lost = {removed} if removed else set()
+    if client._folders[dest][1]["special_use"] == "deleteditems":
+        # Gmail can hide the message in *all* other views when trashed.
+        rows = box.db.execute("""SELECT folder FROM messages WHERE account=? AND folder!=?
+            AND json_extract(summary,'$.gmail_message_id')=?""", (box.account, dest, mid))
+        lost.update(f for (f,) in rows if f in client._folders and client._folders[f][1]["selectable"])
+    for fid in lost:
+        client._select(fid)
+        if client._search_uids(["X-GM-MSGID", mid]):
+            raise _invalid()
+    active = _gmail_labels(client, saved)
+    state = json.dumps(dict(categories=sorted(active - {r"\Inbox"}),
+                            gmail_labels=sorted(set(saved["gmail_labels"]) | active),
+                            is_read=saved["is_read"], flagged=saved["flagged"]))
+    with box.db as db:
+        if "body" in source and "body" not in saved:
+            # A Gmail message ID identifies immutable content across views. File
+            # references include the UID, so only reuse the text and preview.
+            db.execute("""UPDATE messages SET summary=json_set(summary, '$.preview', ?),
+                details=json_set(summary, '$.preview', ?, '$.body', ?)
+                WHERE account=? AND id=? AND details IS NULL""",
+                       (source.get("preview", ""), source.get("preview", ""), source["body"],
+                        box.account, saved["local_id"]))
+        for fid in lost:
+            db.execute("""DELETE FROM messages WHERE account=? AND folder=?
+                AND json_extract(summary,'$.gmail_message_id')=?""", (box.account, fid, mid))
+        db.execute("""UPDATE messages SET summary=json_patch(summary, ?), details=json_patch(details, ?)
+            WHERE account=? AND json_extract(summary,'$.gmail_message_id')=?""", (state, state, box.account, mid))
+
+
+def _gmail_apply(client, msg, record, dest, command, expected, removed, *, label=False):
+    """One UID mutation. Verify the same Gmail message in the new view before retiring old rows."""
+    mid = msg["gmail_message_id"]
+    try:
+        _data(client.connection.uid(command[0], str(record[1]), *command[1:]))
+        saved, after = client.gmail_record(dest, mid)
+        _gmail_source(client, saved, after)
+        if (saved["gmail_message_id"] != mid or saved["folder_id"] != dest
+                or saved["is_read"] != msg["is_read"] or saved["flagged"] != msg["flagged"]
+                or (expected is not None and _gmail_labels(client, saved) != expected)):
+            raise _invalid()
+        _gmail_cache(client, msg, saved, removed)
+    except Exception:
+        raise MailError("Gmail change unconfirmed. Check the message and labels before continuing.",
+                        code="property_unconfirmed" if label else "move_unconfirmed") from None
+    result = dict(local_id=saved["local_id"], folder_id=dest, email_id=saved["email_id"],
+                  readback_verified=True, outcome="updated" if label else "moved")
+    if saved["local_id"] != msg["local_id"]:
+        result["previous_local_id"] = msg["local_id"]
+    if label:
+        result["categories"] = sorted(expected - {r"\Inbox"})
+    return result
+
+
+def _gmail_store(name, add):
+    wire = b"\\Inbox" if name == b"\\Inbox" else _quote(name)
+    return ("STORE", "+X-GM-LABELS" if add else "-X-GM-LABELS", b"(" + wire + b")")
+
+
+@_checked
+def _gmail_label(client, local, category, add, preview, check_cancelled):
+    if type(preview) is not bool:
+        raise MailError("Expected a boolean preview.", code="invalid_arguments")
+    _gmail_custom(category)
+    client.require_tool("set_categories")
+    client.folders()
+    matches = [(fid, wire) for fid, (wire, f) in client._folders.items()
+               if f["path"] == category and not f["special_use"] and f["selectable"]]
+    if len(matches) != 1:
+        raise MailError("Choose an existing Gmail user label by exact path.", code="folder_not_discovered")
+    target, wire = matches[0]
+    msg, record = client._live_record(local, readonly=preview)
+    role = _gmail_source(client, msg, record)
+    if role in ("deleteditems", "junk"):
+        raise MailError("Move this message to Inbox before changing labels.", code="invalid_folder")
+    labels = _gmail_labels(client, msg)
+    change = (category in labels) != add
+    if preview or not change:
+        return dict(local_id=local, folder_id=msg["folder_id"], categories=sorted(labels - {r"\Inbox"}),
+                    outcome="would_update" if change else "unchanged", readback_verified=not preview)
+    # Removing the currently selected label invalidates its UID immediately.
+    dest = _gmail_role(client, "allmail") if target == msg["folder_id"] else msg["folder_id"]
+    expected = labels | {category} if add else labels - {category}
+    if check_cancelled:
+        check_cancelled()
+    return _gmail_apply(client, msg, record, dest, _gmail_store(wire, add), expected,
+                        None if add else target, label=True)
+
+
+def _gmail_move(client, msg, record, dest, preview, check_cancelled):
+    src = msg["folder_id"]
+    source = _gmail_source(client, msg, record)
+    target, meta = client._folders[dest]
+    role = meta["special_use"]
+    labels = _gmail_labels(client, msg)
+    expected = labels.copy()
+    command = removed = None
+    if role == "deleteditems":
+        if source != "deleteditems":
+            command = ("MOVE", _quote(target))
+            removed, expected = src, None
+    elif source in ("deleteditems", "junk"):
+        if role != "inbox":
+            raise MailError("Restore this Gmail message to Inbox first.", code="invalid_folder")
+        command = ("MOVE", _quote(target))
+        removed, expected = src, None
+    elif role == "allmail":
+        # Archive removes only Inbox. A user label and the All Mail view can coexist.
+        if r"\Inbox" in labels:
+            command = _gmail_store(b"\\Inbox", False)
+            expected.remove(r"\Inbox")
+            removed = _gmail_role(client, "inbox")
+    elif src != dest:
+        name = r"\Inbox" if role == "inbox" else meta["path"]
+        wire = b"\\Inbox" if role == "inbox" else target
+        if source in ("inbox", None):
+            # Gmail already has the destination label? Remove only the source.
+            old = r"\Inbox" if source == "inbox" else msg["folder_path"]
+            old_wire = b"\\Inbox" if source == "inbox" else client._folders[src][0]
+            command = _gmail_store(old_wire, False) if name in labels else ("MOVE", _quote(target))
+            removed = src
+            expected.remove(old)
+        elif name not in labels:
+            # Virtual views (All Mail, Starred, Sent) are never moved out of.
+            command = _gmail_store(wire, True)
+        expected.add(name)
+    if command and command[0] == "MOVE" and b"MOVE" not in client.capabilities():
+        raise MailError("This Gmail move requires IMAP MOVE.", code="unsupported_imap_operation")
+    if preview or not command:
+        return dict(local_id=msg["local_id"], folder_id=src, subject=msg["subject"],
+                    outcome="would_move" if command else "already_there")
+    if check_cancelled:
+        check_cancelled()
+    return _gmail_apply(client, msg, record, dest, command, expected, removed)
+
+
 class ImapActions:
     """Mixin for a single selected, authenticated IMAP connection."""
 
@@ -96,6 +280,12 @@ class ImapActions:
     def require_tool(self, name):
         if name not in bulk.TOOLS and name not in deletions.TOOLS and name != "move_message":
             raise MailError("Unsupported IMAP action.", code="unsupported_imap_operation")
+        if self.provider == "gmail":
+            if name in ("delete_folder", "delete_folders"):
+                raise MailError("Gmail labels have no recoverable folder Trash.", code="unsupported_imap_operation")
+            if b"X-GM-EXT-1" not in self.capabilities():
+                raise MailError("Gmail extensions unavailable.", code="unsupported_imap_operation")
+            return
         if name in ("move_message", "move_messages", "delete_message", "delete_messages"):
             if not {b"MOVE", b"UIDPLUS"} <= self.capabilities():
                 raise MailError("Moving mail requires IMAP MOVE and UIDPLUS.", code="unsupported_imap_operation")
@@ -107,6 +297,8 @@ class ImapActions:
                         check_cancelled=None):
         if type(flagged) is bool and category is None and add is None:
             return self._flag(local_id, b"\\Flagged", flagged, preview, check_cancelled)
+        if self.provider == "gmail" and flagged is None and type(add) is bool:
+            return _gmail_label(self, local_id, category, add, preview, check_cancelled)
         if flagged is None and type(add) is bool and isinstance(category, str) and _KEYWORD.fullmatch(category):
             return self._flag(local_id, category.encode(), add, preview, check_cancelled)
         raise MailError("Specify a flag state or one ordinary IMAP keyword.", code="invalid_arguments")
@@ -128,16 +320,26 @@ class ImapActions:
                         folder_id=msg["folder_id"], subject=msg["subject"], readback_verified=False)
         if not change:
             return result
+        unstar = (self.provider == "gmail" and field == "flagged" and not desired and
+                  self._folders[msg["folder_id"]][1]["special_use"] == "flagged")
+        dest = _gmail_role(self, "allmail") if unstar else None
         if check_cancelled:
             check_cancelled()
         try:
             op = "+FLAGS.SILENT" if desired else "-FLAGS.SILENT"
             _data(self.connection.uid("STORE", str(record[1]), op, b"(" + flag + b")"))
             # Re-select so a transient session-only flag cannot look durable.
-            after, verified = self._live_record(local)
-            if (after["id"] != msg["id"] or (flag.lower() in verified[2]) != desired
+            if unstar:
+                after, verified = self.gmail_record(dest, msg["gmail_message_id"])
+                result.update(local_id=after["local_id"], previous_local_id=local, email_id=after["email_id"])
+            else:
+                after, verified = self._live_record(local)
+            if ((not unstar and after["id"] != msg["id"]) or (flag.lower() in verified[2]) != desired
+                    or after.get("gmail_message_id") != msg.get("gmail_message_id")
                     or (field != "is_read" and after["is_read"] != msg["is_read"])):
                 raise _invalid()
+            if self.provider == "gmail":
+                _gmail_cache(self, msg, after, msg["folder_id"] if unstar else None)
         except Exception:
             code = "read_state_unconfirmed" if field == "is_read" else "property_unconfirmed"
             raise MailError("Change unconfirmed. Refresh the message before taking further action.",
@@ -151,7 +353,9 @@ class ImapActions:
 
     def move_destination(self, selector):
         fid = self._move_folder(selector)
-        target = self._folders[fid][0]
+        target, meta = self._folders[fid]
+        if self.provider == "gmail" and meta["special_use"] in ("inbox", "allmail"):
+            return fid, target
         _ordinary_target(self, target)
         return fid, target
 
@@ -176,10 +380,12 @@ class ImapActions:
             target = self._folders[dest][0]
         source = self._move_folder(from_folder_id) if from_folder_id else None
         msg, record = self._live_record(local, readonly=preview)
-        if reviewed is not None and any(msg.get(k) != reviewed[k] for k in ("id", "subject", "from")):
+        if reviewed is not None and any(msg.get(k) != value for k, value in reviewed.items()):
             raise _conflict()
         if source and msg["folder_id"] not in (source, dest):
             raise _conflict()
+        if self.provider == "gmail":
+            return _gmail_move(self, msg, record, dest, preview, check_cancelled)
         same = msg["folder_id"] == dest
         result = dict(local_id=local, folder_id=msg["folder_id"], outcome="already_there")
         if preview:
@@ -285,6 +491,12 @@ def _ordinary_target(client, target):
             raise MailError("Use the confirmed deletion workflow to move mail or folders to Trash.",
                             code="confirmation_required")
 
+    if client.provider == "gmail":
+        _gmail_custom(gmail.decode_label(target))
+        for raw, meta in client._folders.values():
+            if meta["special_use"] and (raw == target or target.startswith(raw + b"/")):
+                raise MailError("Choose a custom Gmail label.", code="invalid_folder")
+
 
 def _available(client, target):
     if any(raw.lower() == target.lower() for raw, _ in client._folders.values()):
@@ -314,6 +526,8 @@ def _tree(client, fid):
     for member, (wire, child) in client._folders.items():
         if member != fid and (not prefix or not wire.startswith(prefix)):
             continue
+        if client.provider == "gmail":
+            _gmail_custom(child["path"])
         if child["special_use"] or not child["selectable"]:
             raise MailError("Select a custom folder without protected children.", code="invalid_folder")
         _, epoch, count = client._select(member)
@@ -368,7 +582,9 @@ def _rebind_folder(cache, old, new, epoch):
 def _plan(client, selector, messages, trash):
     raw, meta = client._folders[trash]
     if messages:
-        msg, _ = client._live_record(selector)
+        msg, record = client._live_record(selector)
+        if client.provider == "gmail":
+            _gmail_source(client, msg, record)
         fid = msg["folder_id"]
         source, folder = client._folders[fid]
         if meta["delimiter"] and source.startswith(raw + meta["delimiter"].encode()):
@@ -376,7 +592,10 @@ def _plan(client, selector, messages, trash):
         row = dict(local_id=selector, from_folder_id=fid, subject=msg["subject"],
                    sender=msg.get("from"), previous_path=folder["path"], destination=meta["path"],
                    outcome="already_there" if fid == trash else "would_move")
-        return row, {k: msg.get(k) for k in ("id", "subject", "from")}
+        identity = {k: msg.get(k) for k in ("id", "subject", "from")}
+        if client.provider == "gmail":
+            identity["gmail_message_id"] = msg["gmail_message_id"]
+        return row, identity
     fid = client._move_folder(selector)
     source, folder = client._folders[fid]
     delim = _delimiter(meta).encode()
@@ -418,6 +637,10 @@ def run(client, name, *, preview=True, include_contents=False, confirm=None, che
         if check_cancelled:
             check_cancelled()
         row, identity = _plan(client, selector, messages, trash)
+        if messages and client.provider == "gmail":
+            if identity["gmail_message_id"] in selected:
+                raise MailError("Choose one row per Gmail message.", code="invalid_arguments")
+            selected.add(identity["gmail_message_id"])
         if not messages:
             target, tree = identity
             if selected.intersection(tree):
@@ -453,9 +676,11 @@ def run(client, name, *, preview=True, include_contents=False, confirm=None, che
             check_cancelled()
         try:
             if messages:
-                client._move(row[key], from_folder_id=row["from_folder_id"], to_folder_id=trash,
-                             reviewed=identity, check_cancelled=check_cancelled)
+                moved = client._move(row[key], from_folder_id=row["from_folder_id"], to_folder_id=trash,
+                                     reviewed=identity, check_cancelled=check_cancelled)
                 updated = dict(item, folder_id=trash, readback_verified=True)
+                if client.provider == "gmail":
+                    updated.update(destination_local_id=moved["local_id"], email_id=moved["email_id"])
             else:
                 client.folders()
                 if _trash(client) != trash or _plan(client, row[key], False, trash) != (row, identity):

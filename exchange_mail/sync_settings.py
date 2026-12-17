@@ -229,7 +229,7 @@ def review(identity):
                   f"{old['days'] or 'all'} days · attachments {'automatic' if old['attachments'] else 'on demand'}")
         print(f"Sync for {profiles.active} · {address or 'signed in'} across all apps")
         if identity.startswith("imap-account:"):
-            print("Yahoo watches Inbox using IMAP IDLE or polling. Additional folders refresh periodically.")
+            print("Baton watches Inbox using IMAP IDLE or polling. Additional folders refresh periodically.")
         print("  1  On demand only\n  2  Background Inbox with message bodies\n"
               "  3  Extended background sync with additional folders")
         default = {"inbox": "2", "extended": "3"}.get(old.get("mode"), "2" if not old else "1")
@@ -364,9 +364,9 @@ def status(identity, *, cli=False, include_totals=True, db=None):
                                     "history", "background_error", "retry_in", "interval", "folder",
                                     "connections", "started", "push_only", "version", "folder_checked",
                                     "last_disconnect", "disconnected_at") if k in state}
-    yahoo = bool(identity and identity.startswith("imap-account:"))
-    if yahoo:
-        worker["provider"] = "yahoo"
+    imap = bool(identity and identity.startswith("imap-account:"))
+    if imap:
+        worker["provider"] = imap_account.provider_name()
     if config["mode"] == "on_demand" and "bodies" in state:
         worker["bodies"] = state["bodies"]
     report = dict(settings=config, start_at_login=_plist().is_file(), worker=worker, folders=[])
@@ -374,9 +374,9 @@ def status(identity, *, cli=False, include_totals=True, db=None):
         folders = config.get("folders", [worker.get("folder", "inbox")] if worker.get("running") else [])
         own = db is None
         with (closing(connect()) if own else nullcontext(db)) as db:
-            if yahoo:
+            if imap:
                 from .imap_client import ImapMailbox
-                box = ImapMailbox(db, identity)
+                box = ImapMailbox(db, identity, provider=worker["provider"])
             else:
                 box = Mailbox(db, identity)
             if own:

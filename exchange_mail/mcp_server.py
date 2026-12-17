@@ -14,7 +14,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 
-from . import desktop_review, imap_operations, mail_provider, result_view
+from . import desktop_review, gmail, imap_operations, imap_providers, mail_provider, result_view
 from . import __version__, agents, background, managed, read_cache, reply_context, signatures, sync_settings, updates
 from . import MailError, auth, bulk, deletions, downloads, drafts, profiles, send_confirmation, sync_service
 from .cache import HX_SNAPSHOT, Mailbox, connect, hx_account
@@ -92,13 +92,13 @@ _INSTRUCTIONS = (
     "message replied to. Check reply_context.sent_messages for actual sent text. Use read_messages "
     "by local_id when the body is missing and read_message with next_offset for more text. "
     "Never infer the content from the flag. Status replied means the sent copy is unverified. "
-    "Use list_thread for more cached context. Only direct_reply verifies a parent link. "
+    "Use list_thread for context. On Gmail this queries All Mail unless source=local. Only direct_reply verifies a parent link. "
     "later_in_thread means a later send in that conversation. Unknown or partial evidence cannot "
     "establish that the user hasn't replied. When relevant search Sent Items for older or missing replies "
     "and compare conversation IDs. Honor local-only requests. "
     "Message categories are assigned names. [] means none, missing or null means unknown. "
-    "Use search_mail with include_categories=true when labels matter. Category edits return verified labels. "
-    "Use list_categories for the master palette and create_category for a missing label. "
+    "Gmail returns custom labels in categories. On Outlook use search_mail with include_categories=true. "
+    "Only on Outlook, use list_categories for the palette and create_category for missing categories. "
     "Only use delete_category for an explicitly requested mailbox-wide category deletion. "
     "For several local_ids use move_messages, set_read_states, set_flags or set_categories. "
     "Preview first, then set preview=false only for the requested selection. Inspect partial results. "
@@ -430,11 +430,13 @@ _ROUTING = (
     "First call list_accounts. Match the user's mailbox by label, address or exact alias. "
     "Use the canonical account label on every mail tool and keep it with message IDs and drafts. "
     "If unclear, ask which mailbox or recipient they mean. Never substitute another account. "
-    "For Yahoo, consult the account's tools. Use literal text for IMAP search. Specify a folder when known. "
-    "Yahoo edits and attachments can replace drafts. Use the newest returned local_id and draft_revision. "
-    "Use only local_id and expected_revision to send a Yahoo draft. Never retry an uncertain submission. "
-    "Yahoo uses server-supported keywords instead of a color catalog. IMAP references expire on moves. "
-    "For multiple mailboxes make separate calls. Add or share Yahoo in Baton, use add_account for Exchange. "
+    "Gmail live search uses Gmail syntax in All Mail by default. Yahoo and local IMAP searches use literal text. "
+    "Gmail and Yahoo edits and attachments can replace drafts. Use the newest returned local_id and draft_revision. "
+    "Use only local_id and expected_revision to send a Gmail or Yahoo draft. Never retry an uncertain submission. "
+    "Yahoo uses server-supported keywords instead of a color catalog. Yahoo references expire on moves. "
+    "Gmail email_id stays stable across labels. Use create_folder for new labels and set_category for existing ones. "
+    "Use latest label-specific local_id for edits. Moving to Archive removes Inbox membership only. "
+    "For multiple mailboxes make separate calls. Add or share Gmail or Yahoo in Baton, use add_account for Exchange. "
     "Access is per mailbox. Check list_accounts before using write, send or download tools. "
     "Change signature defaults only on explicit user request. Use a short reply signature and never guess details. "
     "Never switch mailboxes to get permission. On direct user request use manage_permissions for access changes. "
@@ -477,7 +479,7 @@ class AccountBridge(MailBridge):
             # Defaults that vary by provider are applied after selecting the account.
             if entry["name"] == "list_messages":
                 schema["properties"]["include_replies"].pop("default", None)
-                entry["description"] += " Yahoo fetches one live page by default and has no reply context."
+                entry["description"] += " IMAP fetches one live page by default and has no reply context."
             props = schema["properties"]
             if "attachment_id" in props:
                 pattern = r"^(hx|imap)-file:[0-9a-f]{64}$"
@@ -485,15 +487,29 @@ class AccountBridge(MailBridge):
                     pattern = r"^((hx|imap)-file:[0-9a-f]{64})?$"
                 props["attachment_id"].update(maxLength=74, pattern=pattern)
             if "email_id" in props:
-                props["email_id"]["pattern"] = "(?:" + props["email_id"]["pattern"] + "|" + imap_operations.REFERENCE + ")"
+                props["email_id"]["pattern"] = "(?:" + props["email_id"]["pattern"] + "|" + imap_operations.REFERENCE + "|" + gmail.REFERENCE_PATTERN + ")"
             if entry["name"] in imap_operations.DRAFTS:
-                entry["description"] += " On Yahoo keep the latest returned local_id and draft_revision after every edit."
+                entry["description"] += " On Gmail and Yahoo keep the latest returned local_id and draft_revision after every edit."
             if entry["name"] == "send_draft":
                 entry["description"] = entry["description"].replace("saved Outlook draft", "saved draft")
-                entry["description"] += " Yahoo requires local_id and expected_revision."
+                entry["description"] += " Gmail and Yahoo require local_id and expected_revision."
+            if entry["name"] == "get_message_reference":
+                entry["description"] = ("Save account and email_id together for read_message. Gmail references survive "
+                                        "label changes. Refresh Yahoo references after a move or folder rename.")
+            if entry["name"] == "list_folders":
+                entry["description"] += " Gmail returns labels. Choose an exact path or folder_id."
+            if entry["name"] == "list_thread":
+                entry["description"] = ("Gmail searches All Mail by thread ID by default. Use source=local "
+                                        "for cached Gmail results. Omit source on other providers for cached results.")
+                props["source"] = {"type": "string", "enum": ["server", "local"]}
+            if entry["name"] in ("set_category", "set_categories"):
+                entry["description"] += " Gmail uses exact existing custom label paths. Yahoo uses keywords."
+            if entry["name"] in ("delete_folder", "delete_folders"):
+                entry["description"] += " Unavailable on Gmail."
             if entry["name"] == "search_mail":
                 schema["properties"]["auto_page"].pop("default", None)
-                entry["description"] = ("Yahoo uses literal text, with optional folder, sender, "
+                entry["description"] = ("Live Gmail supports Gmail operators and has_attachments. All Mail excludes Spam and Trash. "
+                                        "Select those explicitly. Local IMAP searches use literal text. Yahoo uses literal text, with optional folder, sender, "
                                         "subject, unread_only and date bounds. All-folder server results are grouped by folder. Use source=local for cached "
                                         "folders or has_attachments (only known MIME attachments). "
                                         "For Exchange only: " + entry["description"])
@@ -523,9 +539,9 @@ class AccountBridge(MailBridge):
             rows = managed.accounts(self)
             if name == "list_accounts":
                 for row in rows:
-                    if row.get("provider") == "yahoo":
+                    if row.get("provider") in imap_providers.PROVIDERS:
                         row["tools"] = (mail_provider.capabilities(row["access"], row["send"],
-                                        self.download_dir if row["downloads"] else None)
+                                        self.download_dir if row["downloads"] else None, provider=row["provider"])
                                         if row["status"] == "connected" else [])
                     row.setdefault("provider", "exchange")
                     if row["status"] == "connected":
@@ -558,7 +574,7 @@ class AccountBridge(MailBridge):
                 with profiles.select(row["account"]):
                     live = name == "sync_now"
                     result = (background.sync_now if live else sync_settings.status)(row["identity"])
-                    source = "imap" if row.get("provider") == "yahoo" else "hx-channel"
+                    source = "imap" if row.get("provider") in imap_providers.PROVIDERS else "hx-channel"
                     return dict(account=row["account"], result=result, source=source if live else "local")
             action = args.get("action", "connect")
             if action == "connect":
@@ -585,7 +601,7 @@ class AccountBridge(MailBridge):
             raise MailError("Use the exact account label from list_accounts for changes.", code="account_required")
         if row["status"] != "connected":
             raise MailError(f"Review {label} with manage_account before using this account.", code=row["status"])
-        if row.get("provider") == "yahoo":
+        if row.get("provider") in imap_providers.PROVIDERS:
             with profiles.select(label):
                 def verify_access():
                     now = managed.settings().get(label)
@@ -594,7 +610,7 @@ class AccountBridge(MailBridge):
                 def confirm(review):
                     approved = send_confirmation.approve_deletion(
                         review, account=label, context=None if self.confirmation == "macos" else context,
-                        provider="Yahoo")
+                        provider=imap_providers.get(row["provider"]).title)
                     verify_access()
                     return approved
                 result = mail_provider.imap_call(

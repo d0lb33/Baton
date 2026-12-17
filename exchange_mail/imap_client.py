@@ -5,10 +5,10 @@ from hashlib import sha256
 import json
 import re
 
-from . import MailError, compose, hx_search, imap_mime
+from . import MailError, compose, gmail, hx_search, imap_mime
 from .cache import Mailbox
 from .imap_actions import ImapActions, keywords, parse_reference, reference
-from .imap_wire import _data, _invalid, _number, _quote
+from .imap_wire import _data, _fetch_literals, _invalid, _number, _quote
 
 MAX_MESSAGE = 24 * 1024 * 1024
 _HEADERS = "(DATE FROM TO CC BCC REPLY-TO SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO)"
@@ -56,15 +56,21 @@ def _folder(row, identity):
     return raw, meta
 
 
-def _with_reference(msg):
+def _with_reference(msg, account):
     # Derive the reference on output, including after moves or folder renames.
-    msg.update(reference(dict(id=msg["local_id"], folder=msg["folder_id"], remote_id=msg["id"])))
+    if msg.get("gmail_message_id"):
+        msg["email_id"] = gmail.reference(account, msg["gmail_message_id"])
+    else:
+        msg.update(reference(dict(id=msg["local_id"], folder=msg["folder_id"], remote_id=msg["id"])))
     return msg
 
 
 class ImapMailbox(Mailbox):
     """The shared encrypted tables, isolated by a provider-specific account ID."""
-    def __init__(self, db, identity):
+    def __init__(self, db, identity, *, provider="yahoo"):
+        if provider not in ("gmail", "yahoo"):
+            raise MailError("Unknown IMAP provider.", code="invalid_account")
+        self.provider = provider
         if not isinstance(identity, str) or not re.fullmatch(r"imap-account:[0-9a-f]{32}", identity):
             raise MailError("Invalid IMAP account identity.", code="invalid_account")
         super().__init__(db, identity)
@@ -86,7 +92,13 @@ class ImapMailbox(Mailbox):
         name = folder.casefold()
         # An ID must never resolve against a sender-controlled display path.
         fields = ("folder_id",) if re.fullmatch(r"imap-folder:[0-9a-f]{64}", name) else ("folder", "path")
-        matches = [r for r in self._directory() if name in {r[k].casefold() for k in fields}]
+        alias = gmail.ALIASES.get(name) if self.provider == "gmail" else None
+        if self.provider == "gmail" and name == "all":
+            # Do not substitute a similarly named user label when All Mail is hidden.
+            matches = [r for r in self._directory() if r.get("special_use") == "allmail"]
+        else:
+            matches = [r for r in self._directory() if name in {r[k].casefold() for k in fields}
+                       or (alias and r.get("special_use") == alias)]
         if len(matches) > 1:
             raise MailError("Several folders match. Use a folder ID.", code="ambiguous_folder")
         if not matches or not matches[0]["selectable"]:
@@ -95,6 +107,7 @@ class ImapMailbox(Mailbox):
 
     def search(self, query="", *, folder="all", subject="", **options):
         scope = "all" if folder == "all" else self.resolve_folder(folder)
+        dedup = self.provider == "gmail" and scope == "all" and options.get("local_ids") is None
         if subject:
             rows = self.db.execute("""SELECT id FROM messages WHERE account=?
                 AND instr(casefold(json_extract(summary,'$.subject')),?)>0""", (self.account, subject.casefold()))
@@ -102,13 +115,23 @@ class ImapMailbox(Mailbox):
             if options.get("local_ids") is not None:
                 ids.intersection_update(options["local_ids"])
             options["local_ids"] = ids
-        return [_with_reference(m) for m in super().search(query=query, folder=scope, **options)]
+        if dedup:
+            rows = gmail.unique_hits(super().search, query, options)
+        else:
+            rows = super().search(query=query, folder=scope, **options)
+        return [_with_reference(m, self.account) for m in rows]
 
     def reference(self, local):
-        return reference(self._row(local))
+        row = self._row(local)
+        message = json.loads(row["summary"]).get("gmail_message_id")
+        if message:
+            return dict(local_id=local, email_id=gmail.reference(self.account, message))
+        return reference(row)
 
     def read(self, local):
-        if isinstance(local, str):
+        if isinstance(local, str) and local.startswith("gmail1.") and self.provider == "gmail":
+            local = gmail.cached_local(self, gmail.parse_reference(local, self.account))
+        elif isinstance(local, str):
             fid, epoch, uid = parse_reference(local)
             row = self.db.execute("SELECT id FROM messages WHERE account=? AND remote_id=?",
                                   (self.account, f"{fid}:{epoch}:{uid}")).fetchone()
@@ -121,7 +144,7 @@ class ImapMailbox(Mailbox):
                 "SELECT attachment FROM files WHERE message=?", (local,))}
             for attachment in msg["attachments"]:
                 attachment["cached"] = attachment["id"] in cached
-        return _with_reference(msg)
+        return _with_reference(msg, self.account)
 
     def read_attachment(self, local, attachment_id, *, offset=0, limit=32768):
         if type(offset) is not int or type(limit) is not int or not 1 <= limit <= 65536 or not 0 <= offset < 2**63-1:
@@ -169,34 +192,39 @@ def _within(value, low, high):
     return (not low or value[:19] >= low) and (not high or value[:19] < high)
 
 
+class _Record(tuple):
+    """Retain the six-field tuple consumed by the generic sync and draft code."""
+    gmail = None
+
+
 def _records(rows):
-    """imaplib returns a (prefix, literal) pair followed by the closing line."""
-    for index, row in enumerate(rows):
-        if not isinstance(row, tuple):
-            continue  # unsolicited flag updates (or no matching messages)
-        prefix, body = row
-        if index + 1 >= len(rows) or not isinstance(rows[index + 1], bytes) or not rows[index + 1].endswith(b")"):
-            raise _invalid()
-        metadata = prefix + b" " + rows[index + 1]
-        seq = re.match(rb"([0-9]+) \(", prefix)
+    for metadata, body in _fetch_literals(rows):
+        metadata, extensions = gmail.metadata(metadata)
+        seq = re.match(rb"([0-9]+) \(", metadata)
         uids = re.findall(rb"\bUID ([0-9]+)\b", metadata, re.I)
         flags = re.search(rb"\bFLAGS \(([^)]*)\)", metadata, re.I)
         size = re.search(rb"\bRFC822\.SIZE (\d+)\b", metadata, re.I)
         if not seq or len(uids) != 1 or not flags or not size or not isinstance(body, bytes):
             raise _invalid()
         received = _internal_date(metadata)
-        yield _number(seq[1]), _number(uids[0]), flags[1].lower().split(), _number(size[1], 0), received, body
+        record = _Record((_number(seq[1]), _number(uids[0]), flags[1].lower().split(),
+                          _number(size[1], 0), received, body))
+        record.gmail = extensions
+        yield record
 
 
 class ImapClient(ImapActions):
     """Caller owns the authenticated connection and database lifetime."""
-    def __init__(self, db, identity, connection):
-        self.cache = ImapMailbox(db, identity)
+    def __init__(self, db, identity, connection, *, provider="yahoo"):
+        self.cache = ImapMailbox(db, identity, provider=provider)
+        self.provider = provider
         self.connection = connection
         self._folders = {}
         self.total_count = self.next_offset = None
         self._parts = {}
         self._capabilities = None
+        if provider == "gmail" and b"X-GM-EXT-1" not in self.capabilities():
+            raise MailError("The server did not advertise Gmail extensions.", code="unsupported_imap_operation")
 
     def capabilities(self):
         """Pre-login capabilities cached by imaplib can differ from authenticated ones."""
@@ -247,8 +275,15 @@ class ImapClient(ImapActions):
         key = f"{fid}:{epoch}:{uid}"
         # A UID's contents are immutable within its folder and UIDVALIDITY.
         # Refresh flags without evicting cached details or downloaded files.
-        row = None if full else self.cache.db.execute(
-            "SELECT details FROM messages WHERE account=? AND remote_id=?", (self.cache.account, key)).fetchone()
+        row = None
+        if not full or self.provider == "gmail":
+            row = self.cache.db.execute("""
+                SELECT CASE WHEN NOT ? THEN details END, json_extract(summary,'$.gmail_message_id')
+                FROM messages WHERE account=? AND remote_id=?
+            """, (full, self.cache.account, key)).fetchone()
+        if self.provider == "gmail" and (
+                not getattr(record, "gmail", None) or (row and row[1] and row[1] != record.gmail["gmail_message_id"])):
+            raise _invalid()
         if row and row[0]:
             msg = json.loads(row[0])
         else:
@@ -259,7 +294,10 @@ class ImapClient(ImapActions):
                    received=received or msg.get("received", ""), size=size, is_read=b"\\seen" in flags,
                    is_draft=b"\\draft" in flags or meta.get("special_use") == "drafts",
                    is_replied=b"\\answered" in flags, flagged=b"\\flagged" in flags)
-        msg["categories"] = keywords(flags)
+        if self.provider == "gmail":
+            msg.update(record.gmail)
+        else:
+            msg["categories"] = keywords(flags)
         if full and msg["is_draft"]:
             msg["body"] = compose.normalized(msg["body"]).strip()
             msg["draft_revision"] = imap_mime.revision(key, body)
@@ -311,17 +349,36 @@ class ImapClient(ImapActions):
         return verified
 
     def search(self, query="", *, folder="inbox", sender="", subject="", unread_only=False, limit=20,
-               offset=0, received_after="", received_before="", time_zone="local"):
-        """Use a bounded FETCH window; literal single-folder SEARCH returns UIDs."""
-        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
-            raise MailError("Choose 1–100 messages and a nonnegative offset.", code="invalid_page")
+               offset=0, received_after="", received_before="", time_zone="local", has_attachments=False):
+        """Use Gmail's native query for Gmail, otherwise literal IMAP TEXT matching."""
         criteria = []
-        for field, text in (("TEXT", query), ("FROM", sender), ("SUBJECT", subject)):
+        if type(has_attachments) is not bool or (has_attachments and self.provider != "gmail"):
+            raise MailError("Live attachment filtering requires Gmail.", code="invalid_arguments")
+        search_key = "X-GM-RAW" if self.provider == "gmail" else "TEXT"
+        for field, text in ((search_key, query), ("FROM", sender), ("SUBJECT", subject)):
             if text:
                 criteria.extend((field, _quote(text.encode("utf-8"))))
+        if has_attachments:
+            criteria.extend(("X-GM-RAW", _quote(b"has:attachment")))
         if unread_only:
             criteria.append("UNSEEN")
         low, high = hx_search.bounds(received_after, received_before, time_zone)
+        return self._page(folder, criteria, limit, offset, low=low, high=high)
+
+    def live_thread(self, local_id, limit=20, offset=0):
+        """Use only a server-observed thread ID. Never derive it from MIME or a subject."""
+        if self.provider != "gmail":
+            raise MailError("Live thread lookup requires Gmail.", code="unsupported_imap_operation")
+        if type(local_id) is not int or not 0 < local_id < 2**63:
+            raise MailError("Choose a valid local message ID.", code="invalid_arguments")
+        thread = json.loads(self.cache._row(local_id)["summary"]).get("gmail_thread_id")
+        if not gmail.valid_id(thread):
+            raise MailError("Refresh this message to obtain its Gmail thread ID.", code="thread_unavailable")
+        return self._page("all", ["X-GM-THRID", thread], limit, offset, thread=thread)
+
+    def _page(self, folder, criteria, limit, offset, *, low="", high="", thread=None):
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset < 2**63:
+            raise MailError("Choose 1–100 messages and a nonnegative offset.", code="invalid_page")
         by_uid = bool(criteria or low or high)
         meta, epoch, count = self._select(folder)
         self.next_offset = None
@@ -335,7 +392,7 @@ class ImapClient(ImapActions):
         self.total_count = count
         if offset >= count:
             return []
-        fields = f"(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS {_HEADERS}]<0.32768>)"
+        fields = self.header_fields()
         end = min(offset + limit, count)
         if by_uid:
             wanted = uids[offset:end]
@@ -345,6 +402,8 @@ class ImapClient(ImapActions):
             rows = _data(self.connection.fetch(f"{wanted[-1]}:{wanted[0]}", fields))
         records = {}
         for item in _records(rows):
+            if thread and (not item.gmail or item.gmail["gmail_thread_id"] != thread):
+                raise _invalid()
             if (low or high) and not _within(item[4], low, high):
                 raise _invalid()
             index = item[1] if by_uid else item[0]
@@ -360,7 +419,45 @@ class ImapClient(ImapActions):
         self.next_offset = end if end < count else None
         return [by_id[n] for n in ids]
 
+    def gmail_record(self, folder, gmail_message_id, *, full=False):
+        """Look up an exact Gmail ID in a specific label and verify it on FETCH."""
+        if self.provider != "gmail":
+            raise MailError("Gmail account required.", code="invalid_account")
+        gmail.reference(self.cache.account, gmail_message_id)  # validate the unsigned wire value
+        meta, epoch, _ = self._select(folder)
+        matches = self._search_uids(["X-GM-MSGID", gmail_message_id])
+        if not matches:
+            raise MailError("Message unavailable in this Gmail folder.", code="message_not_found")
+        if len(matches) != 1:
+            raise _invalid()
+        record = self._fetch_one(matches.pop(), full=full)
+        if not record.gmail or record.gmail["gmail_message_id"] != gmail_message_id:
+            raise _invalid()
+        with self.cache.db:
+            return self.cache.read(self._store(meta, epoch, record, full=full)), record
+
+    def _gmail_lookup(self, value, full):
+        message = gmail.parse_reference(value, self.cache.account)
+        if not self._folders:
+            self.folders()
+        folders = [meta for _, meta in self._folders.values() if meta["selectable"]]
+        # All Mail omits spam and trash. If hidden, search available labels.
+        order = {"allmail": 0, "deleteditems": 1, "junk": 2}
+        if any(meta["special_use"] == "allmail" for meta in folders):
+            folders = [meta for meta in folders if meta["special_use"] in order]
+        for meta in sorted(folders, key=lambda row: order.get(row["special_use"], 3)):
+            try:
+                return self.gmail_record(meta["folder_id"], message, full=full)
+            except MailError as exc:
+                if exc.code != "message_not_found":
+                    raise
+        raise MailError("Message unavailable in visible Gmail folders.", code="message_not_found")
+
     def _live_record(self, local, *, full=False, readonly=True):
+        if isinstance(local, str) and local.startswith("gmail1.") and self.provider == "gmail":
+            if not readonly:
+                raise MailError("Select a label-specific local ID before editing.", code="invalid_arguments")
+            return self._gmail_lookup(local, full)
         if isinstance(local, str):
             fid, epoch, uid = parse_reference(local)
         else:
@@ -376,9 +473,13 @@ class ImapClient(ImapActions):
                 raise _invalid()
             return self.cache.read(saved), record
 
-    def _fetch_one(self, uid, *, full=False):
+    def header_fields(self, *, full=False):
         body = f"[]<0.{MAX_MESSAGE + 1}>" if full else f"[HEADER.FIELDS {_HEADERS}]<0.32768>"
-        fields = f"(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK{body})"
+        extensions = f" {gmail.FIELDS}" if self.provider == "gmail" else ""
+        return f"(UID FLAGS RFC822.SIZE INTERNALDATE{extensions} BODY.PEEK{body})"
+
+    def _fetch_one(self, uid, *, full=False):
+        fields = self.header_fields(full=full)
         records = list(_records(_data(self.connection.uid("FETCH", str(uid), fields))))
         if not records:
             raise MailError("This message is no longer in the folder.", code="message_not_found")

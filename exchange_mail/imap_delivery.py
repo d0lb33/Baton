@@ -1,4 +1,4 @@
-"""One reviewed, immutable Yahoo draft per authenticated SMTP attempt."""
+"""One reviewed, immutable IMAP draft per authenticated SMTP attempt."""
 from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
@@ -15,7 +15,7 @@ def writer():
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise MailError("Another Yahoo change is in progress. No action taken.", code="mailbox_busy") from None
+            raise MailError("Another mailbox change is in progress. No action taken.", code="mailbox_busy") from None
         yield
 
 
@@ -42,7 +42,7 @@ def send(drafts, local_id, expected_revision, *, parent_local_id=None, context=N
     d = saved.draft
     account, db = drafts.cache.account, drafts.cache.db
     if saved.revision != expected_revision or not expected_revision or not saved.recipients:
-        raise MailError("Read this addressed Yahoo draft again before sending.", code="send_conflict")
+        raise MailError("Read this addressed IMAP draft again before sending.", code="send_conflict")
     if parent_local_id is not None:
         parent = drafts.client.read(parent_local_id)
         if not parent.get("internet_message_id") or parent["internet_message_id"] != d.get("in_reply_to"):
@@ -76,7 +76,8 @@ def send(drafts, local_id, expected_revision, *, parent_local_id=None, context=N
             saved.revision, saved.sender, saved.recipients, saved.data):
         raise MailError("Draft changed during approval. Nothing sent.", code="send_conflict")
     profile = imap_account.load()
-    if profile["identity"] != account or profile["email"] != saved.sender:
+    if (profile["identity"] != account or profile["email"] != saved.sender
+            or profile.get("provider", "yahoo") != drafts.client.provider):
         raise MailError("The sending account changed. Nothing sent.", code="account_changed")
     check_grant()
     # Commit independently before SMTP. A lost final response, crash, or failed
@@ -100,7 +101,7 @@ def send(drafts, local_id, expected_revision, *, parent_local_id=None, context=N
             raise
 
     try:
-        imap_smtp.submit(saved, profile["password"], before_data=before_data)
+        imap_smtp.submit(saved, profile["password"], provider=drafts.client.provider, before_data=before_data)
     except MailError as exc:
         if exc.code == "send_rejected":
             # SMTP explicitly rejected this delivery. Future attempts still require a fresh review.
@@ -119,5 +120,5 @@ def send(drafts, local_id, expected_revision, *, parent_local_id=None, context=N
     except Exception:
         pass  # The SMTP success is authoritative even when IMAP or local storage subsequently fails.
     if not result["draft_removed"]:
-        result["warning"] = "Yahoo accepted the message. Draft cleanup unconfirmed. Do not resend."
+        result["warning"] = "The server accepted the message. Draft cleanup unconfirmed. Do not resend."
     return result

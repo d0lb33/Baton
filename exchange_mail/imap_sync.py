@@ -10,7 +10,7 @@ import time
 
 from . import MailError, mail_provider, sync_service
 from .cache import connect
-from .imap_client import MAX_MESSAGE, _HEADERS, _records
+from .imap_client import MAX_MESSAGE, _records
 from .imap_wire import _data, _invalid, _number
 
 
@@ -32,7 +32,7 @@ def refresh(client, folder, bodies=False):
     versions = {}
     for row in rows:
         flags = [row.get(key) for key in ("is_read", "flagged", "is_replied", "is_draft")]
-        flags.append(sorted(row.get("categories") or []))
+        flags.append(sorted(row.get("gmail_labels", row.get("categories")) or []))
         versions[row["local_id"]] = sha256(json.dumps(flags).encode()).digest()
     result = sync_service.record_window(client, scope, versions, False, {}, _WINDOW)
     if bodies:
@@ -199,14 +199,14 @@ def run_loop(identity, folder, interval, bodies, report, stop, *, iterations=Non
                     if not announced:
                         announced = True
                         connections += 1
-                        report(dict(provider="yahoo", mode="streaming", trigger="subscribed",
+                        report(dict(provider=client.provider, mode="streaming", trigger="subscribed",
                                     connections=connections))
 
                 while not stop.is_set():
                     result = refresh(client, folder, bodies)
                     count += 1
                     mode = ("connecting" if trigger == "baseline" else "streaming") if streaming else "polling"
-                    report(dict(provider="yahoo", mode=mode, iteration=count, trigger=trigger, pushes=pushes,
+                    report(dict(provider=client.provider, mode=mode, iteration=count, trigger=trigger, pushes=pushes,
                                 polls=polls, renewals=renewals, counter_checks=counter_checks,
                                 connections=connections, **result))
                     if trigger != "baseline" or time.monotonic() - opened >= 60:
@@ -362,7 +362,7 @@ def _scan(client, job, count):
 
 
 def _headers(client, meta, epoch, uids):
-    fields = f"(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS {_HEADERS}]<0.32768>)"
+    fields = client.header_fields()
     rows = _data(client.connection.uid("FETCH", ",".join(map(str, uids)), fields))
     ids = {}
     with client.cache.db:

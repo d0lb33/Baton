@@ -59,7 +59,7 @@ struct MailView: View {
         _unread = State(initialValue:shortcut == .unread)
     }
     private func pickerValue(_ row: Row) -> String {
-        if m.isYahoo && ["inbox","drafts"].contains(row.text("folder")) { return row.text("folder") }
+        if m.isIMAP && ["inbox","drafts"].contains(row.text("special_use")) { return row.text("special_use") }
         return row.text("folder_id", row.text("folder"))
     }
     var queryKey: String { "\(folder)|\(query)|\(unread)|\(offset)|\(m.refreshID)" }
@@ -67,7 +67,7 @@ struct MailView: View {
         VStack(spacing:0) {
             HStack(spacing:14) {
                 Text("Cached mail").font(.title2.bold())
-                if m.isYahoo { Label("Yahoo",systemImage:"envelope").font(.caption).foregroundStyle(.secondary) }
+                if let provider = m.imapProvider { Label(provider.name,systemImage:"envelope").font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 HStack {
                     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
@@ -75,9 +75,9 @@ struct MailView: View {
                     if !query.isEmpty { Button { query = "" } label: {Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain) }
                 }.padding(9).frame(maxWidth:340).background(.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:10))
                 Button { m.sync("sync-now") } label: {
-                    if m.isYahoo { Label("Refresh Inbox",systemImage:"arrow.clockwise") }
+                    if m.isIMAP { Label("Refresh Inbox",systemImage:"arrow.clockwise") }
                     else { Image(systemName:"arrow.clockwise") }
-                }.disabled(!m.busy.isEmpty).help(m.isYahoo ? "Cache the 20 latest Inbox summaries" : "Sync Inbox now")
+                }.disabled(!m.busy.isEmpty).help(m.isIMAP ? "Cache the 20 latest Inbox summaries" : "Sync Inbox now")
             }.padding(.horizontal,20).padding(.bottom,14)
             Divider()
             HStack(spacing:0) {
@@ -93,7 +93,7 @@ struct MailView: View {
                                 let f = folders[i]
                                 let name = f.text("path",f.text("display_name",f.text("folder").capitalized))
                                 Text("\(name) (\(f.int("messages")))").tag(pickerValue(f))
-                                    .disabled(m.isYahoo && !f.flag("selectable"))
+                                    .disabled(m.isIMAP && !f.flag("selectable"))
                             }
                         }.labelsHidden()
                         Toggle("Unread",isOn:$unread).toggleStyle(.button)
@@ -102,7 +102,7 @@ struct MailView: View {
                     if !error.isEmpty { Hint(error).padding(); Spacer() }
                     else if messages.isEmpty {
                         ContentUnavailableView(loading ? "Searching…" : "No cached mail",systemImage:"tray",
-                            description:Text(!query.isEmpty ? "Try another term or folder." : m.isYahoo
+                            description:Text(!query.isEmpty ? "Try another term or folder." : m.isIMAP
                                 ? "Refresh Inbox to cache the latest 20 summaries on this Mac."
                                 : "Sync Inbox or adjust the history window in Sync & storage."))
                     } else {
@@ -184,6 +184,10 @@ struct Reader: View {
             Text(row.text("subject","(No subject)")).font(.title2.bold()).textSelection(.enabled).lineLimit(3)
             if !row.text("from_name").isEmpty { Text(row.text("from_name")).bold() }
             Text(row.text("from")).textSelection(.enabled).lineLimit(1)
+            if m.imapProvider == .gmail && !row.strings("categories").isEmpty {
+                Label(row.strings("categories").joined(separator:" · "),systemImage:"tag")
+                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
+            }
             if ["to","cc","bcc","reply_to"].contains(where:{ !row.strings($0).isEmpty }) {
                 DisclosureGroup("Recipients") {
                     ForEach(["to","cc","bcc","reply_to"],id:\.self) { key in

@@ -1,4 +1,4 @@
-"""Yahoo drafts are immutable IMAP messages. Replace by verified APPEND, then UID cleanup."""
+"""Saved drafts are immutable IMAP messages. Replace by verified APPEND, then UID cleanup."""
 from dataclasses import dataclass
 import re
 
@@ -23,7 +23,7 @@ def _conflict():
 
 
 def _draft_required():
-    return MailError("Choose an unsent message in Yahoo Drafts.", code="draft_required")
+    return MailError("Choose an unsent message in Drafts.", code="draft_required")
 
 
 def _message_id(msg):
@@ -55,6 +55,12 @@ class ImapDrafts:
         meta = self.client._folders[msg["folder_id"]][1]
         if meta.get("special_use") != "drafts" or b"\\deleted" in flags:
             raise _draft_required()
+        if self.client.provider == "gmail":
+            labels = {item.casefold() for item in msg["gmail_labels"]}
+            if (not msg.get("gmail_message_id") or msg["categories"]
+                    or labels & {r"\sent", r"\spam", r"\trash", r"\inbox"}
+                    or not (b"\\draft" in flags or labels & {r"\draft", r"\drafts"})):
+                raise _draft_required()
 
     def _read(self, local, expected_revision=None):
         msg, record = self.client._live_record(local, full=True)
@@ -87,14 +93,17 @@ class ImapDrafts:
             local = before["local_id"]
             current, record = self.client._live_record(local, full=True, readonly=False)
             self._check(current, record[2])
-            if current["id"] != before["id"] or current["draft_revision"] != before["draft_revision"]:
+            if (current["id"] != before["id"] or current["draft_revision"] != before["draft_revision"]
+                    or current.get("gmail_message_id") != before.get("gmail_message_id")):
                 return False
             uid = str(record[1])
             conn = self.client.connection
             _data(conn.uid("STORE", uid, "+FLAGS.SILENT", r"(\Deleted)"))
-            _data(conn.uid("EXPUNGE", uid))
-            if _data(conn.uid("FETCH", uid, "(UID)")) != [None]:
-                return False
+            # Gmail may immediately discard a draft on STORE. Do not expunge again.
+            if self.client.provider != "gmail" or _data(conn.uid("FETCH", uid, "(UID)")) != [None]:
+                _data(conn.uid("EXPUNGE", uid))
+                if _data(conn.uid("FETCH", uid, "(UID)")) != [None]:
+                    return False
             with self.cache.db as db:
                 db.execute("DELETE FROM messages WHERE account=? AND id=? AND remote_id=?",
                            (self.cache.account, local, before["id"]))
@@ -117,13 +126,15 @@ class ImapDrafts:
         if before:
             fresh, record = self.client._live_record(before["local_id"], full=True)
             self._check(fresh, record[2])
-            if before["folder_id"] != fid or before["draft_revision"] != fresh.get("draft_revision"):
+            if (before["folder_id"] != fid or before["draft_revision"] != fresh.get("draft_revision")
+                    or fresh.get("gmail_message_id") != before.get("gmail_message_id")):
                 raise _conflict()
             if not fresh["is_read"]:
                 flags.remove(r"\Seen")
             if fresh["flagged"]:
                 flags.append(r"\Flagged")
-            flags.extend(fresh["categories"])
+            if self.client.provider != "gmail":
+                flags.extend(fresh["categories"])
         name = _quote(self.client._folders[fid][0])
         if request:
             key, existing = drafts.reserve(self.cache, *request)
@@ -148,12 +159,13 @@ class ImapDrafts:
                 if request:
                     drafts.confirm(self.cache, key, local)
                 if before:
-                    if local == before["local_id"]:
+                    if (local == before["local_id"] or self.client.provider == "gmail"
+                            and msg["gmail_message_id"] == before["gmail_message_id"]):
                         raise _invalid()
                     db.execute("UPDATE hx_draft_requests SET local_id=? WHERE account=? AND local_id=?",
                                (local, self.cache.account, before["local_id"]))
         except Exception:
-            raise MailError("Draft save unconfirmed. Check Yahoo Drafts before retrying.",
+            raise MailError("Draft save unconfirmed. Check Drafts before retrying.",
                             code="draft_unconfirmed") from None
         result = dict(local_id=local, draft_revision=msg["draft_revision"], outcome="saved")
         if before:

@@ -1,12 +1,62 @@
 # Baton for Mac · 1.1 beta
 
 Baton is the new name for Exchange Mail. This development branch adds
-**Yahoo Mail and Ymail** alongside Outlook. The stable 1.0
+**Gmail, Yahoo Mail and Ymail** alongside Outlook. The stable 1.0
 download below still uses the Exchange Mail name and supports Outlook only.
+
+## Try Gmail in the beta
+
+Choose **Gmail** in [Baton for Mac](native/README.md#gmail-and-yahoo-mail-in-the-11-beta).
+Enable 2-Step Verification and [create a Google app password](https://myaccount.google.com/apppasswords)
+named Baton. Some work, school and high-security accounts do not offer
+[app passwords](https://support.google.com/accounts/answer/185833).
+Use the Gmail or Workspace address that issued the password. Enter the password
+only in Baton's secure field or at the hidden Terminal prompt. Keep it out of
+chat, command arguments and MCP settings.
+
+From the beta source checkout, run `uv sync --all-packages --locked` first.
+The optional test opens Inbox read-only and forgets the login. Connecting
+saves a private encrypted profile on this Mac. Each command uses that profile.
+
+```sh
+./mail gmail test
+./mail --account google gmail connect
+./mail --account google folders
+./mail --account google inbox --limit 5
+./mail --account google --json search 'newer_than:30d has:attachment' --fields subject,from,email_id,gmail_labels,gmail_thread_id
+```
+
+- Live searches accept [Gmail operators](https://support.google.com/mail/answer/7190).
+  The default scope is All Mail. Choose `--folder spam` or `--folder trash`
+  explicitly to search either. `--offline search` matches literal text in
+  downloaded mail and deduplicates label views. Check `coverage.query_mode`
+  and follow `coverage.next_offset` in JSON.
+- Save the **account and email_id** together. The Gmail reference works
+  across labels within that profile. A numeric `local_id` identifies one
+  label view. Use a current local ID for changes. To open a conversation,
+  replace 42 in `./mail --account google thread 42` with its local ID.
+  This searches All Mail by Gmail thread ID. Add `--offline` before
+  `thread` for cached mail. MCP uses `list_thread` with `source=local`
+  for the same offline behavior.
+- Use `create_folder` and `rename_folder` for custom labels and
+  `set_category` or `set_categories` to add or remove an existing label by
+  exact path. Moving to Archive removes Inbox membership and preserves
+  custom labels. Deleting messages requires review and moves them to
+  Trash. Label deletion is unavailable.
+- The [draft and send examples](#compose-and-send) below also work with
+  `--account google`. Review each SMTP send. After editing a draft, use
+  the replacement ID and revision. To mirror Gmail history, `mirror --folder all`
+  visits All Mail once plus visible Spam and Trash. Mirror a particular
+  label separately to populate its own offline view.
+- MCP sharing and automatic sync are separate opt-ins. Use Baton for Mac
+  to grant permissions or run `./mail --account google gmail share` for
+  read-only agent access. Use `gmail unshare` with the same account to
+  revoke it. If the app password changes, use `gmail reconnect` with the
+  original account and email address.
 
 ## Try Yahoo in the beta
 
-In [Baton for Mac](native/README.md#yahoo-mail-in-the-11-beta), choose
+In [Baton for Mac](native/README.md#gmail-and-yahoo-mail-in-the-11-beta), choose
 **Yahoo Mail** during setup. Use a separate named profile such as
 `personal`. Generate an app password for Baton in Yahoo Account Security
 and enter it only in the app or the hidden local CLI prompt. Keep your

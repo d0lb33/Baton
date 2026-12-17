@@ -26,10 +26,7 @@ struct Wizard: View {
     @EnvironmentObject var m: Model
     @Environment(\.accessibilityReduceMotion) private var systemReduced
     private var reduced: Bool { systemReduced || m.motionPaused }
-    @State private var newYahoo = false
-    private var yahoo: Bool { m.step == 0 ? newYahoo : m.isYahoo }
-    private var steps: [Int] { Array(0...5) }
-    private var position: Int { steps.firstIndex(of:m.step) ?? 0 }
+    @State private var newProvider: IMAPProvider?
     private let names = ["Mailbox","Agent access","Signature","Background sync","Connected apps","Finish"]
     let titles = ["Connect your mailbox","Choose what agents can do","Make drafts yours","Choose what stays on this Mac","Connect your AI apps","Your mailbox is ready"]
     let hints = [
@@ -44,18 +41,18 @@ struct Wizard: View {
             HStack(spacing:0) {
                 SetupRail(step:m.step, pointer:m.setupPointer, reduced:reduced,
                           toggle:systemReduced ? nil : { m.motionPaused.toggle() },height:bounds.size.height,
-                          names:steps.map { names[$0] }, position:position)
+                          names:names, position:m.step)
                 VStack(spacing:0) {
                     ScrollView {
                         page(step:m.step, backwards:m.lastStep > m.step)
                     }.id(m.step)
                     Divider()
                     HStack {
-                        if m.step > 0 { Button("Back") { m.step = steps[max(0,position - 1)]; newYahoo = m.isYahoo; m.error = ""; m.notice = "" } }
+                        if m.step > 0 { Button("Back") { m.step -= 1; newProvider = m.imapProvider; m.error = ""; m.notice = "" } }
                         else if !m.accounts.isEmpty { Button("Use existing settings") { m.finish() } }
                         Spacer()
                         if m.step > 0 && m.step < 5 {
-                            Button(m.isYahoo && m.step == 1 && m.selected.text("status") == "private"
+                            Button(m.step == 1 && m.selected.text("status") == "private"
                                    ? "Keep private and continue" : "Keep current settings and continue") { m.next() }.buttonStyle(.link)
                         }
                     }.padding(.horizontal,30).frame(height:62).disabled(!m.busy.isEmpty)
@@ -71,16 +68,16 @@ struct Wizard: View {
 
     private func page(step:Int, backwards:Bool) -> some View {
         VStack(alignment:.leading,spacing:20) {
-            Text("STEP \(position+1) OF \(steps.count)").font(.caption.bold()).tracking(1.6).foregroundStyle(Color.teal)
+            Text("STEP \(step+1) OF \(names.count)").font(.caption.bold()).tracking(1.6).foregroundStyle(Color.teal)
                 .modifier(SetupEntrance(reduced:reduced,index:0,backwards:backwards))
             Text(titles[step]).font(.system(size:30,weight:.bold,design:.rounded))
                 .modifier(SetupEntrance(reduced:reduced,index:1,backwards:backwards))
-            Hint(yahoo && step == 5 ? "Use the envelope in the menu bar to search mail, check Yahoo sync and review outgoing messages." : hints[step]).modifier(SetupEntrance(reduced:reduced,index:2,backwards:backwards))
+            Hint(hints[step]).modifier(SetupEntrance(reduced:reduced,index:2,backwards:backwards))
             Banner()
             if !m.code.isEmpty { Card { SignInCode() } }
             VStack(alignment:.leading,spacing:20) {
                 switch step {
-                case 0: Login(yahoo:$newYahoo)
+                case 0: Login(provider:$newProvider)
                 case 1: Access().id(m.label)
                 case 2: Signatures()
                 case 3: Sync()
@@ -123,7 +120,7 @@ struct SignInCode: View {
 }
 struct Login: View {
     @EnvironmentObject var m: Model
-    @Binding var yahoo: Bool
+    @Binding var provider: IMAPProvider?
     @State private var reconnect: Row?
     @State var label = "work"
     @State var client = ""
@@ -140,27 +137,30 @@ struct Login: View {
                         Image(systemName:"person.crop.circle").font(.title2)
                         VStack(alignment:.leading) {
                             Text(row.text("address",row.text("account"))).bold()
-                            Hint(row.text("account") + " • " + row.text("status").replacingOccurrences(of:"_",with:" "))
+                            let name = IMAPProvider(rawValue:row.text("provider"))?.name ?? "Microsoft 365"
+                            Hint(name + " • " + row.text("account") + " • " + row.text("status").replacingOccurrences(of:"_",with:" "))
                         }
                         Spacer()
                         if !row.text("identity").isEmpty {
                             Button("Use account") { m.select(row.text("account")); m.next() }
-                        } else if row.text("provider") == "yahoo" {
-                            Button("Sign in") { reconnect = row; yahoo = true; adding = false }
+                        } else if let saved = IMAPProvider(rawValue:row.text("provider")) {
+                            Button("Sign in") { reconnect = row; provider = saved; adding = false }
                         } else { Button("Sign in") { signIn(row.text("account"), true) } }
                     }
                 }
                 Button("Add another mailbox") { reconnect = nil; adding = true }.buttonStyle(.link)
             }
         }
-        if let reconnect {
-            YahooLogin(reconnect:reconnect).id(reconnect.text("account"))
+        if let reconnect, let saved = IMAPProvider(rawValue:reconnect.text("provider")) {
+            IMAPLogin(provider:saved,reconnect:reconnect).id(reconnect.text("account"))
         } else if m.accounts.isEmpty || adding {
-            Picker("Mail provider",selection:$yahoo) {
-                Text("Microsoft 365").tag(false)
-                Text("Yahoo Mail").tag(true)
+            Picker("Mail provider",selection:$provider) {
+                Text("Microsoft 365").tag(IMAPProvider?.none)
+                ForEach(IMAPProvider.allCases,id:\.self) { option in
+                    Text(option.name).tag(Optional(option))
+                }
             }.pickerStyle(.segmented)
-            if yahoo { YahooLogin() }
+            if let provider { IMAPLogin(provider:provider).id(provider) }
             else { microsoft }
         }
     }
@@ -201,7 +201,7 @@ struct Finish: View {
         }
         HStack {
             Primary("Open cached mail") { m.finish() }
-            Button(m.isYahoo ? "Refresh Inbox" : "Sync Inbox now") { m.sync("sync-now") }
+            Button(m.isIMAP ? "Refresh Inbox" : "Sync Inbox now") { m.sync("sync-now") }
         }
     }
 }
@@ -220,6 +220,9 @@ struct Accounts: View {
                         Image(systemName:row.text("account") == m.label ? "checkmark.circle.fill":"circle").foregroundStyle(Color.teal)
                         Text(row.text("address",row.text("account"))).bold()
                         Spacer()
+                        if let provider = IMAPProvider(rawValue:row.text("provider")) {
+                            Text(provider.name).foregroundStyle(.secondary)
+                        }
                         Text(row.text("account")).foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -228,7 +231,7 @@ struct Accounts: View {
             HStack {
                 Primary("Add mailbox…") { m.step = 0; m.setup = true }
                 if !m.label.isEmpty {
-                    if m.isYahoo {
+                    if m.isIMAP {
                         Button(reconnect ? "Cancel sign-in" : "Sign in again…") { reconnect.toggle() }
                     } else {
                         Button("Sign in again…") { m.perform("Waiting for Microsoft…") {
@@ -237,14 +240,14 @@ struct Accounts: View {
                             m.notice = "Sign-in complete."
                         } }
                     }
-                    if !m.isYahoo || m.selected.text("status") != "private" {
+                    if m.selected.text("status") != "private" {
                         Button("Stop sharing…",role:.destructive) { disconnect = true }
                     }
                 }
             }
             if !m.code.isEmpty { SignInCode() }
-            if m.isYahoo {
-                Hint("You can change Yahoo agent permissions, signatures and background sync separately. Stopping sharing keeps the encrypted cache and local sync settings.")
+            if m.isIMAP {
+                Hint("You can change agent permissions, signatures and background sync separately. Stopping sharing keeps the encrypted cache and local sync settings.")
             } else {
                 Hint("Stop sharing revokes access through managed MCP connections. It keeps your local sign-in, cache, background sync and any separately pinned CLI connections.")
             }
@@ -259,8 +262,8 @@ struct Accounts: View {
                 }
             }
         }
-        if m.isYahoo && reconnect {
-            YahooLogin(reconnect:m.selected) { reconnect = false }.id(m.label)
+        if let provider = m.imapProvider, reconnect {
+            IMAPLogin(provider:provider,reconnect:m.selected) { reconnect = false }.id(m.label)
         }
     }
 }
@@ -282,8 +285,15 @@ struct Access: View {
             Picker("Access",selection:$level) {
                 Text("Read mail").tag("read"); Text("Read and draft").tag("drafts"); Text("Manage mail").tag("writes")
             }.pickerStyle(.segmented).labelsHidden()
-            Hint(level == "writes" ? (m.isYahoo ? "Includes drafts, moves, moving mail to Trash, supported keywords, flags and folders." : "Includes drafts, moves, deletions, categories, flags and folders.") :
-                 level == "drafts" ? "Agents can read, prepare replies, edit drafts and attach files." : "Agents can read mail, search and inspect attachments.")
+            if level == "writes" {
+                switch m.imapProvider {
+                case .gmail: Hint("Includes drafts, moves, moving mail to Trash, labels and flags.")
+                case .yahoo: Hint("Includes drafts, moves, moving mail to Trash, supported keywords, flags and folders.")
+                case nil: Hint("Includes drafts, moves, deletions, categories, flags and folders.")
+                }
+            } else {
+                Hint(level == "drafts" ? "Agents can read, prepare replies, edit drafts and attach files." : "Agents can read mail, search and inspect attachments.")
+            }
             Divider()
             Toggle("Allow agents to save attachments to disk",isOn:$downloads)
             Toggle("Allow send requests with confirmation",isOn:$send)

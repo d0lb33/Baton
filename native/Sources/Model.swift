@@ -67,7 +67,8 @@ enum Page: String, CaseIterable {
     var refreshPending = false
     var selected: Row { accounts.first { $0.text("account") == label } ?? [:] }
     var identity: String { selected.text("identity") }
-    var isYahoo: Bool { selected.text("provider") == "yahoo" }
+    var imapProvider: IMAPProvider? { IMAPProvider(rawValue:selected.text("provider")) }
+    var isIMAP: Bool { imapProvider != nil }
     func supports(_ destination: Page) -> Bool {
         !identity.isEmpty || (destination != .sync && destination != .signatures)
     }

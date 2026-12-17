@@ -76,7 +76,7 @@ struct Tray: View {
                         link("Browse cached mail","tray.full") { m.openMail(.all) }
                         Divider().padding(.vertical,5)
                         Group {
-                            link(m.isYahoo ? "Refresh Inbox" : "Sync Inbox now","arrow.clockwise") { m.sync("sync-now") }
+                            link(m.isIMAP ? "Refresh Inbox" : "Sync Inbox now","arrow.clockwise") { m.sync("sync-now") }
                             if m.report.flag("paused") { link("Resume sync","play") { m.sync("resume") } }
                             else if m.report.row("settings").text("mode","on_demand") != "on_demand" {
                                 link("Pause sync","pause") { m.sync("pause") }
@@ -109,7 +109,7 @@ struct Tray: View {
 
     private var summary: some View {
         HStack(spacing:0) {
-            counter(m.isYahoo ? "Cached unread" : "Unread in Inbox","unread",.unread)
+            counter(m.isIMAP ? "Cached unread" : "Unread in Inbox","unread",.unread)
             Rectangle().fill(.white.opacity(0.24)).frame(width:1,height:38)
             counter("Drafts","drafts",.drafts)
             Spacer(minLength:60)
@@ -134,7 +134,7 @@ struct Tray: View {
                 .background(.white.opacity(highlighted ? 0.13 : 0),in:RoundedRectangle(cornerRadius:11))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .help((m.isYahoo ? "Show " : "Show cached ") + label.lowercased())
+            .help((m.isIMAP ? "Show " : "Show cached ") + label.lowercased())
             .onHover { entered in highlight(key,entered) }
     }
 

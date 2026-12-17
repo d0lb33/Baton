@@ -10,7 +10,8 @@ CLI = {"search": "search_mail", "list": "list_messages", "inbox": "list_messages
 DETAIL = ("minimal", "compact", "full")
 FIELDS = ("local_id", "subject", "from", "from_name", "received", "sent", "preview", "match",
           "folder", "folder_path", "folder_id", "is_read", "is_replied", "has_attachments",
-          "categories", "body_cached", "conversation_id", "email_id", "item_type")
+          "categories", "body_cached", "conversation_id", "email_id", "item_type",
+          "gmail_message_id", "gmail_thread_id", "gmail_labels")
 
 
 def descriptor(entry):

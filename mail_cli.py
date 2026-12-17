@@ -1,4 +1,4 @@
-"""Baton · Read Exchange and Yahoo mail, search the cache and manage Outlook drafts."""
+"""Baton · Read, search and manage Exchange, Gmail and Yahoo mail."""
 import argparse
 import base64
 import json
@@ -56,6 +56,12 @@ def cli():
   ./mail --hx-cache folders
   ./mail daemon start --push-only
 
+Gmail examples (sign-in and search)
+  ./mail gmail test
+  ./mail --account google gmail connect
+  ./mail --account google search 'has:attachment newer_than:7d'
+  ./mail --account google folders
+
 Yahoo examples (read-only by default)
   ./mail yahoo test --email name@ymail.com
   ./mail --account personal yahoo connect --email name@ymail.com
@@ -80,16 +86,17 @@ Reads preserve unread status. Use --json before the command for structured outpu
     mode.add_argument("--outlook", dest="hx_session", action="store_const", const="live",
                       help="use the live Outlook Hx provider (default)")
     parser.add_argument("--allow-writes", action="store_true", help="enable mailbox changes for this command only")
-    parser.add_argument("--allow-send", action="store_true", help="allow a reviewed Yahoo submission or the Hx self-test tools")
+    parser.add_argument("--allow-send", action="store_true", help="allow a reviewed IMAP draft submission or the Hx self-test tools")
     commands = parser.add_subparsers(dest="command", required=True)
     service = commands.add_parser("service", help="control the shared MCP worker for this installation")
     service.add_argument("action", choices=("start", "stop", "restart", "status"))
     commands.add_parser("doctor", help="check MCP versions, clients and background sync health")
     commands.add_parser("check-update", help="check the local Homebrew tap or the daily GitHub release cache")
     commands.add_parser("accounts", help="list saved login labels without opening mail")
-    yahoo = commands.add_parser("yahoo", help="test, connect or share a Yahoo mailbox")
-    yahoo.add_argument("action", choices=("test", "connect", "reconnect", "share", "unshare"))
-    yahoo.add_argument("--email", help="Yahoo or Ymail address")
+    for name in ("yahoo", "gmail"):
+        account = commands.add_parser(name, help=f"test, connect or share a {name} mailbox")
+        account.add_argument("action", choices=("test", "connect", "reconnect", "share", "unshare"))
+        account.add_argument("--email", help="full email address")
     settings = commands.add_parser("sync-settings", help="review background sync and history for one mailbox")
     settings.add_argument("mailbox", nargs="?", help="connected mailbox label, alias or address")
     worker = commands.add_parser("sync-worker", help="internal login job for a configured mailbox")
@@ -127,10 +134,10 @@ Reads preserve unread status. Use --json before the command for structured outpu
     setup.set_defaults(command="login", hx=True, setup=True, device=True)
     commands.add_parser("status", help="check live access or show local cache counts")
     commands.add_parser("inspect-reply", help="classify one Hx reply on stdin with --json --hx")
-    commands.add_parser("folders", help="fetch the Outlook folder tree, including empty folders")
+    commands.add_parser("folders", help="list folders or Gmail labels, including empty folders")
     commands.add_parser("categories", help="list Outlook category names and colors live")
-    thread = commands.add_parser("thread", help="list cached Hx messages in this conversation")
-    thread.add_argument("id", type=int, help="local Hx message number")
+    thread = commands.add_parser("thread", help="list the Gmail conversation live, or cached messages for other providers")
+    thread.add_argument("id", type=int, help="local message number")
     thread.add_argument("--limit", type=int, default=20)
     thread.add_argument("--offset", type=int, default=0)
     commands.add_parser("tools", help="show available tool schemas with --json")
@@ -145,10 +152,10 @@ Reads preserve unread status. Use --json before the command for structured outpu
     transfers = commands.add_parser("transfers", help="list complete cached Hx transfers")
     transfers.add_argument("--limit", type=int, default=20)
     transfers.add_argument("--offset", type=int, default=0)
-    search = commands.add_parser("search", help="search Outlook, a Yahoo folder or cached mail")
-    search.add_argument("query", nargs="?", default="", help="Outlook query or literal text for Yahoo")
+    search = commands.add_parser("search", help="search Outlook, Gmail, Yahoo or cached mail")
+    search.add_argument("query", nargs="?", default="", help="Outlook or Gmail query, literal text for Yahoo")
     search.add_argument("--source", choices=("auto", "local", "server"),
-                        help="auto (default) combines cached and Outlook results, local stays offline")
+                        help="auto uses the server for Gmail and Yahoo and combined results for Outlook, local stays offline")
     search.add_argument("--deep", action="store_true", help="verify more candidates with up to 32 body reads")
     search.add_argument("--fields", type=result_view.field_list, help="comma-separated JSON fields from " +
                         ", ".join(result_view.FIELDS))
@@ -183,13 +190,13 @@ Reads preserve unread status. Use --json before the command for structured outpu
     mirror.add_argument("--after", default="", help="inclusive start date, YYYY-MM-DD (IMAP server day or Exchange UTC)")
     mirror.add_argument("--before", default="", help="exclusive end date, YYYY-MM-DD (IMAP server day or Exchange UTC)")
     mirror.add_argument("--summaries-only", action="store_true", help="skip the body download phase")
-    mirror.add_argument("--attachments", action="store_true", help="cache Yahoo attachment bytes alongside bodies")
-    mirror.add_argument("--max-requests", type=int, help="pause after this many search pages and body reads (Yahoo counts queued messages per batch)")
+    mirror.add_argument("--attachments", action="store_true", help="cache IMAP attachment bytes alongside bodies")
+    mirror.add_argument("--max-requests", type=int, help="pause after this many search pages and body reads (IMAP counts queued messages per batch)")
     mirror.add_argument("--restart", action="store_true", help="rescan this range, keeping existing mail")
     mirror.add_argument("--status", action="store_true", help="check the saved download without network access")
     watch = commands.add_parser("watch", help="watch recent summaries until Ctrl-C (JSON lines with --json)")
     watch.add_argument("--folder", default="inbox", help="a folder name, path, ID or all known folders")
-    watch.add_argument("--live", action="store_true", help="watch for Hx or Yahoo IMAP changes and persist events")
+    watch.add_argument("--live", action="store_true", help="watch for Hx or IMAP changes and persist events")
     watch.add_argument("--interval", type=int, help="polling seconds (default 60, or 5 with --live)")
     watch.add_argument("--iterations", type=int, help="stop after this many polls")
     watch.add_argument("--bodies", action="store_true", help="also download missing bodies in each window")
@@ -244,7 +251,7 @@ Reads preserve unread status. Use --json before the command for structured outpu
     show = actions.add_parser("show", help="inspect saved defaults without contacting Exchange")
     show.add_argument("--for", dest="target", choices=(*signatures.SLOTS, "both"), default="both")
     show.add_argument("--html", action="store_true", help="output rendered signature HTML")
-    send = commands.add_parser("send-draft", help="submit one Yahoo draft with --allow-writes, --allow-send and human review")
+    send = commands.add_parser("send-draft", help="submit one IMAP draft with --allow-writes, --allow-send and human review")
     send.add_argument("id", type=int)
     send.add_argument("--expected-revision", required=True)
     draft = commands.add_parser("draft", help="save an unsent draft")
@@ -255,7 +262,7 @@ Reads preserve unread status. Use --json before the command for structured outpu
     for name in ("to", "cc", "bcc"):
         draft.add_argument("--" + name, action="append", default=[], help="repeat for multiple recipients")
     body_options(draft)
-    reply = commands.add_parser("reply", help="preview or save an unsent reply to a message in its Outlook thread")
+    reply = commands.add_parser("reply", help="preview or save an unsent reply to a message in its thread")
     reply.add_argument("id", help="parent local message number or saved email_id")
     reply.add_argument("--all", "--reply-all", dest="reply_all", action="store_true", help="use Reply All")
     reply.add_argument("--preview", action="store_true", help="show recipients without creating a draft")
@@ -293,7 +300,7 @@ Reads preserve unread status. Use --json before the command for structured outpu
             cmd.add_argument("folder", help="full folder path or ID from folders")
             mode = cmd.add_mutually_exclusive_group()
             mode.add_argument("--preview", action="store_true", help="show affected counts without moving")
-            mode.add_argument("--confirm", action="store_true", help="confirm a Yahoo move to Trash")
+            mode.add_argument("--confirm", action="store_true", help="confirm an IMAP move to Trash")
             cmd.add_argument("--include-contents", action="store_true",
                              help="also allow folders with messages, subfolders or unknown counts")
             continue
@@ -316,12 +323,12 @@ Reads preserve unread status. Use --json before the command for structured outpu
                              help=f"1–{bulk.LIMIT} distinct local message numbers")
             cmd.add_argument("--preview", action="store_true", help="check targets live without writing")
         else:
-            cmd.add_argument("id", type=int, help="local Hx message number")
+            cmd.add_argument("id", type=int, help="local message number")
         if name == "flag":
             cmd.add_argument("action", choices=("set", "clear"))
         elif name == "category":
             cmd.add_argument("action", choices=("add", "remove"))
-            cmd.add_argument("category", help="existing Outlook category name")
+            cmd.add_argument("category", help="existing Gmail label path, Yahoo keyword or Outlook category name")
         elif name == "move":
             cmd.add_argument("--from-folder-id", "--from", default="", help="expected source (default cached parent)")
             cmd.add_argument("--to-folder-id", "--to", required=True, help="destination path, name or folder ID")
@@ -663,7 +670,7 @@ def show(command, data):
         print("Signed in to Microsoft.")
 
 
-def validate_session_mode(args, *, yahoo=False):
+def validate_session_mode(args, *, imap=False):
     cmd = args.command
     if cmd == "read" and args.more_ids:
         if not re.fullmatch(r"[0-9]{1,19}", args.id):
@@ -672,7 +679,7 @@ def validate_session_mode(args, *, yahoo=False):
         cmd = args.command = "read-many"
     if cmd in BATCH_WRITES or cmd == "delete":
         bulk.validate_ids(args.ids)
-    if cmd in DELETE_COMMANDS or cmd == "delete-category" or (yahoo and cmd == "delete-folder"):
+    if cmd in DELETE_COMMANDS or cmd == "delete-category" or (imap and cmd == "delete-folder"):
         args.preview = not args.confirm
     if cmd == "call" and args.confirm and (args.name not in deletions.CONFIRMED_TOOLS or not args.allow_writes):
         raise MailError("--confirm requires a deletion tool and --allow-writes.", code="invalid_arguments")
@@ -688,7 +695,7 @@ def validate_session_mode(args, *, yahoo=False):
             raise MailError("Use --outlook to reply to a message.", code="invalid_mode")
         if re.fullmatch(r"[0-9]{1,19}", args.id) and 0 < int(args.id) < 2**63:
             args.id = int(args.id)
-        elif not re.fullmatch(r"imap1\..+" if yahoo else message_refs.PATTERN, args.id):
+        elif not re.fullmatch(r"(?:imap1|gmail1)\..+" if imap else message_refs.PATTERN, args.id):
             raise MailError("Use a parent message number or email_id.", code="invalid_arguments")
         if args.preview:
             if args.body is not None or args.body_file or args.attach or args.request_id:
@@ -697,7 +704,7 @@ def validate_session_mode(args, *, yahoo=False):
             raise MailError("Use --preview or --allow-writes to save a reply.", code="writes_disabled")
         elif not args.request_id or not (args.body or args.body_file):
             raise MailError("Saving a reply requires --request-id and --body or --body-file.", code="invalid_draft")
-    if cmd == "reference" or (cmd == "read" and str(args.id).startswith("imap1." if yahoo else "hx1.")):
+    if cmd == "reference" or (cmd == "read" and str(args.id).startswith(("imap1.", "gmail1.") if imap else "hx1.")):
         if args.hx_mode or (cmd == "reference" and args.hx_cache):
             raise MailError("Use --outlook for portable references.", code="invalid_mode")
     elif cmd == "read":
@@ -731,8 +738,8 @@ def validate_session_mode(args, *, yahoo=False):
     if cmd == "search" and args.source and not (args.hx_session or (args.hx_cache and args.source == "local")):
         raise MailError("Search sources require a live profile or --hx-cache --source local.", code="invalid_mode")
     if cmd == "mirror":
-        if args.attachments and (not yahoo or args.summaries_only):
-            raise MailError("Mirror attachments require a Yahoo profile and message bodies.", code="invalid_arguments")
+        if args.attachments and (not imap or args.summaries_only):
+            raise MailError("Mirror attachments require an IMAP profile and message bodies.", code="invalid_arguments")
         if (not (args.hx_session or (args.hx_cache and args.status)) or args.allow_writes or args.allow_send
                 or (args.status and (args.restart or args.max_requests is not None))):
             raise MailError("Use a read-only Hx session for mirror or --hx-cache mirror --status.",
@@ -776,11 +783,11 @@ def validate_session_mode(args, *, yahoo=False):
         raise MailError("Unsupported Hx session command.", code="invalid_mode")
     if cmd in ("tools", "call", "read-attachment") and not args.json:
         raise MailError("This operation requires --json.", code="invalid_mode")
-    if not yahoo and cmd == "send-draft":
-        raise MailError("send-draft requires a Yahoo profile.", code="invalid_mode")
-    if yahoo and cmd == "send-draft" and not (args.allow_send and args.allow_writes):
+    if not imap and cmd == "send-draft":
+        raise MailError("send-draft requires an IMAP profile.", code="invalid_mode")
+    if imap and cmd == "send-draft" and not (args.allow_send and args.allow_writes):
         raise MailError("Sending requires --allow-writes and --allow-send.", code="writes_disabled")
-    if args.allow_send and (not args.allow_writes or (cmd not in ("tools", "call") and not (yahoo and cmd=="send-draft"))):
+    if args.allow_send and (not args.allow_writes or (cmd not in ("tools", "call") and not (imap and cmd=="send-draft"))):
         raise MailError("Self-test tools require --allow-writes --allow-send and tools or call.",
                         code="invalid_mode")
     if ((cmd in SESSION_WRITES or cmd == "draft") and not args.allow_writes
@@ -977,13 +984,13 @@ def watch_summaries(args, db):
             time.sleep(args.interval)
 
 
-def sync_command(args, *, yahoo_identity=None):
+def sync_command(args, *, imap_identity=None):
     def emit(data):
         if args.json:
             if args.command == "changes" and args.detail:
                 data = result_view.project("list_changes", data, args.detail)
-            payload = {"source": "imap-sync" if yahoo_identity else "hx-sync", "result": data}
-            if yahoo_identity:
+            payload = {"source": "imap-sync" if imap_identity else "hx-sync", "result": data}
+            if imap_identity:
                 payload["account"] = profiles.active
             print(json.dumps(payload, separators=(",", ":")), flush=True)
         elif "events" in data:
@@ -1001,7 +1008,7 @@ def sync_command(args, *, yahoo_identity=None):
     if args.command == "watch":
         return sync_service.run_loop(args.hx_session, args.folder, args.interval, args.bodies,
                                      emit, threading.Event(), iterations=args.iterations, push_only=args.push_only,
-                                     **(dict(account=yahoo_identity, poll_only=not args.live) if yahoo_identity else {}))
+                                     **(dict(account=imap_identity, poll_only=not args.live) if imap_identity else {}))
     if args.command == "daemon":
         if args.action == "restart":
             if args.bodies or args.folder != "inbox" or args.interval != 5 or args.hx_session != "live":
@@ -1009,16 +1016,17 @@ def sync_command(args, *, yahoo_identity=None):
             result = sync_settings.restart()
             return emit(result) if args.json else print("Sync restart requested. Check exchange-mail daemon status.")
         if args.action == "status":
-            identity = yahoo_identity or (hx_account(auth.session()["account"]) if auth.SESSION.is_file() else None)
+            identity = imap_identity or (hx_account(auth.session()["account"]) if auth.SESSION.is_file() else None)
             report = sync_settings.status(identity, cli=True, include_totals=args.json)
             return emit(report) if args.json else print(report["display"])
         state = sync_service.control(args.action, args.hx_session, args.folder, args.interval, args.bodies,
                                      push_only=args.push_only)
         return emit({k: v for k, v in state.items() if k not in ("instance", "identity")})
     with closing(connect()) as db:
-        if yahoo_identity:
+        if imap_identity:
             from exchange_mail.imap_client import ImapMailbox
-            return emit(sync_service.changes(ImapMailbox(db, yahoo_identity), args.after, args.limit))
+            from exchange_mail.imap_account import provider_name
+            return emit(sync_service.changes(ImapMailbox(db, imap_identity, provider=provider_name()), args.after, args.limit))
         if args.hx_cache:
             box = Mailbox(db, hx_account(auth.session()["account"]))
             return emit(sync_service.changes(box, args.after, args.limit))
@@ -1163,12 +1171,13 @@ def signature_command(args):
 def imap_command(args):
     from exchange_mail import imap_account, imap_cli, imap_operations, mail_provider
     if args.hx_session:
-        raise MailError("Omit the Exchange flags for a Yahoo profile.", code="invalid_mode")
-    validate_session_mode(args, yahoo=True)
+        raise MailError("Omit the Exchange flags for an IMAP profile.", code="invalid_mode")
+    validate_session_mode(args, imap=True)
     command = args.command
-    identity = imap_account.load()["identity"]
+    profile = imap_account.load()
+    identity, provider = profile["identity"], profile.get("provider", "yahoo")
     if command in ("daemon", "watch", "changes"):
-        return sync_command(args, yahoo_identity=identity)
+        return sync_command(args, imap_identity=identity)
     fields = {}
     attachments = []
     tool = {"status": "mail_status", "read": "read_message", "read-attachment": "read_attachment",
@@ -1187,7 +1196,7 @@ def imap_command(args):
         fields.update(folder=args.folder, limit=args.limit, offset=args.offset)
         if command == "search":
             if args.deep or args.include_categories:
-                raise MailError("Yahoo supports literal search and folder filters. Omit --deep and --include-categories.",
+                raise MailError("Use IMAP provider search filters. Omit --deep and --include-categories.",
                                 code="invalid_arguments")
             if args.has_attachments:
                 fields["has_attachments"] = True
@@ -1211,15 +1220,19 @@ def imap_command(args):
                 fields["limit"] = 65536
     if command in result_view.CLI:
         fields["detail"] = args.detail or ("compact" if args.json and command == "search" else "full")
+    if args.hx_cache and provider == "gmail" and tool == "list_thread":
+        if not isinstance(fields, dict) or fields.get("source", "local") != "local":
+            raise MailError("Offline threads require a local source.", code="invalid_mode")
+        fields["source"] = "local"
     if args.hx_cache and tool not in {"mail_status", *imap_operations.LOCAL}:
         if not isinstance(fields, dict) or fields.get("source", "local") != "local":
             raise MailError("Offline reads require a local source.", code="invalid_mode")
         fields["source"] = "local"
     if command == "tools":
-        names = mail_provider.capabilities("writes" if args.allow_writes else "read", args.allow_send)
+        names = mail_provider.capabilities("writes" if args.allow_writes else "read", args.allow_send, provider=provider)
         if args.hx_cache:
             names = [n for n in names if n != "preview_reply"]
-        response = dict(source="local", result=[imap_operations.CATALOG[n] for n in names])
+        response = dict(source="local", result=[imap_operations.catalog(provider)[n] for n in names])
     elif command in ("mirror", "sync"):
         response = imap_cli.sync(args, identity)
     elif command == "download":
@@ -1236,7 +1249,7 @@ def imap_command(args):
         print(json.dumps(dict(response, account=profiles.active), ensure_ascii=False, separators=(",", ":")))
     else:
         if command == "send-draft":
-            print("Yahoo SMTP accepted the message.")
+            print("SMTP accepted the message.")
         elif command == "reference":
             print(f"Account  {profiles.active}\nEmail ID  {result['email_id']}")
         elif command == "mirror":
@@ -1263,7 +1276,7 @@ def imap_command(args):
 
 def run(args):
     from exchange_mail import imap_account
-    if args.command == "yahoo":
+    if args.command in ("yahoo", "gmail"):
         return imap_account.command(args)
     if imap_account.configured() and args.command not in ("signature", "manage"):
         return imap_command(args)

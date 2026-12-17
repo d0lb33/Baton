@@ -27,3 +27,32 @@ def _quote(raw):
     if not raw or re.search(rb"[\x00-\x1f\x7f]", raw):
         raise MailError("Invalid IMAP name or search term.", code="invalid_argument")
     return b'"' + raw.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
+
+
+def _fetch_literals(rows):
+    """Reassemble imaplib tuples when a label, the body or both are literals."""
+    parts, body = [], None
+    for item in rows:
+        if isinstance(item, tuple):
+            prefix, data = item
+            if not isinstance(prefix, bytes) or not isinstance(data, bytes):
+                raise _invalid()
+            length = re.search(rb"\{(\d+)\}$", prefix)
+            if not length or _number(length[1], 0) != len(data):
+                raise _invalid()
+            if re.search(rb"\bBODY\[[^\]]*\](?:<\d+>)? $", prefix[:length.start()], re.I):
+                if body is not None:
+                    raise _invalid()
+                body = data
+                parts.append(prefix)
+            else:
+                # Gmail may return an ASTRING literal instead of a quoted label.
+                parts.append(prefix[:length.start()] + _quote(data))
+        elif parts:
+            if not isinstance(item, bytes) or not item.endswith(b")"):
+                raise _invalid()
+            if body is not None:
+                yield b"".join([*parts, item]), body
+            parts, body = [], None
+    if parts:
+        raise _invalid()

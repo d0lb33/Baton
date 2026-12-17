@@ -12,7 +12,7 @@ import time
 from contextlib import closing, contextmanager
 from uuid import uuid4
 
-from . import MailError, __version__, auth, profiles, read_cache, storage
+from . import MailError, __version__, auth, imap_account, imap_providers, profiles, read_cache, storage
 from .cache import connect
 from .hx_session import open_session
 
@@ -122,12 +122,11 @@ def changes(box, after=0, limit=100):
 def run_loop(provider, folder, interval, bodies, report, stop, *, iterations=None, account=None,
              push_only=False, poll_only=False):
     """Reconnect with backoff and always reconcile after reconnecting."""
-    if account is None and provider in ("live", "yahoo"):
-        from . import imap_account
+    if account is None and provider in ("live", *imap_providers.PROVIDERS):
         if imap_account.configured():
             account = imap_account.load()["identity"]
-    if provider == "yahoo" and not (account or "").startswith("imap-account:"):
-        raise MailError("Choose a named Yahoo profile.", code="invalid_account")
+    if provider in imap_providers.PROVIDERS and not (account or "").startswith("imap-account:"):
+        raise MailError("Choose a named IMAP profile.", code="invalid_account")
     if account and account.startswith("imap-account:"):
         from .imap_sync import run_loop as imap_loop
         return imap_loop(account, folder, interval, bodies, report, stop,
@@ -273,14 +272,13 @@ def control(action, provider, folder, interval, bodies, *, push_only=False):
         raise MailError("The sync worker has not stopped yet. Check daemon status.", code="stop_pending")
     if state.get("running"):
         raise MailError("Sync is already running. Stop it before changing settings.", code="already_running")
-    from . import imap_account
     if imap_account.configured():
         account = imap_account.load()["identity"]
         if folder.strip().casefold() in ("all", "unknown"):
             raise MailError("Choose one IMAP folder to watch.", code="invalid_folder")
-        provider = "yahoo"
-    elif provider == "yahoo":
-        raise MailError("Choose a named Yahoo profile.", code="invalid_account")
+        provider = imap_account.provider_name()
+    elif provider in imap_providers.PROVIDERS:
+        raise MailError("Choose a named IMAP profile.", code="invalid_account")
     else:
         with closing(connect()) as db, open_session(db, provider, initialize=False) as client:
             account = client.cache.account
@@ -312,7 +310,7 @@ def worker(config, *, watch=None):
             return
         account = config.pop("account")
         if account.startswith("imap-account:"):
-            config["provider"] = "yahoo"
+            config["provider"] = imap_account.provider_name()
         background = config.pop("background", None)
         wake = threading.Event()
         state = dict(**config, identity=account, running=True, pid=os.getpid(), started=time.time(),

@@ -1293,3 +1293,18 @@ star change on the second check. The star and unread status were restored.
 Count these separately from push notifications. A manual worker connected
 and stopped. The next live check should time independent external delivery
 while the listener runs. Never infer a permanent deletion from a window exit.
+
+## 2026-12-17 · Gmail through the shared IMAP engine
+
+A private Gmail profile authenticated with an app password and advertised
+`X-GM-EXT-1`. A bounded read-only CLI check confirmed native search, label
+metadata, a server thread lookup and an offline body matching the live read.
+A message selected through Inbox and All Mail retained its Gmail message
+reference, thread ID and read state. No mailbox changes or MCP grants were
+made. This is separate from the Hx observations.
+
+Synthetic peers cover label changes, archive, moves to Trash and restoration,
+draft replacement, SMTP submission and the managed MCP boundary. Next live
+checks require a dedicated test message and approval for the specific writes.
+Verify readback and any delivery independently. IDLE latency remains unmeasured
+on Gmail.

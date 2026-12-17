@@ -3,6 +3,8 @@
 ## 1.1.0b1 · In development
 
 - Exchange Mail becomes Baton. Existing app paths, update channels, Microsoft profiles and MCP registrations carry forward.
+- Connect Gmail with an app password. Search with Gmail operators, open live conversations and keep the same email reference across labels.
+- Create and rename Gmail labels, assign them individually or in bulk, and archive messages without dropping custom labels.
 - Connect Yahoo or Ymail privately. Choose per-account agent permissions, file downloads and individually reviewed SMTP sends.
 - Save and edit rich drafts, threaded replies and reply-all messages with attachments and signatures. Recheck recipients and draft revision before sending.
 - Search across folders or offline. Read by profile-bound reference, download files and manage read state, stars, supported keywords, folders and moves to Trash.
