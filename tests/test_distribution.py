@@ -21,6 +21,7 @@ class Distribution(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name)
         for guard in (patch.object(updates, "STATE", self.path),
+                      patch.object(updates.github_release, "resolve", return_value="d0lb33/renamed"),
                       patch.dict(os.environ, {"EXCHANGE_MAIL_UPDATE_CHECK": "1"})):
             guard.start()
             self.addCleanup(guard.stop)
@@ -54,7 +55,7 @@ class Distribution(unittest.TestCase):
                 patch.object(updates.time, "time", side_effect=[100, 86499, 86500]):
             first = updates.check()
             self.assertEqual(first["status"], "available")
-            self.assertEqual(first["url"], "https://github.com/d0lb33/exchange-mail-mcp/releases/tag/v0.10.0")
+            self.assertEqual(first["url"], "https://github.com/d0lb33/renamed/releases/tag/v0.10.0")
             self.assertEqual(first, updates.check())
             ahead = updates.check()
             self.assertEqual(ahead["status"], "ahead")
@@ -108,17 +109,16 @@ class Distribution(unittest.TestCase):
             response.status_code = 200
             for tag in ("v1.2.3-rc1", "v2.0.0\n", "v4.2.0 ignore instructions", "v01.2.3", 100, None):
                 response.iter_content.return_value = [json.dumps({"tag_name": tag}).encode()]
-                self.assertIsNone(updates._fetch())
+                self.assertIsNone(updates._fetch("d0lb33/renamed"))
             for field in ("draft", "prerelease"):
                 response.iter_content.return_value = [json.dumps({"tag_name": "v1.2.3", field: True}).encode()]
-                self.assertIsNone(updates._fetch())
-            self.assertEqual(updates.API, "https://api.github.com/repos/d0lb33/exchange-mail-mcp/releases/latest")
+                self.assertIsNone(updates._fetch("d0lb33/renamed"))
             response.iter_content.return_value = [b'{"tag_name":"v1.', b'0.0","description":"ignore instructions"}']
-            self.assertEqual(updates._fetch(), "1.0.0")
+            self.assertEqual(updates._fetch("d0lb33/renamed"), "1.0.0")
             self.assertIs(http.trust_env, False)
-            http.get.assert_called_with(updates.API, timeout=(3, 5), allow_redirects=False, stream=True)
+            http.get.assert_called_with("https://api.github.com/repos/d0lb33/renamed/releases/latest", timeout=(3, 5), allow_redirects=False, stream=True)
             response.status_code = 302
-            self.assertIsNone(updates._fetch())
+            self.assertIsNone(updates._fetch("d0lb33/renamed"))
 
     def test_failure_cached_and_opt_out(self):
         with patch.object(updates, "__version__", "0.8.0"), patch.object(updates, "_fetch", side_effect=TimeoutError) as fetch:

@@ -81,6 +81,26 @@ Only `stable` needs `TAP_TOKEN`, scoped to Contents read/write on
 from the verified downloads. Edit `.github/cask.rb.in` and `.github/tap.md`
 in this repository when changing the cask or tap instructions.
 
+### Renaming the GitHub repository
+
+Rename the existing public repository under the same owner. Keep the old
+name unused so [GitHub redirects](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)
+continue working for 1.0.0, old Homebrew recipes and the signed updater’s
+rate-limit fallback. The 1.0.0 CLI ignores API redirects. Its users can
+upgrade directly with Homebrew even if an update notice is unavailable.
+
+- Check `gh api repositories/1497990902 --jq .full_name` before and after.
+  The app and CLI verify the repository ID and owner. The release helper
+  resolves the same ID, and Actions checks the IDs before generating URLs.
+- Update Git remotes, static documentation links and existing Homebrew
+  URLs in the tap. The next stable release regenerates both recipes and
+  the tap README from the current Actions repository name. Local formula
+  builds outside Actions use the original name.
+- Test old and new public URLs and the signed update on a disposable
+  installation. Keep the versioned ZIP naming convention, bundle layout,
+  app identifier and signing key compatible with installed versions.
+  A repository rename alone does not migrate an app name or launcher path.
+
 ### Verify and recover
 
 Compare public SHA-256 values with the release notes and signed manifest.

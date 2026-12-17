@@ -2,13 +2,13 @@ cask "exchange-mail-app" do
   version "@VERSION@"
   sha256 "@SHA256@"
 
-  url "https://github.com/d0lb33/exchange-mail-mcp/releases/download/v#{version}/ExchangeMail-#{version}-arm64.zip"
+  url "https://github.com/@REPO@/releases/download/v#{version}/ExchangeMail-#{version}-arm64.zip"
   name "Exchange Mail"
   desc "Menu bar app for Outlook mail, background sync and MCP approvals"
-  homepage "https://github.com/d0lb33/exchange-mail-mcp/"
+  homepage "https://github.com/@REPO@/"
 
   livecheck do
-    url "https://github.com/d0lb33/exchange-mail-mcp/releases/latest/download/manifest.json"
+    url "https://github.com/@REPO@/releases/latest/download/manifest.json"
     strategy :json do |json|
       next if json.dig("payload", "channel") != "macos-arm64-stable"
 

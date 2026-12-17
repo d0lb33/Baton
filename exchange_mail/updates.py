@@ -11,33 +11,27 @@ from urllib.parse import unquote, urlsplit
 
 import requests
 
-from . import __version__
+from . import __version__, github_release
 from .state import STATE
 
-API = "https://api.github.com/repos/d0lb33/exchange-mail-mcp/releases/latest"
-RELEASES = "https://github.com/d0lb33/exchange-mail-mcp/releases/tag"
 DAY = 86400
 _VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
 
 
-def _fetch():
-    # Ignore .netrc, cookies from other clients, redirects and environment credentials.
+def _fetch(repository):
+    # Only contact the official API and never forward credentials or follow redirects.
     with requests.Session() as http:
         http.trust_env = False
-        with http.get(API, timeout=(3, 5), allow_redirects=False, stream=True) as reply:
-            if reply.status_code != 200:
-                return None
-            body = bytearray()
-            for part in reply.iter_content(8192):
-                body.extend(part)
-                if len(body) > 65536:
-                    return None
-            data = json.loads(body)
-            if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
-                return None
-            tag = data.get("tag_name")
-            if isinstance(tag, str) and tag.startswith("v") and _VERSION.fullmatch(tag[1:]):
-                return tag[1:]
+        url = f"https://api.github.com/repos/{github_release.slug(repository)}/releases/latest"
+        try:
+            data = github_release.metadata(http, url)
+        except (ValueError, requests.RequestException):
+            return None
+        if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
+            return None
+        tag = data.get("tag_name")
+        if isinstance(tag, str) and tag.startswith("v") and _VERSION.fullmatch(tag[1:]):
+            return tag[1:]
     return None
 
 
@@ -121,12 +115,15 @@ def check():
             if not fresh or _version(data.get("checked_for")) < _version(__version__):
                 data = {"checked_at": now, "checked_for": __version__}
                 _write(path, data)
-                data["latest"] = _fetch()
+                data["repository"] = github_release.resolve()
+                data["latest"] = _fetch(data["repository"])
                 _write(path, data)
             result["checked_at"] = data["checked_at"]
             latest = data.get("latest")
             if _version(latest):
-                result.update(status=_status(latest), latest=latest, url=f"{RELEASES}/v{latest}")
+                repository = github_release.slug(data.get("repository"))
+                result.update(status=_status(latest), latest=latest,
+                              url=f"https://github.com/{repository}/releases/tag/v{latest}")
                 if result["status"] == "available" and (Path(sys.prefix) / "homebrew-install").is_file():
                     result["command"] = "brew update && brew upgrade d0lb33/mail/exchange-mail"
     except Exception:

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-REPO = "d0lb33/exchange-mail-mcp"
+REPO = runpy.run_path(str(Path(__file__).resolve().parents[1] / "exchange_mail/github_release.py"))["build_repository"]()
 TAP = "d0lb33/homebrew-mail"
 
 
@@ -41,16 +41,17 @@ def prepare_tap(tap, version, archive, cli):
     if ORDER(version) <= ORDER(previous):
         raise SystemExit("Refusing CLI downgrade")
     formula.write_bytes(cli.with_name("exchange-mail.rb").read_bytes())
-    if digest(cli) not in formula.read_text() or f'  version "{version}"' not in formula.read_text():
+    if (digest(cli) not in formula.read_text() or f'  version "{version}"' not in formula.read_text()
+            or f"https://github.com/{REPO}/releases/download/v{version}/{cli.name}" not in formula.read_text()):
         raise SystemExit("Unexpected formula")
     cask = tap / "Casks/exchange-mail-app.rb"
     if cask.exists():
         current = re.search(r'^  version "([0-9.]+)"', cask.read_text(), re.M)[1]
         if ORDER(version) <= ORDER(current):
             raise SystemExit("Refusing cask downgrade")
-    template = Path(".github/cask.rb.in").read_text()
+    template = Path(".github/cask.rb.in").read_text().replace("@REPO@", REPO)
     cask.write_text(template.replace("@VERSION@", version).replace("@SHA256@", digest(archive)))
-    (tap / "README.md").write_bytes(Path(".github/tap.md").read_bytes())
+    (tap / "README.md").write_text(Path(".github/tap.md").read_text().replace("@REPO@", REPO))
     for file in (formula, cask):
         run("ruby", "-c", file)
     run("git", "add", formula, cask, "README.md", cwd=tap)

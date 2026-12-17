@@ -20,7 +20,7 @@ from packaging.utils import parse_wheel_filename
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = runpy.run_path(str(ROOT / "exchange_mail/__init__.py"))["__version__"]
-PROJECT = "https://github.com/d0lb33/exchange-mail-mcp"
+PROJECT = "https://github.com/" + runpy.run_path(str(ROOT / "exchange_mail/github_release.py"))["build_repository"]()
 REGISTRY = PROJECT + "/releases/download"
 
 

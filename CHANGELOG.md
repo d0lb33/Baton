@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1 · 2026-12-17
+
+Exchange Mail can now find its GitHub releases after a repository rename.
+The Mac app checks the signed Stable and Beta feeds at the current location.
+The CLI and MCP server use the same lookup for update notices.
+
+No sign-in, account migration or configuration changes are needed. In the Mac
+app, open **General & updates** and choose **Check for updates**. For the
+standalone CLI, run `brew update && brew upgrade d0lb33/mail/exchange-mail`.
+
 ## 1.0.0 · 2026-12-17
 
 Exchange Mail for Mac is now available as a signed and notarized menu bar app.

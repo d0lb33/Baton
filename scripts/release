@@ -2,10 +2,11 @@
 """Start a manual GitHub release or an unsigned check of an existing tag."""
 import argparse
 import runpy
+import json
 from pathlib import Path
 import subprocess
 
-REPO = "d0lb33/exchange-mail-mcp"
+github = runpy.run_path(str(Path(__file__).resolve().parents[1] / "exchange_mail/github_release.py"))
 versions = runpy.run_path(str(Path(__file__).resolve().parents[1] / "exchange_mail/versions.py"))
 
 
@@ -21,9 +22,11 @@ def main():
         versions["order"](tag[1:])
     except ValueError:
         parser.error("Expected vX.Y.Z or vX.Y.ZbN")
+    info = subprocess.check_output(["gh", "api", "--hostname", "github.com", github["LOOKUP"].removeprefix("https://api.github.com/")])
+    repo = github["identity"](json.loads(info))
     ref = "refs/tags/" + tag
     branch = "refs/heads/main"
-    lines = subprocess.check_output(["git", "ls-remote", "--exit-code", f"https://github.com/{REPO}.git",
+    lines = subprocess.check_output(["git", "ls-remote", "--exit-code", f"https://github.com/{repo}.git",
                                      ref, ref + "^{}", branch], text=True)
     refs = {name: sha for sha, name in (line.split() for line in lines.splitlines())}
     sha = refs.get(ref + "^{}", refs.get(ref))
@@ -36,9 +39,9 @@ def main():
         if local != sha:
             parser.error("Local and GitHub tag revisions differ")
     print(f"{args.mode} {tag} at {sha}", flush=True)
-    subprocess.run(["gh", "workflow", "run", "release.yml", "--repo", REPO, "--ref", "main",
+    subprocess.run(["gh", "workflow", "run", "release.yml", "--repo", repo, "--ref", "main",
                     "-f", "tag=" + tag, "-f", "revision=" + sha, "-f", "mode=" + args.mode], check=True)
-    print(f"https://github.com/{REPO}/actions/workflows/release.yml")
+    print(f"https://github.com/{repo}/actions/workflows/release.yml")
 
 
 if __name__ == "__main__":

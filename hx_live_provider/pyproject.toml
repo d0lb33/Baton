@@ -1,11 +1,11 @@
 [project]
 name = "hx-live"
-version = "1.0.0"
+version = "1.0.1"
 license = {file = "LICENSE"}
 description = "Live authorized Hx session provider for exchange-mail-mcp"
 requires-python = ">=3.10"
 dependencies = [
-    "exchange-mail==1.0.0",
+    "exchange-mail==1.0.1",
     "httpx[http2]>=0.27,<1",
     "requests>=2.32,<3",
 ]

@@ -63,14 +63,16 @@ def main():
         manifest = (OUT / "manifest.json").read_bytes()
         # Simulate an older build and the two GitHub assets. Exercise verification,
         # archive extraction, health checks and the atomic bundle exchange on disk.
-        with patch.object(updates, "layout", return_value=(app,key)), patch.object(updates, "__version__", "0.9.0"), \
+        repository = "https://github.com/d0lb33/renamed/releases"
+        with patch.object(updates, "release_root", return_value=repository), \
+                patch.object(updates, "layout", return_value=(app,key)), patch.object(updates, "__version__", "0.9.0"), \
                 patch.object(updates, "fetch") as fetch, patch.object(updates, "reopen") as reopen:
             track = updates.channel(__version__)
             # Exercise this archive in isolation. Unit tests cover competing feeds.
             def download(url, maximum):
-                if url == updates.STABLE_FEED or url == updates.BETA_FEED:
+                if url in (repository + "/latest/download/manifest.json", repository + "/download/desktop-preview/manifest.json"):
                     return manifest
-                assert url == f"{updates.BASE}/v{__version__}/{updates.archive(__version__)}"
+                assert url == f"{repository}/download/v{__version__}/{updates.archive(__version__)}"
                 return data
             fetch.side_effect = download
             with patch.object(updates, "allowed", return_value=(track,)):

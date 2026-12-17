@@ -160,6 +160,9 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
 
 class DesktopUpdates(unittest.TestCase):
     def setUp(self):
+        lookup = patch.object(updates.github_release, "resolve", return_value="d0lb33/renamed")
+        self.resolve = lookup.start()
+        self.addCleanup(lookup.stop)
         self.signer = Ed25519PrivateKey.generate()
         self.key = self.signer.public_key().public_bytes_raw()
         self.payload = dict(version="1.0.2", notes="", channel="macos-arm64-stable", sha256=sha256(b"zip").hexdigest())
@@ -224,7 +227,7 @@ class DesktopUpdates(unittest.TestCase):
             for op in ("check-update", "install-update"):
                 with self.assertRaises(MailError):
                     updates.run(dict(op=op, expected="1.1.0b1"))
-                fetch.assert_called_once_with(updates.STABLE_FEED, 32768)
+                fetch.assert_called_once_with("https://github.com/d0lb33/renamed/releases/latest/download/manifest.json", 32768)
                 fetch.reset_mock()
             with self.assertRaises(MailError):
                 updates.run(dict(op="check-update", channel="other"))
@@ -251,4 +254,19 @@ class DesktopUpdates(unittest.TestCase):
                 result = updates.run(dict(op="install-update",channel="beta",expected="1.1.0b3"))
                 self.assertTrue(result["staged"])
                 self.assertEqual(stage.call_args.args[1],preview)
-                fetch.assert_called_with(updates.BASE+"/v1.1.0b3/ExchangeMail-1.1.0b3-arm64.zip",updates.MAX)
+                fetch.assert_called_with("https://github.com/d0lb33/renamed/releases/download/v1.1.0b3/ExchangeMail-1.1.0b3-arm64.zip",updates.MAX)
+
+    def test_rename_between_check_and_install(self):
+        self.resolve.side_effect = ["d0lb33/exchange-mail-mcp", "d0lb33/baton"]
+        raw = self.manifest(version="1.1.0b3", channel="macos-arm64-beta")
+        with patch.object(updates, "layout", return_value=(Path("/tmp/example"), self.key)), \
+                patch.object(updates, "__version__", "1.0.1"), patch.object(updates, "stage"), \
+                patch.object(updates, "fetch", side_effect=[self.manifest(), raw, self.manifest(), raw, b"zip"]) as fetch:
+            info = updates.run(dict(op="check-update", channel="beta"))
+            updates.run(dict(op="install-update", channel="beta", expected=info["version"]))
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], [
+                "https://github.com/d0lb33/exchange-mail-mcp/releases/latest/download/manifest.json",
+                "https://github.com/d0lb33/exchange-mail-mcp/releases/download/desktop-preview/manifest.json",
+                "https://github.com/d0lb33/baton/releases/latest/download/manifest.json",
+                "https://github.com/d0lb33/baton/releases/download/desktop-preview/manifest.json",
+                "https://github.com/d0lb33/baton/releases/download/v1.1.0b3/ExchangeMail-1.1.0b3-arm64.zip"])
