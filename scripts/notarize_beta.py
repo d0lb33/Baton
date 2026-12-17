@@ -41,7 +41,7 @@ def prepare(identity, key):
         for path in sorted(resources.rglob("*")):
             if path.is_file() and not path.is_symlink() and path.suffix in {".so", ".dylib"}:
                 sign(path, identity)
-        sign(resources / "python/bin/python3.13", identity)
+        sign(app / "Contents/Helpers/Exchange Mail Beta", identity)
         sign(app, identity)
         beta.run("codesign", "--verify", "--deep", "--strict", app)
         beta.channel.test(app)

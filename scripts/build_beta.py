@@ -50,9 +50,7 @@ def python(resources, work):
     run("uv", "export", "--all-packages", "--locked", "--no-dev", "--no-emit-workspace",
         "-o", lock, stdout=subprocess.DEVNULL)
     destination = resources / "python"
-    (destination / "bin").mkdir(parents=True)
-    (destination / "lib").mkdir()
-    shutil.copy2(binary, destination / "bin/python3.13")
+    (destination / "lib").mkdir(parents=True)
     shutil.copy2(install / "lib/libpython3.13.dylib", destination / "lib")
     lib = destination / "lib/python3.13"
     shutil.copytree(install / "lib/python3.13", lib, ignore=shutil.ignore_patterns(
@@ -84,10 +82,22 @@ for key, value in build_time_vars.items():
     for path in destination.rglob("__pycache__"):
         shutil.rmtree(path)
     (destination / "desktop-install").touch()
+    helpers = resources.parent / "Helpers"
+    helpers.mkdir()
+    worker = helpers / "Exchange Mail Beta"
+    info = work / "worker.plist"
+    info.write_bytes(plistlib.dumps(dict(CFBundleIdentifier=channel.ID + ".worker",
+        CFBundleName=worker.name, CFBundleDisplayName=worker.name, CFBundleExecutable=worker.name,
+        CFBundleVersion=str(BUILD))))
+    run("xcrun", "clang", "-target", "arm64-apple-macos14", "-O2", "-I", install / "include/python3.13",
+        SOURCE / "MailWorker.c", "-L", destination / "lib", "-lpython3.13", "-framework", "Security", "-framework", "CoreFoundation",
+        "-Wl,-rpath,@executable_path/../Resources/python/lib",
+        "-Wl,-sectcreate,__TEXT,__info_plist," + str(info), "-o", worker)
+    run("codesign", "--force", "--sign", "-", worker)
     (resources / "bin").mkdir()
     for name, module in [("exchange-mail", "mail_cli"), ("exchange-mail-mcp", "exchange_mail.mcp_relay")]:
         script = resources / "bin" / name
-        script.write_text('#!/bin/sh\nexec "${0%/*}/../python/bin/python3.13" -I -B -m ' + module + ' "$@"\n')
+        script.write_text('#!/bin/sh\nexec "${0%/*}/../../Helpers/Exchange Mail Beta" -I -B -m ' + module + ' "$@"\n')
         script.chmod(0o755)
 
 

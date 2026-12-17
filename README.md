@@ -12,7 +12,7 @@ registration and accounts you are authorized to use.
 
 ## Optional Mac desktop beta
 
-[Exchange Mail 1.0 Beta 4](native/README.md) includes a menu bar app, guided
+[Exchange Mail 1.0 Beta 5](native/README.md) includes a menu bar app, guided
 setup, cached mail browser, sync controls, signatures and native send approvals.
 The app is a separate opt-in build. The Homebrew installation below stays on
 the stable channel. The apps share mailbox profiles, cache and managed settings.

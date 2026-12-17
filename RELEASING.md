@@ -11,7 +11,7 @@ Python 3.13 and pinned dependency wheels on Apple Silicon with macOS Sonoma or n
 The Mac app uses an independent channel. Never replace the stable
 formula with a beta or mark a beta as GitHub Latest. The formula builder refuses prereleases.
 Use an Apple silicon Mac, Xcode, uv and a clean reviewed checkout. To prepare
-a later beta, run `.venv/bin/python scripts/bump_version.py 1.0.0b5` with the
+a later beta, run `.venv/bin/python scripts/bump_version.py 1.0.0b6` with the
 next unused number, then sync the locked environment.
 
 ```sh

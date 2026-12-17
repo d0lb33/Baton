@@ -23,7 +23,7 @@ struct Problem: LocalizedError {
     init(_ reason: String) { errorDescription = reason }
 }
 enum Bridge {
-    static let runtime = Bundle.main.resourceURL!.appendingPathComponent("python/bin/python3.13")
+    static let runtime = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Exchange Mail Beta")
     static func run(_ op: String, _ values: Row = [:], prompt: ((String) -> Void)? = nil) throws -> Row {
         #if DEBUG
         if CommandLine.arguments.contains("--snapshot") { return sample(op) }

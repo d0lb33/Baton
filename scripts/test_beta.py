@@ -1,6 +1,7 @@
 """Smoke-test the packaged app and real sockets in a disposable profile. No account required."""
 import asyncio
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,19 +31,24 @@ async def check(app, env):
         print("Fresh MCP catalog:", len(tools), "tools, no accounts")
         subprocess.run([app / "Contents/MacOS/ExchangeMail", "--self-test", "--check-channel"],
                        env=env, timeout=25, check=True)
-        python = resources / "python/bin/python3.13"
-        subprocess.run([python, "-I", "-B", "-c", """
+        worker = app / "Contents/Helpers/Exchange Mail Beta"
+        assert not (resources / "python/bin/python3.13").exists()
+        for flags in (["-c", "pass"], ["-m", "os"], ["-I", "-m", "runpy"]):
+            assert subprocess.run([worker, *flags], env=env).returncode == 64
+        # Probe the installed socket as an unrelated interpreter, using its launcher path.
+        bootstrap = f"import sys; sys.prefix={str(resources.resolve() / 'python')!r}; sys.path.insert(0,sys.prefix+'/lib/python3.13/site-packages'); "
+        python = sys.executable
+        subprocess.run([python, "-I", "-B", "-c", bootstrap + """
 from exchange_mail import service
 from importlib.metadata import entry_points
-import sys, sysconfig
-assert sysconfig.get_config_var("LIBDIR") == sys.base_prefix + "/lib"
+
 assert next(iter(entry_points(group='exchange_mail.hx',name='live'))).load()
 with service.open_socket() as sock:
     sock.sendall(service.packet(dict(op='review-ui')))
     assert not sock.recv(12), 'An interpreter must not have native approval access'
 """], env=env, check=True)
-    subprocess.run([resources / "python/bin/python3.13","-I","-B","-c",
-                    "from exchange_mail import service; service.manage('stop')"], env=env, timeout=30, check=True)
+    subprocess.run([sys.executable,"-I","-B","-c",
+                    bootstrap + "from exchange_mail import service; service.manage('stop')"], env=env, timeout=30, check=True)
 
 
 def main():

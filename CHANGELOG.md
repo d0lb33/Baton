@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0 Beta 5 · 2026-12-17 · public prerelease
+
+- Keychain identifies the signed app and its bundled tools as **Exchange Mail Beta**.
+  Existing users may see a new prompt for their login or cache key.
+- The new native helper runs only bundled mail entry points and verifies the
+  signed app before loading its embedded runtime. Existing profiles, permissions
+  and email data carry over without conversion.
+
 ## 1.0 Beta 4 · 2026-12-17 · public prerelease
 
 - Install the Developer ID signed and notarized app through the separate
